@@ -274,15 +274,15 @@ function completedObservation<T>(step: Step, result: PaidTextResult<T>): TextObs
 
 function failureObservation(step: Step, failure: unknown): TextObservation | null {
   const dispatchKey = step.idempotencyKey;
-  if (failure instanceof InvalidCompletedText)
+  if (failure instanceof InvalidCompletedText && failure.dispatchKey === dispatchKey)
     return {
       kind: "SUCCEEDED",
       data: json({
         dispatchKey,
         usable: false,
-        ...(failure instanceof InvalidCompletedScript && {
-          validationError: failure.validationError,
-        }),
+        validationError: failure.validationError,
+        rawOutputPreview: failure.rawOutputPreview,
+        scriptValidation: failure instanceof InvalidCompletedScript,
         googleId: failure.providerJobId,
         usage: failure.usage,
       }),

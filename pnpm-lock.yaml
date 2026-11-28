@@ -333,6 +333,9 @@ importers:
       '@reelforge/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@reelforge/observability':
+        specifier: workspace:*
+        version: link:../observability
 
   packages/config-engine:
     dependencies:

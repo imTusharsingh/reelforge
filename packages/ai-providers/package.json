@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@reelforge/contracts": "workspace:*"
+    "@reelforge/contracts": "workspace:*",
+    "@reelforge/observability": "workspace:*"
   }
 }

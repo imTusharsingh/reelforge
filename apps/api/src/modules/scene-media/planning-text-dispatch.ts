@@ -1,4 +1,4 @@
-import { InvalidCompletedText, ProviderFailure } from "@reelforge/ai-providers";
+import { ProviderFailure } from "@reelforge/ai-providers";
 import { z } from "zod";
 import type { TextPort } from "../reference-library/planning.ports.js";
 import { planningPromptReceiptSchema } from "../script/planning.service.js";
@@ -65,24 +65,17 @@ export async function dispatchPlanningText(
   };
   return accounts.dispatchTextAttempt(context, step, async (sent) => {
     if (!transport) throw new ProviderFailure("NOT_CONFIGURED", false);
-    const result = await transport(spec, step.idempotencyKey, sent).catch((error: unknown) => {
-      if (
-        writer &&
-        error instanceof InvalidCompletedText &&
-        error.dispatchKey === step.idempotencyKey
-      )
-        throw new InvalidCompletedScript(
-          error,
-          step.idempotencyKey,
-          "Expected a valid JSON script",
-        );
-      throw error;
-    });
+    const result = await transport(spec, step.idempotencyKey, sent);
     if (writer && result.dispatchKey === step.idempotencyKey) {
       try {
         input.validateOutput?.(input.schema.parse(result.output));
       } catch (error) {
-        throw new InvalidCompletedScript(result, step.idempotencyKey, validationMessage(error));
+        throw new InvalidCompletedScript(
+          result,
+          step.idempotencyKey,
+          validationMessage(error),
+          JSON.stringify(result.output),
+        );
       }
     }
     return result;

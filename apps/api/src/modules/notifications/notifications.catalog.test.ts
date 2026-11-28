@@ -47,6 +47,13 @@ describe("M17 notification catalog", () => {
     expect(audienceIncludes(NOTIFICATION_EVENT_CATALOG.RUN_FAILED.audience, "VIEWER")).toBe(true);
   });
 
+  it("directs failed VideoRuns to their failure details", () => {
+    const event = NOTIFICATION_EVENT_CATALOG.VIDEO_RUN_APPROVAL_REQUESTED;
+    const payload = { state: "FAILED", pauseReason: "PROVIDER_INVALID_OUTPUT" };
+    expect(event.title(payload)).toBe("Short generation failed");
+    expect(event.body(payload)).toBe("Open the run to see the failure details.");
+  });
+
   it("builds relative deep links and rejects unsafe parameters", () => {
     const ws = "4f8f5a52-62b5-4a43-9a8b-6f0a3f7f1c11";
     const run = "1b0c4b7e-8f0e-4f9f-a2c4-3a0f5d6e7b8c";

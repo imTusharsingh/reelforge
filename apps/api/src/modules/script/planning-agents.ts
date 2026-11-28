@@ -5,6 +5,7 @@ import {
   PlanningRequestSchema,
   PlanningScriptSchema,
   PlanningShotsSchema,
+  narrationWordLimit,
   validatePlanningScript,
   type PlanningRequest,
   type PlanningScript,
@@ -46,6 +47,10 @@ export class ScriptwriterService implements Scriptwriter {
     const prompt = await this.prompts.capture(context, request.brief.channelId, "scriptwriter");
     let usedPrompt = prompt.receipt;
     const formatTemplate = await this.prompts.format(context, request.format);
+    const maxWords = narrationWordLimit(
+      request.brief.targetDurationSeconds,
+      request.brief.narratorVoice?.pace,
+    );
     const validate = (
       value: unknown,
       version?: PlanningPromptReceipt["version"],
@@ -65,7 +70,7 @@ export class ScriptwriterService implements Scriptwriter {
       onPromptUsed: (receipt) => {
         usedPrompt = receipt;
       },
-      prompt: `${prompt.prompt}\n${JSON.stringify({ request, formatTemplate })}`,
+      prompt: `${prompt.prompt}\nUse at most ${maxWords} words for the entire narration, including the hook and CTA.\n${JSON.stringify({ request, formatTemplate })}`,
     });
     return { script: validate(output, usedPrompt.version), prompt: usedPrompt };
   }

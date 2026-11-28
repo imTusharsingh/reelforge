@@ -14,10 +14,10 @@ export async function checkPlanningFailures(
   });
   for (const step of rejected) {
     if (!isScriptRepair(step)) continue;
-    const message = failedScriptValidation(step);
-    if (message) {
-      await rejectSavedOutput(access, context, step, { code: "SCRIPT_VALIDATION", message });
-      throw new Error(message);
+    const error = failedScriptValidation(step);
+    if (error) {
+      await rejectSavedOutput(access, context, step, error);
+      throw new Error(error.message);
     }
   }
   if (rejected.some((step) => !repairMessage(step)))
@@ -29,7 +29,7 @@ export async function rejectSavedOutput(
   access: MediaAccess,
   context: Context,
   step: Step,
-  error: { code: string; message: string },
+  error: { code: string; message: string; rawOutputPreview?: string | undefined },
 ): Promise<void> {
   const result = await access.runs.store.mutate(
     context,
