@@ -75,6 +75,18 @@ test("settles an invalid completed interaction with usage and never submits it a
   });
   await expect(accounts.dispatchTextAttempt(t.context, step, submit)).rejects.toThrow();
   expect(fetcher).toHaveBeenCalledOnce();
+  const message = expect.stringMatching(/JSON/);
+  expect(await t.db.videoRunStep.findUniqueOrThrow({ where: { id: step.id } })).toMatchObject({
+    state: "FAILED",
+    error: { code: "PROVIDER_INVALID_OUTPUT", message, rawOutputPreview: "{invalid" },
+  });
+  expect(
+    await t.db.textAttemptEvidence.findFirstOrThrow({
+      where: { workspaceId: t.context.workspaceId, attemptId: step.id, kind: "SUCCEEDED" },
+    }),
+  ).toMatchObject({
+    data: { usable: false, validationError: message, rawOutputPreview: "{invalid" },
+  });
   expect(await t.db.providerRequest.findFirst({ where: { correlationId: step.id } })).toMatchObject(
     {
       status: "FAILED",

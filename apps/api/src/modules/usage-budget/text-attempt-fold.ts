@@ -191,7 +191,7 @@ async function postStep(tx: Transaction, step: Step, state: TextAttemptState): P
         costMinor: state.netMinor,
         providerJobId: state.googleId,
         error: {
-          code: state.validationError && step.key === scriptwriterKey ? "SCRIPT_VALIDATION" : code,
+          code: state.scriptValidation && step.key === scriptwriterKey ? "SCRIPT_VALIDATION" : code,
           ...(state.validationError && { message: state.validationError }),
           ...(state.rawOutputPreview !== null && { rawOutputPreview: state.rawOutputPreview }),
         },
@@ -245,7 +245,7 @@ function activeStageFailure(run: Run, step: Step, next: TextAttemptState): strin
     : ["PLANNING", "SCRIPTING", "SHOT_PLANNING"].includes(run.state);
   if (!ownsStage) return null;
   if (next.phase === "NOT_DISPATCHED") return next.refusalReason;
-  if (next.validationError && step.key === scriptwriterKey)
+  if (next.scriptValidation && step.key === scriptwriterKey)
     return isScriptRepair(step) ? "SCRIPT_VALIDATION" : null;
   if (
     next.phase === "REJECTED" ||
@@ -260,7 +260,7 @@ async function closeFailedStage(
   tx: Transaction,
   run: Run,
   code: string,
-  message: string,
+  { validationError, rawOutputPreview }: TextAttemptState,
 ): Promise<void> {
   await tx.videoRunStep.updateMany({
     where: {
@@ -272,7 +272,11 @@ async function closeFailedStage(
     data: {
       state: "FAILED",
       finishedAt: new Date(),
-      error: { code, message },
+      error: {
+        code,
+        message: validationError ?? code,
+        ...(rawOutputPreview !== null && { rawOutputPreview }),
+      },
     },
   });
 }
@@ -319,7 +323,7 @@ async function postEvent(
   const otherHold =
     stageFailure && canChangeReason ? await remainingSubmissionHold(db, tx, run) : null;
   const failStage = canChangeReason && !otherHold ? stageFailure : null;
-  if (failStage) await closeFailedStage(tx, run, failStage, next.validationError ?? failStage);
+  if (failStage) await closeFailedStage(tx, run, failStage, next);
   await tx.videoRun.updateMany({
     where: { workspaceId: run.workspaceId, id: run.id },
     data: {

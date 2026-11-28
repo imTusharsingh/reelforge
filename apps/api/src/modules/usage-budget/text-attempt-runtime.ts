@@ -1,4 +1,4 @@
-import { isScriptRepair } from "../script/script-repair.js";
+import { InvalidCompletedScript, isScriptRepair } from "../script/script-repair.js";
 import { redactString } from "@reelforge/observability";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -282,6 +282,7 @@ function failureObservation(step: Step, failure: unknown): TextObservation | nul
         usable: false,
         validationError: failure.validationError,
         rawOutputPreview: failure.rawOutputPreview,
+        scriptValidation: failure instanceof InvalidCompletedScript,
         googleId: failure.providerJobId,
         usage: failure.usage,
       }),

@@ -78,6 +78,7 @@ export type TextAttemptState = {
   actualMinor: number | null;
   validationError: string | null;
   rawOutputPreview: string | null;
+  scriptValidation: boolean;
   refusalReason: string | null;
   rejectionCode: string | null;
   credits: Readonly<Record<string, number>>;
@@ -106,6 +107,7 @@ const success = observation.extend({
   usable: z.boolean(),
   validationError: z.string().min(1).max(512).optional(),
   rawOutputPreview: z.string().max(1024).optional(),
+  scriptValidation: z.boolean().optional(),
 });
 const nondispatch = z.object({
   dispatchKey: z.string(),
@@ -149,6 +151,7 @@ function initial(dispatchKey: string, event: Evidence): TextAttemptState {
     actualMinor: null,
     validationError: null,
     rawOutputPreview: null,
+    scriptValidation: false,
     refusalReason: null,
     rejectionCode: null,
     credits: {},
@@ -243,6 +246,28 @@ function applyControl(state: TextAttemptState, event: Evidence): boolean {
   }
 }
 
+function applyTextSuccess(state: TextAttemptState, data: unknown): void {
+  const result = success.parse(data);
+  const hasDiagnostic =
+    result.validationError || result.rawOutputPreview !== undefined || result.scriptValidation;
+  if ((result.usable && (result.output == null || hasDiagnostic)) || state.phase === "REJECTED")
+    conflicting();
+  if (
+    state.phase === "SUCCEEDED" &&
+    (state.usable !== result.usable || !isDeepStrictEqual(state.output, result.output ?? null))
+  )
+    conflicting();
+  mergeObservation(state, result);
+  state.validationError = result.validationError ?? state.validationError;
+  state.rawOutputPreview = result.rawOutputPreview ?? state.rawOutputPreview;
+  // Older journal entries only recorded validationError for a repairable script failure.
+  if (result.validationError)
+    state.scriptValidation = result.scriptValidation ?? result.rawOutputPreview === undefined;
+  state.usable = result.usable;
+  state.output = result.output ?? null;
+  state.phase = "SUCCEEDED";
+}
+
 function applyObservation(state: TextAttemptState, event: Evidence): void {
   requireSender(state, event);
   switch (event.kind) {
@@ -254,24 +279,9 @@ function applyObservation(state: TextAttemptState, event: Evidence): void {
         observation: z.object({}),
       }).parse(event.data);
       return;
-    case "SUCCEEDED": {
-      const result = success.parse(event.data);
-      if ((result.usable && result.output == null) || state.phase === "REJECTED") conflicting();
-      if (
-        state.phase === "SUCCEEDED" &&
-        (state.usable !== result.usable || !isDeepStrictEqual(state.output, result.output ?? null))
-      )
-        conflicting();
-      mergeObservation(state, result);
-      if (result.usable && (result.validationError || result.rawOutputPreview !== undefined))
-        conflicting();
-      state.validationError = result.validationError ?? state.validationError;
-      state.rawOutputPreview = result.rawOutputPreview ?? state.rawOutputPreview;
-      state.usable = result.usable;
-      state.output = result.output ?? null;
-      state.phase = "SUCCEEDED";
+    case "SUCCEEDED":
+      applyTextSuccess(state, event.data);
       break;
-    }
     case "REJECTED": {
       const result = rejection.parse(event.data);
       if (
