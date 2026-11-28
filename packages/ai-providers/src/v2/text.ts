@@ -1,4 +1,4 @@
-import { redactString } from "@reelforge/observability";
+import { isSecretKey, REDACTED, redactString } from "@reelforge/observability";
 import { ProviderFailure, record, requiredString } from "./http.js";
 import { Interactions } from "./interactions.js";
 import type { TextCompletion, TextPort, TextSpec } from "./ports.js";
@@ -21,8 +21,52 @@ export class InvalidCompletedText extends ProviderFailure {
   }
 }
 
+// A completed JSON value can still be followed by unrelated fields or malformed output.
+// Only resume copying once the entire sensitive value has a verified boundary.
+function sensitiveValueEnd(input: string, start: number): number {
+  const tokens = /"(?:[^"\\]|\\[\s\S])*"|[[\]{}]|[^"[\]{}\s,]+|[\s,]+/gy;
+  tokens.lastIndex = start;
+  let depth = 0;
+  do {
+    const token = tokens.exec(input)?.[0];
+    if (!token) return input.length;
+    if (token === "[" || token === "{") depth++;
+    if (token === "]" || token === "}") depth--;
+  } while (depth > 0);
+  const separator = /\s*(?:[,}\]]|$)/y;
+  separator.lastIndex = tokens.lastIndex;
+  if (!separator.test(input)) return input.length;
+  try {
+    JSON.parse(input.slice(start, tokens.lastIndex));
+    return tokens.lastIndex;
+  } catch {
+    return input.length;
+  }
+}
+
+function redactDiagnosticFields(input: string): string {
+  const fields = /(?:[{,]\s*("(?:[^"\\]|\\[\s\S])*")|(?<![\w-])([\w-]+)(?:\\?["'])?)\s*:\s*/g;
+  let output = "";
+  let copied = 0;
+  for (let match = fields.exec(input); match; match = fields.exec(input)) {
+    let key = match[2];
+    if (match[1]) {
+      try {
+        key = JSON.parse(match[1]) as string;
+      } catch {
+        // Mask the value when a malformed escape prevents identifying the key.
+      }
+    }
+    if (key !== undefined && !isSecretKey(key)) continue;
+    output += input.slice(copied, fields.lastIndex) + JSON.stringify(REDACTED);
+    copied = sensitiveValueEnd(input, fields.lastIndex);
+    fields.lastIndex = copied;
+  }
+  return output + input.slice(copied);
+}
+
 function diagnosticPreview(value: string, limit: number): string {
-  const safe = redactString(value)
+  const safe = redactString(redactDiagnosticFields(value))
     .replace(/\b(?:AIza|AQ\.|xai-)[\w-]{20,}/g, "[REDACTED]")
     .replaceAll("\0", "�");
   return safe.length > limit ? safe.slice(0, limit - 1).toWellFormed() + "…" : safe.toWellFormed();
