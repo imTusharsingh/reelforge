@@ -3,6 +3,7 @@ import {
   completeCancellationLocked,
   textCancellationRequested,
 } from "../usage-budget/text-attempt-cancel.js";
+import { audioOwnerHold, completeAudioOwnerResume, setSubmissionHold } from "./run-audio.js";
 import { confirmTextAttempt } from "../usage-budget/text-attempt-owner.js";
 import { terminalRenderFailure } from "./run-render-stage.js";
 import { rearmDeniedKeyframes } from "./run-keyframe-budget-recovery.js";
@@ -17,6 +18,7 @@ import { RunsBoundary } from "./runs.boundary.js";
 import { json, type Context, type Run, type Scoped, type Transaction } from "./runs.types.js";
 import {
   activeSubmissionHold,
+  unresolvedSubmissionHold,
   mayRecordSubmissionHold,
   generationFailure,
   remainingSubmissionHold,
@@ -184,7 +186,7 @@ export class RunsControl {
             !run.pauseReason?.startsWith("RECONCILE_REQUIRED") &&
             (await mayRecordSubmissionHold(db, run))
           )
-            await db.videoRun.updateMany({ where: { id }, data: { pauseReason: reason } });
+            await setSubmissionHold(db, run, reason);
           return { value: reason, payload: { reason }, stepId, eventType: "reconcile_required" };
         }
         if (
@@ -227,11 +229,16 @@ export class RunsControl {
     if (run.pauseReason === "EMERGENCY_STOP" || run.pauseReason === textCancellationRequested)
       return;
     const terminal = await terminalRenderFailure(db, run);
-    const hold = terminal?.code ?? (await remainingSubmissionHold(db, tx, run));
-    await db.videoRun.updateMany({
-      where: { id: run.id },
-      data: { pauseReason: hold ?? (run.state === "CANCELED" ? null : "OPERATOR_ABANDONED") },
-    });
+    const hold =
+      terminal?.code ??
+      (await audioOwnerHold(db, run)) ??
+      (await remainingSubmissionHold(db, tx, run));
+    if (hold) await setSubmissionHold(db, run, hold);
+    else
+      await db.videoRun.updateMany({
+        where: { id: run.id },
+        data: { pauseReason: run.state === "CANCELED" ? null : "OPERATOR_ABANDONED" },
+      });
   }
 
   public async resume(context: Context, id: string): Promise<void> {
@@ -242,17 +249,19 @@ export class RunsControl {
       if (current.revision !== run.revision) throw new ConflictException("Run changed");
       if (current.pauseReason === textCancellationRequested)
         throw new ConflictException("Cancellation is still pending");
+      const audioHold = await audioOwnerHold(db, current);
       if (
-        (current.pauseReason?.startsWith("RECONCILE_REQUIRED") ||
+        (audioHold ||
+          current.pauseReason?.startsWith("RECONCILE_REQUIRED") ||
           current.pauseReason === "OPERATOR_ABANDONED") &&
         context.role !== "OWNER"
       )
         throw new ForbiddenException("Workspace owner required to resume reconciliation");
       await assertAssemblyResumable(db, current);
-      const hold = await activeSubmissionHold(db, tx, current);
+      const hold = await unresolvedSubmissionHold(db, tx, current);
       if (hold) {
         if (hold !== current.pauseReason && current.pauseReason !== "EMERGENCY_STOP")
-          await db.videoRun.updateMany({ where: { id }, data: { pauseReason: hold } });
+          await setSubmissionHold(db, current, hold);
         return {
           value: false,
           payload: { reason: hold },
@@ -280,6 +289,7 @@ export class RunsControl {
           ? current.state
           : "GENERATING";
       if (current.state === "PAUSED_BUDGET") await rearmDeniedKeyframes(db, tx, current);
+      if (audioHold) await completeAudioOwnerResume(db, id);
       await db.videoRun.updateMany({ where: { id }, data: { state, pauseReason: null } });
       return {
         value: true,

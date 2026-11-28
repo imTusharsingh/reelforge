@@ -15,6 +15,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { autonomyPolicy, StoredChannelBriefSchema, type VideoRunState } from "@reelforge/contracts";
+import { audioOwnerHold, setSubmissionHold } from "./run-audio.js";
 import { activeSubmissionHold, clearResolvedSubmissionHold } from "./run-outcomes.js";
 import { RunsStore, transitionLocked } from "./runs.store.js";
 import { json, type Context, type Run, type RunJob, type Step, type Json } from "./runs.types.js";
@@ -148,7 +149,8 @@ export class RunsService {
       run.pauseReason === "EMERGENCY_STOP" ||
       run.pauseReason?.startsWith("RECONCILE_REQUIRED") ||
       run.pauseReason === "OPERATOR_ABANDONED" ||
-      run.pauseReason === "CANCEL_REQUESTED"
+      run.pauseReason === "CANCEL_REQUESTED" ||
+      (this.queue && (await audioOwnerHold(this.store.scoped(context), run)))
     )
       return;
     const job = this.job(context, run.id);
@@ -202,10 +204,7 @@ export class RunsService {
             current.pauseReason !== "EMERGENCY_STOP" &&
             !current.pauseReason?.startsWith("RECONCILE_REQUIRED")
           )
-            await db.videoRun.updateMany({
-              where: { id: current.id },
-              data: { pauseReason: hold },
-            });
+            await setSubmissionHold(db, current, hold);
           return {
             value: false,
             payload: { reason: hold },

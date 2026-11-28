@@ -1,3 +1,4 @@
+import { acceptedAudio, setSubmissionHold } from "../runs/run-audio.js";
 import { SessionLockBusy } from "../runs/session-lock.js";
 import { isRenderStage, terminalRenderFailure } from "../runs/run-render-stage.js";
 import { assemblyFailure } from "../composition/local-assembly-failure.js";
@@ -30,7 +31,6 @@ import {
   referenceMediaPrefix,
   failSettledGeneration,
   activeSubmissionHold,
-  audioForCollection,
   unsettledShots,
 } from "../runs/run-outcomes.js";
 import { AssemblyInterrupted } from "./video-run.handlers.js";
@@ -165,7 +165,7 @@ export class VideoRunEngine {
         : reason;
       const hold = await activeSubmissionHold(db, tx, { ...current, pauseReason });
       if (hold && current.pauseReason !== hold && !(await terminalRenderFailure(db, current)))
-        await db.videoRun.updateMany({ where: { id: run.id }, data: { pauseReason: hold } });
+        await setSubmissionHold(db, current, hold);
     }
   }
   private async shot(context: Context, run: Run, job: RunJob): Promise<number | null> {
@@ -379,7 +379,7 @@ export class VideoRunEngine {
   private async enqueueAdmitted(context: Context, db: Scoped, run: Run): Promise<void> {
     if (
       (run.state === "CANCELED" || isRenderStage(run.state)) &&
-      (await audioForCollection(this.runs.store, context, run)).length
+      (await acceptedAudio(db, this.runs.store.db, run)).length
     )
       await this.runs.queue?.enqueue(
         { ...this.runs.job(context, run.id), assembly: true, collectOnly: true },

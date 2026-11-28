@@ -39,6 +39,7 @@ import {
   type Transaction,
 } from "../runs/runs.types.js";
 
+import { audioOwnerHold, setSubmissionHold } from "../runs/run-audio.js";
 import { submissionHold, remainingSubmissionHold } from "../runs/run-outcomes.js";
 
 export { SubmissionOutcomeUnknown } from "./run-paid-admission.js";
@@ -54,6 +55,7 @@ async function assertReserveAdmission(
   context: Context,
 ): Promise<Awaited<ReturnType<typeof readAdmission>>> {
   assertCriticAdmissionOpen(run, step.key);
+  if (await audioOwnerHold(db, run)) throw new ConflictException("Paid dispatch is closed");
   await assertPaidRunLimits(db, run, amount, step.id);
   const admission = await readAdmission(transaction, context, step);
   if (
@@ -191,10 +193,7 @@ export class RunPaidCalls {
       });
       if (marked.count !== 1) throw new ConflictException("Paid dispatch outcome changed");
       if (run.pauseReason !== "EMERGENCY_STOP")
-        await db.videoRun.updateMany({
-          where: { id: run.id },
-          data: { pauseReason: (await remainingSubmissionHold(db, tx, run)) ?? reason },
-        });
+        await setSubmissionHold(db, run, (await remainingSubmissionHold(db, tx, run)) ?? reason);
       return { value: null, payload: { reason }, stepId: step.id };
     });
     throw new SubmissionOutcomeUnknown(reason, { cause });

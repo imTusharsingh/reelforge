@@ -1,3 +1,4 @@
+import { audioOwnerHold } from "../runs/run-audio.js";
 import { authorizesScriptRepair } from "../script/script-repair.js";
 import { prepareMediaIntent } from "./media-intent.js";
 import {
@@ -47,7 +48,7 @@ export class MediaAccounts {
       run.id,
       "media_intent",
       async (db, current, tx) => {
-        this.requireDispatchable(run, current);
+        await this.requireDispatchable(db, run, current);
         const previous = await db.videoRunStep.findFirst({
           where: { runId: run.id, key },
           orderBy: { attempt: "desc" },
@@ -128,13 +129,14 @@ export class MediaAccounts {
   ): { cumulativeMinor: number; warn: boolean } {
     return { cumulativeMinor, warn: cumulativeMinor > pinnedBudget(run).targetMinor };
   }
-  private requireDispatchable(run: Run, current: Run): void {
+  private async requireDispatchable(db: Scoped, run: Run, current: Run): Promise<void> {
     if (
       current.state !== run.state ||
       current.pauseReason === "EMERGENCY_STOP" ||
       current.pauseReason?.startsWith("RECONCILE_REQUIRED") ||
       current.pauseReason === "OPERATOR_ABANDONED" ||
-      current.pauseReason === textCancellationRequested
+      current.pauseReason === textCancellationRequested ||
+      (await audioOwnerHold(db, current))
     )
       throw new ConflictException("Run is not accepting media dispatch");
   }
@@ -173,7 +175,7 @@ export class MediaAccounts {
       run.id,
       "media_reserved",
       async (db, current, tx) => {
-        this.requireDispatchable(run, current);
+        await this.requireDispatchable(db, run, current);
         const intent = await db.videoRunStep.findFirstOrThrow({ where: { id: step.id } });
         if (intent.state !== "RUNNING") throw new ConflictException("Media intent changed");
         await this.access.paid.reserve(context, current, step, step.costMinor ?? 0, tx, proof);

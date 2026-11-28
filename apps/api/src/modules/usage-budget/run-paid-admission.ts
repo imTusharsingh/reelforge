@@ -1,3 +1,4 @@
+import { setSubmissionHold } from "../runs/run-audio.js";
 import { terminalRenderFailure } from "../runs/run-render-stage.js";
 import { refusalRewrite } from "../orchestration/video-run.refusal.js";
 import { readReceiptBudget } from "./run-shot-receipt.js";
@@ -152,7 +153,7 @@ async function holdAmbiguousAdmission(
     !run.pauseReason?.startsWith("RECONCILE_REQUIRED") &&
     !(await terminalRenderFailure(db, run))
   )
-    await db.videoRun.updateMany({ where: { id: run.id }, data: { pauseReason: reason } });
+    await setSubmissionHold(db, run, reason);
   return { value: reason, payload: { reason }, stepId: step.id, eventType: "reconcile_required" };
 }
 

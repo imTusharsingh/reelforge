@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi, type Mock } from "vitest";
 import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
 import { timeOutRejectionFold } from "../runs/text-attempt-runtime.fixture.js";
-import { RECOVERY_PRINCIPAL } from "../runs/runs.types.js";
+import { RECOVERY_PRINCIPAL, type Transaction } from "../runs/runs.types.js";
 import { RunsQueue } from "../runs/runs.queue.js";
 import { scriptFixture } from "../script/planning.fixture.js";
 import { bindMedia } from "./media-bindings.fixture.js";
@@ -246,6 +246,64 @@ test("restart folds a durable disabled-dispatch refusal after its projection tra
   });
   expect(await t.db.videoRunStep.count({ where: { runId: t.run.id, state: "RUNNING" } })).toBe(0);
   expect(await t.db.usageReservation.count({ where: { correlationId: attempt.id } })).toBe(0);
+  expect(post).not.toHaveBeenCalled();
+});
+
+test("restart imports a disabled refusal from the prepared spool after ingestion rolls back", async () => {
+  const { t, accounts, post, job } = await setup();
+  vi.stubEnv("PAID_TEXT_V3_ENABLED", "0");
+  const begin = accounts.begin.bind(accounts);
+  const transaction = t.db.$transaction.bind(t.db);
+  vi.spyOn(accounts, "begin").mockImplementationOnce(async (...args) => {
+    const step = await begin(...args);
+    const rollback = (
+      work: readonly unknown[] | ((tx: Transaction) => Promise<unknown>),
+    ): Promise<never> => {
+      if (typeof work !== "function") throw new Error("Expected a refusal ingestion transaction");
+      return transaction(async (tx) => {
+        await work(tx);
+        await tx.textAttemptEvidence.findFirstOrThrow({
+          where: { attemptId: step.id, kind: "NOT_DISPATCHED" },
+        });
+        throw new Error("Refusal ingestion rolled back before commit");
+      });
+    };
+    vi.spyOn(t.db, "$transaction").mockImplementationOnce(rollback);
+    return step;
+  });
+  await expect(t.engine.process(job)).rejects.toThrow("Paid text dispatch is disabled");
+  const attempt = await t.db.videoRunStep.findFirstOrThrow({
+    where: { runId: t.run.id, key: "media:text:scriptwriter" },
+  });
+  expect(attempt.state).toBe("RUNNING");
+  const evidence = { attemptId: attempt.id };
+  expect(
+    await t.db.textAttemptEvidence.findMany({ where: evidence, select: { kind: true } }),
+  ).toEqual([{ kind: "PREPARED" }]);
+  const bytes = await t.artifacts.readTextSpool(
+    t.context,
+    `runs/text-evidence/${attempt.id}/prepared/NOT_DISPATCHED.json`,
+  );
+  expect(JSON.parse(bytes.toString())).toMatchObject({
+    kind: "NOT_DISPATCHED",
+    data: { dispatchKey: attempt.idempotencyKey, reason: "Paid text dispatch is disabled" },
+  });
+  await t.engine.recover();
+  await t.engine.process(job);
+  expect(
+    await t.db.textAttemptEvidence.count({ where: { ...evidence, kind: "NOT_DISPATCHED" } }),
+  ).toBe(1);
+  expect(await t.db.videoRunStep.findUniqueOrThrow({ where: { id: attempt.id } })).toMatchObject({
+    state: "CANCELLED",
+    costMinor: 0,
+    error: { code: "NOT_DISPATCHED" },
+  });
+  expect(await t.store.get(t.context, t.run.id)).toMatchObject({
+    state: "FAILED",
+    pauseReason: "Paid text dispatch is disabled",
+  });
+  expect(await t.db.videoRunStep.count({ where: { runId: t.run.id, state: "RUNNING" } })).toBe(0);
+  expect(await t.db.usageReservation.count({ where: { workspaceId: t.run.workspaceId } })).toBe(0);
   expect(post).not.toHaveBeenCalled();
 });
 
