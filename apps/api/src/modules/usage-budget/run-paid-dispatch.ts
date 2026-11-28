@@ -1,5 +1,5 @@
 import { ConflictException } from "@nestjs/common";
-import { AUDIO_KEYS, failedAudio } from "../runs/run-audio.js";
+import { AUDIO_KEYS, audioOwnerHold, failedAudio } from "../runs/run-audio.js";
 import { submissionHold } from "../runs/run-outcomes.js";
 import type { RunsStore } from "../runs/runs.store.js";
 import type { Context, Step } from "../runs/runs.types.js";
@@ -32,7 +32,8 @@ export async function markDispatching(
       ) ||
       current.state !== "RUNNING" ||
       current.idempotencyKey !== step.idempotencyKey ||
-      run.pauseReason?.startsWith("RECONCILE_REQUIRED")
+      run.pauseReason?.startsWith("RECONCILE_REQUIRED") ||
+      (await audioOwnerHold(db, run))
     )
       throw new DispatchAdmissionError("Paid dispatch is closed");
     if (AUDIO_KEYS.includes(current.key) && (await failedAudio(db, run.id)))

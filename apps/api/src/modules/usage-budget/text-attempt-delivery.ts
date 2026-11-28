@@ -136,8 +136,22 @@ async function apply(access: MediaAccess, context: Context, step: Step): Promise
 }
 
 export async function recoverTextEvidence(access: MediaAccess, context: Context): Promise<void> {
-  if (process.env.PAID_TEXT_V3_ENABLED !== "1") return;
-  await closeOrphanPreparations(access, context);
+  const enabled = process.env.PAID_TEXT_V3_ENABLED === "1";
+  await recoverPreparations(access, context, enabled);
+  if (!enabled) {
+    const refused = await access.runs.store.db.videoRunStep.findMany({
+      where: {
+        workspaceId: context.workspaceId,
+        state: "RUNNING",
+        textEvidence: { some: { kind: "NOT_DISPATCHED" } },
+      },
+    });
+    for (const step of refused)
+      await apply(access, context, step).catch((error: unknown) =>
+        reportSweepFailure(step.id, error),
+      );
+    return;
+  }
   let cursor: string | undefined;
   for (;;) {
     const arms = await access.runs.store.db.textAttemptEvidence.findMany({
@@ -164,7 +178,11 @@ export async function recoverTextEvidence(access: MediaAccess, context: Context)
   }
 }
 
-async function closeOrphanPreparations(access: MediaAccess, context: Context): Promise<void> {
+async function recoverPreparations(
+  access: MediaAccess,
+  context: Context,
+  closeOrphans: boolean,
+): Promise<void> {
   const db = access.runs.store.db;
   const pending = await db.videoRunStep.findMany({
     where: {
@@ -182,6 +200,8 @@ async function closeOrphanPreparations(access: MediaAccess, context: Context): P
     await importArmSpool(access, context, attempt, "prepared", ["NOT_DISPATCHED"]).catch(
       (error: unknown) => reportSweepFailure(id, error),
     );
+    // The disabled sweep below applies only proven refusals, including ones just imported.
+    if (!closeOrphans) continue;
     await db
       .$transaction(async (tx) => {
         const step = await lockTextAttempt(tx, context.workspaceId, id);

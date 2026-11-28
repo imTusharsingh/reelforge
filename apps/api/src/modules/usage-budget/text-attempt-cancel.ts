@@ -1,3 +1,4 @@
+import { audioOwnerReviewKey } from "../runs/run-audio.js";
 import type { RunsService } from "../runs/runs.service.js";
 import { closeSteps } from "../runs/run-close-steps.js";
 import { SETTLED_SHOTS, storedSubmissionHold } from "../runs/run-outcomes.js";
@@ -49,7 +50,12 @@ export async function completeCancellationLocked(
   run: Run,
 ): Promise<void> {
   const steps = await db.videoRunStep.findMany({
-    where: { runId: run.id, state: { notIn: [...SETTLED_SHOTS] }, providerJobId: null },
+    where: {
+      runId: run.id,
+      key: { not: audioOwnerReviewKey },
+      state: { notIn: [...SETTLED_SHOTS] },
+      providerJobId: null,
+    },
   });
   // The text journal owns any prepared or armed text attempt; never release it
   // based on the mutable legacy request status.

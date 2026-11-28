@@ -1,5 +1,6 @@
 import { terminalVideo, terminalVideoWhere } from "../usage-budget/run-video-terminal.js";
-import { terminalRenderFailure } from "./run-render-stage.js";
+import { AUDIO_KEYS, audioOwnerHold, setSubmissionHold } from "./run-audio.js";
+import { isRenderStage, terminalRenderFailure } from "./run-render-stage.js";
 import { MissingVideoPricing } from "../scene-media/media-prices.js";
 import { releaseSteps } from "./run-close-steps.js";
 import { correctionHold, pendingCorrectionWhere } from "../usage-budget/run-pending-receipt.js";
@@ -82,6 +83,7 @@ export async function remainingSubmissionHold(
   db: Scoped,
   tx: Transaction,
   run: Run,
+  settling = false,
 ): Promise<string | null> {
   const correction = await db.videoRunStep.findFirst({
     where: { runId: run.id, ...pendingCorrectionWhere },
@@ -113,7 +115,16 @@ export async function remainingSubmissionHold(
     return legacyBillingHold;
   const other = admissions.find(
     ({ step, ...admission }) =>
-      !recoverableJob(step) && (!!step.providerJobId || !canRollback(admission)),
+      // An active audio sender can be between dispatch and attachment while its sibling
+      // settles. Only an explicit reconciliation decision should hold this normal handoff.
+      !(
+        settling &&
+        isRenderStage(run.state) &&
+        AUDIO_KEYS.includes(step.key) &&
+        admission.evidence === "dispatching"
+      ) &&
+      !recoverableJob(step) &&
+      (!!step.providerJobId || !canRollback(admission)),
   );
   return other ? submissionHold(other.step.id) : null;
 }
@@ -122,13 +133,16 @@ export function billingHold(stepId: string): string {
   return `RECONCILE_REQUIRED: provider billing exceeded reservation (${stepId})`;
 }
 
+const heldStepId = (reason: string): string | undefined =>
+  /\(([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\)$/i.exec(reason)?.[1];
+
 export async function storedSubmissionHold(
   db: Scoped,
   runId: string,
   reason: string | null,
 ): Promise<string | null> {
   if (!reason?.startsWith("RECONCILE_REQUIRED")) return null;
-  const stepId = /\(([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\)$/i.exec(reason)?.[1];
+  const stepId = heldStepId(reason);
   if (!stepId) return reason;
   const step = await db.videoRunStep.findFirst({ where: { runId, id: stepId } });
   if (!step) return reason;
@@ -143,6 +157,14 @@ export async function storedSubmissionHold(
 }
 
 export async function activeSubmissionHold(
+  db: Scoped,
+  tx: Transaction,
+  run: Run,
+): Promise<string | null> {
+  return (await audioOwnerHold(db, run)) ?? unresolvedSubmissionHold(db, tx, run);
+}
+
+export async function unresolvedSubmissionHold(
   db: Scoped,
   tx: Transaction,
   run: Run,
@@ -178,7 +200,9 @@ export async function clearResolvedSubmissionHold(
   const reason = run.pauseReason;
   if (reason === "EMERGENCY_STOP" || reason === "CANCEL_REQUESTED") return reason;
   const terminal = await terminalRenderFailure(db, run);
-  const durable = terminal ? null : await remainingSubmissionHold(db, tx, run);
+  const durable = terminal
+    ? null
+    : ((await audioOwnerHold(db, run)) ?? (await remainingSubmissionHold(db, tx, run, true)));
   const pauseReason =
     terminal?.code ??
     durable ??
@@ -187,8 +211,10 @@ export async function clearResolvedSubmissionHold(
         ? null
         : await storedSubmissionHold(db, run.id, reason)
       : reason);
-  if (pauseReason !== reason)
-    await db.videoRun.updateMany({ where: { id: run.id }, data: { pauseReason } });
+  if (pauseReason !== reason) {
+    if (pauseReason) await setSubmissionHold(db, run, pauseReason);
+    else await db.videoRun.updateMany({ where: { id: run.id }, data: { pauseReason: null } });
+  }
   return pauseReason;
 }
 
