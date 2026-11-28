@@ -71,7 +71,12 @@ function harness(): {
   };
   const steps = {
     aggregate: vi.fn(async () => ({ _sum: { costMinor: state.step?.costMinor ?? 0 } })),
-    findFirst: vi.fn(async () => state.step),
+    findFirst: vi.fn(async ({ where }: { where: { key?: unknown; state?: unknown } }) => {
+      const step = state.step;
+      if (typeof where.key === "string" && where.key !== step?.key) return null;
+      if (typeof where.state === "string" && where.state !== step?.state) return null;
+      return step;
+    }),
     findFirstOrThrow: vi.fn(async () => {
       if (!state.step) throw new Error("Missing step");
       return state.step;
