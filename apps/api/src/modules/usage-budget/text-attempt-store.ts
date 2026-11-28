@@ -77,6 +77,7 @@ export type TextAttemptState = {
   usable: boolean;
   actualMinor: number | null;
   validationError: string | null;
+  rawOutputPreview: string | null;
   refusalReason: string | null;
   rejectionCode: string | null;
   credits: Readonly<Record<string, number>>;
@@ -104,6 +105,7 @@ const success = observation.extend({
   output: z.json().optional(),
   usable: z.boolean(),
   validationError: z.string().min(1).max(512).optional(),
+  rawOutputPreview: z.string().max(1024).optional(),
 });
 const nondispatch = z.object({
   dispatchKey: z.string(),
@@ -146,6 +148,7 @@ function initial(dispatchKey: string, event: Evidence): TextAttemptState {
     usable: false,
     actualMinor: null,
     validationError: null,
+    rawOutputPreview: null,
     refusalReason: null,
     rejectionCode: null,
     credits: {},
@@ -260,8 +263,10 @@ function applyObservation(state: TextAttemptState, event: Evidence): void {
       )
         conflicting();
       mergeObservation(state, result);
-      if (result.usable && result.validationError) conflicting();
+      if (result.usable && (result.validationError || result.rawOutputPreview !== undefined))
+        conflicting();
       state.validationError = result.validationError ?? state.validationError;
+      state.rawOutputPreview = result.rawOutputPreview ?? state.rawOutputPreview;
       state.usable = result.usable;
       state.output = result.output ?? null;
       state.phase = "SUCCEEDED";

@@ -190,9 +190,11 @@ async function postStep(tx: Transaction, step: Step, state: TextAttemptState): P
         ...(state.phase === "NOT_DISPATCHED" && { output: { closedBy: "NOT_DISPATCHED" } }),
         costMinor: state.netMinor,
         providerJobId: state.googleId,
-        error: state.validationError
-          ? { code: "SCRIPT_VALIDATION", message: state.validationError }
-          : { code },
+        error: {
+          code: state.validationError && step.key === scriptwriterKey ? "SCRIPT_VALIDATION" : code,
+          ...(state.validationError && { message: state.validationError }),
+          ...(state.rawOutputPreview !== null && { rawOutputPreview: state.rawOutputPreview }),
+        },
         finishedAt: step.finishedAt ?? new Date(),
       },
     });

@@ -1,6 +1,12 @@
 import { assertCaptionDuration } from "./caption-readability.js";
 import { z } from "zod";
-import { HookSchema, CtaSchema, scriptWordBudget, words } from "./script-content.js";
+import {
+  HookSchema,
+  CtaSchema,
+  NARRATION_WORDS_PER_SECOND,
+  scriptWordBudget,
+  words,
+} from "./script-content.js";
 import { StoredChannelBriefSchema, ReferencePinSchema, ShotSpecSchema } from "./foundations.js";
 
 const text = z.string().trim().min(1);
@@ -82,7 +88,7 @@ export function validatePlanningScript(
 ): PlanningScript {
   const script = (version === 2 ? StoredPlanningScriptSchema : PlanningScriptSchema).parse(value);
   const pace = request.brief.narratorVoice?.pace ?? 1;
-  if (version === 2 && words(script.hook) / (3.5 * pace) > 3)
+  if (version === 2 && words(script.hook) / (NARRATION_WORDS_PER_SECOND * pace) > 3)
     throw new Error("Hook exceeds three seconds");
   const body = [...script.beats, script.payoff].join(" ");
   const transcript = planningTranscript(script);
@@ -94,7 +100,8 @@ export function validatePlanningScript(
       cta: script.cta,
       dialogue: body,
       scenes: [],
-      metadata: { targetDurationSeconds: request.brief.targetDurationSeconds * pace },
+      metadata: { targetDurationSeconds: request.brief.targetDurationSeconds },
+      narratorPace: pace,
     })
   )
     throw new Error("Script exceeds narration duration budget");

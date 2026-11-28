@@ -1,4 +1,4 @@
-import { InvalidCompletedScript, isScriptRepair } from "../script/script-repair.js";
+import { isScriptRepair } from "../script/script-repair.js";
 import { redactString } from "@reelforge/observability";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -274,15 +274,14 @@ function completedObservation<T>(step: Step, result: PaidTextResult<T>): TextObs
 
 function failureObservation(step: Step, failure: unknown): TextObservation | null {
   const dispatchKey = step.idempotencyKey;
-  if (failure instanceof InvalidCompletedText)
+  if (failure instanceof InvalidCompletedText && failure.dispatchKey === dispatchKey)
     return {
       kind: "SUCCEEDED",
       data: json({
         dispatchKey,
         usable: false,
-        ...(failure instanceof InvalidCompletedScript && {
-          validationError: failure.validationError,
-        }),
+        validationError: failure.validationError,
+        rawOutputPreview: failure.rawOutputPreview,
         googleId: failure.providerJobId,
         usage: failure.usage,
       }),

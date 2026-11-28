@@ -1,4 +1,5 @@
 import { InvalidCompletedText } from "@reelforge/ai-providers";
+import { redactString } from "@reelforge/observability";
 import { z } from "zod";
 import type { Step } from "../runs/runs.types.js";
 
@@ -27,18 +28,22 @@ export function authorizesScriptRepair(step: Step, spec: unknown): boolean {
 export function validationMessage(error: unknown): string {
   if (error instanceof z.ZodError) {
     const issue = error.issues[0];
-    if (issue) return `${issue.path.join(".") || "script"}: ${issue.message}`.slice(0, 512);
+    if (issue)
+      return redactString(`${issue.path.join(".") || "script"}: ${issue.message}`).slice(0, 512);
   }
-  return error instanceof Error ? error.message.slice(0, 512) : "Invalid script output";
+  return error instanceof Error
+    ? redactString(error.message).slice(0, 512)
+    : "Invalid script output";
 }
 
 export class InvalidCompletedScript extends InvalidCompletedText {
   public constructor(
     completion: Pick<InvalidCompletedText, "usage" | "providerJobId">,
     dispatchKey: string,
-    public readonly validationError: string,
+    reason: string,
+    rawOutput = "",
   ) {
-    super(completion.providerJobId, completion.usage, dispatchKey);
-    this.message = validationError;
+    super(completion.providerJobId, completion.usage, dispatchKey, reason, rawOutput);
+    this.message = this.validationError;
   }
 }

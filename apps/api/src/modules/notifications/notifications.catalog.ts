@@ -32,8 +32,11 @@ export const NOTIFICATION_EVENT_CATALOG = {
     severity: "ACTION_REQUIRED",
     linkKind: "videoRun",
     defaults: { inApp: true, email: true },
-    title: () => "Short needs your approval",
-    body: (p) => `Open the approval inbox (${text(p, "pauseReason", "final approval")}).`,
+    title: (p) => (p.state === "FAILED" ? "Short generation failed" : "Short needs your approval"),
+    body: (p) =>
+      p.state === "FAILED"
+        ? "Open the run to see the failure details."
+        : `Open the approval inbox (${text(p, "pauseReason", "final approval")}).`,
   },
   VIDEO_RUN_DAILY_DIGEST: {
     sourceModule: "M17",

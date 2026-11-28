@@ -10,6 +10,12 @@ function boundedWords(max: number): z.ZodString {
 }
 export const HookSchema = boundedWords(20);
 export const CtaSchema = boundedWords(15);
+export const NARRATION_WORDS_PER_SECOND = 3.5;
+
+export function narrationWordLimit(targetDurationSeconds: number, pace = 1): number {
+  return Math.ceil(targetDurationSeconds * pace * NARRATION_WORDS_PER_SECOND);
+}
+
 /** Conservative speech budget: 210 words/minute. Scene body avoids duplicate aggregate text. */
 export function scriptWordBudget(input: {
   hook: string;
@@ -17,6 +23,7 @@ export function scriptWordBudget(input: {
   dialogue: string;
   narration?: string | undefined;
   metadata: { targetDurationSeconds: number };
+  narratorPace?: number;
   scenes: readonly { dialogue: string; narration?: string | undefined }[];
 }): boolean {
   const sceneBody = input.scenes
@@ -26,6 +33,6 @@ export function scriptWordBudget(input: {
   const body = sceneBody || `${input.dialogue} ${input.narration ?? ""}`;
   return (
     words(`${input.hook} ${body} ${input.cta}`) <=
-    Math.ceil(input.metadata.targetDurationSeconds * 3.5)
+    narrationWordLimit(input.metadata.targetDurationSeconds, input.narratorPace)
   );
 }

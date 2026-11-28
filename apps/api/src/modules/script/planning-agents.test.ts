@@ -73,6 +73,32 @@ describe("V4 structured planning", () => {
     request.brief.languages.script = "Hindi";
     expect(() => validatePlanningScript(scriptFixture(), request)).toThrow("Brief language");
   });
+  it("prompts and validates the same pace-adjusted narration limit", async () => {
+    const request = planningFixture();
+    request.brief.targetDurationSeconds = 30;
+    request.brief.narratorVoice!.pace = 0.75;
+    const script = {
+      ...scriptFixture(),
+      hook: "Look",
+      beats: ["a", "b", "c"],
+      payoff: "go ".repeat(75),
+      cta: "Watch",
+      wordCount: 80,
+    };
+    const generate = vi.fn().mockResolvedValue(script);
+    await expect(
+      new ScriptwriterService({ generate }, prompts).write(context, request),
+    ).rejects.toThrow("Script exceeds narration duration budget");
+    expect(generate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining("at most 79 words for the entire narration"),
+      }),
+    );
+    expect(
+      validatePlanningScript({ ...script, payoff: "go ".repeat(74), wordCount: 79 }, request)
+        .wordCount,
+    ).toBe(79);
+  });
   it.each([
     "Elon Musk explores space",
     "An AI doctor gives health advice",

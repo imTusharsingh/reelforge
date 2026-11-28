@@ -74,7 +74,8 @@ export async function dispatchPlanningText(
         throw new InvalidCompletedScript(
           error,
           step.idempotencyKey,
-          "Expected a valid JSON script",
+          error.validationError,
+          error.rawOutputPreview,
         );
       throw error;
     });
@@ -82,7 +83,12 @@ export async function dispatchPlanningText(
       try {
         input.validateOutput?.(input.schema.parse(result.output));
       } catch (error) {
-        throw new InvalidCompletedScript(result, step.idempotencyKey, validationMessage(error));
+        throw new InvalidCompletedScript(
+          result,
+          step.idempotencyKey,
+          validationMessage(error),
+          JSON.stringify(result.output),
+        );
       }
     }
     return result;
