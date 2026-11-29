@@ -34,28 +34,30 @@ export async function retryRateLimitedShots(
   tx: Transaction,
   run: Run,
   rejectedKey?: string,
-): Promise<string | undefined> {
+): Promise<{ retryStepId?: string; unresolvedStepIds: string[] }> {
   const latest = await db.videoRunStep.findMany({
     where: { runId: run.id, key: rejectedKey ?? { startsWith: "shot-" } },
     orderBy: [{ key: "asc" }, { attempt: "desc" }],
     distinct: ["key"],
   });
-  const candidates = latest.filter(rateLimitedShot);
-  for (const claim of await readAdmissions(db, tx, run.workspaceId, candidates)) {
-    const { step, request, reservation } = claim;
-    if (
-      claim.evidence !== "released-nondispatch" ||
-      request?.errorCode !== "NOT_DISPATCHED" ||
-      !request.actualCost?.isZero() ||
-      reservation?.status !== "RELEASED" ||
-      reservation.correlationId !== step.id ||
-      (reservation.committedMinor ?? 0n) !== 0n
+  const admissions = await readAdmissions(db, tx, run.workspaceId, latest.filter(rateLimitedShot));
+  const unresolvedStepIds = admissions
+    .filter(
+      ({ step, evidence, request, reservation }) =>
+        evidence !== "released-nondispatch" ||
+        request?.errorCode !== "NOT_DISPATCHED" ||
+        !request.actualCost?.isZero() ||
+        reservation?.status !== "RELEASED" ||
+        reservation.correlationId !== step.id ||
+        (reservation.committedMinor ?? 0n) !== 0n,
     )
-      continue;
+    .map(({ step }) => step.id);
+  if (unresolvedStepIds.length) return { unresolvedStepIds };
+  for (const { step } of admissions) {
     const delay = backoff[step.attempt - 1];
     if (rejectedKey && delay === undefined) {
       await transitionLocked(db, run, "PAUSED_BUDGET", rateLimitReason);
-      return;
+      break;
     }
     const rewrite = refusalRewrite(step);
     const { retryAfterMs = 0 } = rejection.parse(step.error);
@@ -74,6 +76,18 @@ export async function retryRateLimitedShots(
         output: { retryAt, ...(rewrite && { refusalRewrite: rewrite }) },
       },
     });
-    if (rejectedKey) return replacement.id;
+    if (rejectedKey) return { retryStepId: replacement.id, unresolvedStepIds };
   }
+  return { unresolvedStepIds };
+}
+
+export async function preserveRateLimitPause(db: Scoped, run: Run): Promise<void> {
+  await db.videoRun.updateMany({
+    where: { id: run.id },
+    data: {
+      state: "PAUSED_BUDGET",
+      pauseReason: rateLimitReason,
+      ...(run.effectiveAutonomy === "L3" && { effectiveAutonomy: "L2" }),
+    },
+  });
 }

@@ -1,4 +1,5 @@
 import { ProviderFailure } from "@reelforge/ai-providers";
+import { ShotSpecSchema } from "@reelforge/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { LocalAssemblyFailure } from "../composition/local-assembly-failure.js";
 import { catalogEntry } from "../notifications/notifications.catalog.js";
@@ -73,6 +74,55 @@ describe.skipIf(!process.env.DATABASE_URL)("generation interruptions", () => {
     expect(
       await t.db.providerRequest.findFirstOrThrow({ where: { correlationId: sibling.id } }),
     ).toMatchObject({ errorCode: OUTCOME_UNKNOWN });
+  });
+
+  it("keeps owner resume paused when a rate-limited shot lacks non-dispatch evidence", async () => {
+    const t = await fixture.tenant();
+    const run = await generating(t);
+    const db = t.store.scoped(t.context);
+    const source = await db.videoRunStep.findFirstOrThrow({
+      where: { runId: run.id, key: "shot-0" },
+    });
+    const dependent = await db.videoRunStep.findFirstOrThrow({
+      where: { runId: run.id, key: "shot-1" },
+    });
+    await db.videoRunStep.updateMany({
+      where: { id: source.id },
+      data: { state: "FAILED", costMinor: 0, error: { code: "PROVIDER_RATE_LIMIT" } },
+    });
+    await db.videoRunStep.updateMany({
+      where: { id: dependent.id },
+      data: {
+        input: {
+          ...ShotSpecSchema.parse(dependent.input),
+          firstFrameFrom: { previousShotOrdinal: 0 },
+        },
+      },
+    });
+    await t.store.transition(
+      t.context,
+      run.id,
+      run.revision,
+      "PAUSED_BUDGET",
+      "PROVIDER_RATE_LIMIT",
+    );
+    const submit = vi.spyOn(t.generation.provider, "submit");
+    const enqueue = vi.spyOn(t.runs, "enqueue");
+
+    await expect(t.control.resume(t.context, run.id)).rejects.toMatchObject({
+      response: { code: "PROVIDER_RATE_LIMIT" },
+    });
+    expect(await t.store.get(t.context, run.id)).toMatchObject({
+      state: "PAUSED_BUDGET",
+      pauseReason: "PROVIDER_RATE_LIMIT",
+    });
+    expect(enqueue).not.toHaveBeenCalled();
+    await t.engine.process(t.runs.job(t.context, run.id, dependent.id));
+    expect(submit).not.toHaveBeenCalled();
+    expect(
+      await db.videoRunStep.findMany({ where: { runId: run.id, key: source.key } }),
+    ).toMatchObject([{ id: source.id, state: "FAILED", costMinor: 0, providerJobId: null }]);
+    expect(await t.db.usageReservation.count({ where: { workspaceId: run.workspaceId } })).toBe(0);
   });
 
   it("names the media pause in the notification and records an implicit sibling hold on the receipt event", async () => {

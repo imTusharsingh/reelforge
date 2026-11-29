@@ -146,7 +146,7 @@ async function failRunIfSettled(
     return;
   if (step.key.startsWith("shot-") && error.code === rateLimitReason) {
     if (run.state === "GENERATING" && !pauseReason)
-      return retryRateLimitedShots(db, tx, run, step.key);
+      return (await retryRateLimitedShots(db, tx, run, step.key)).retryStepId;
     return;
   }
   const frame = /^media:keyframe:(\d+):v(\d+)$/.exec(step.key);
