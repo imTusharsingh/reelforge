@@ -1,3 +1,4 @@
+import { rateLimitDelay } from "../runs/run-rate-limit-retry.js";
 import { hasVideoDelivery, terminalVideo } from "../usage-budget/run-video-terminal.js";
 import {
   observeSubmissionRefusal,
@@ -163,6 +164,8 @@ export class RunGeneration {
         return stopped ? null : 12000;
       }
       await this.boundary.check(context, run);
+      const backoff = rateLimitDelay(step);
+      if (backoff > 0) return backoff;
     }
     return undefined;
   }
@@ -240,16 +243,31 @@ export class RunGeneration {
         throw error;
       if (error instanceof SubmissionRefused)
         await observeSubmissionRefusal(this.runs, this.paid, context, claimed, error);
-      else {
-        const event = await this.paid.finalizeRejected(context, claimed, error);
-        await this.runs.events?.publish(event);
-      }
+      else await this.finalizeRejection(context, claimed, error);
       return this.runs.store
         .scoped(context)
         .videoRunStep.findFirstOrThrow({ where: { id: step.id } });
     }
     await this.paid.recordJob(context, claimed, result.providerJobId);
     return this.runs.attachJob(context, claimed, result.providerJobId);
+  }
+  private async finalizeRejection(
+    context: Context,
+    step: Step,
+    error: ProviderFailure,
+  ): Promise<void> {
+    const event = await this.paid.finalizeRejected(context, step, error);
+    await this.runs.events?.publish(event);
+    if (
+      event.payload &&
+      typeof event.payload === "object" &&
+      "retryStepId" in event.payload &&
+      typeof event.payload.retryStepId === "string"
+    )
+      await this.runs.queue?.enqueue(
+        this.runs.job(context, step.runId, event.payload.retryStepId),
+        event.sequence,
+      );
   }
   private async recoverJob(
     context: Context,

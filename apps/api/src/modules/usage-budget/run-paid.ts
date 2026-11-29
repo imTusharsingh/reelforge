@@ -223,6 +223,8 @@ export class RunPaidCalls {
       providerFailureMessage(failure.kind, failure.http),
       failure.dispatched,
       failure instanceof SubmissionRefused ? failure.providerJobId : null,
+      undefined,
+      failure.kind === "RATE_LIMIT" ? failure.retryAfterMs : undefined,
     );
   }
 

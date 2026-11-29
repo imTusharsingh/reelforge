@@ -1,4 +1,6 @@
+import { rateLimitedShot, rateLimitReason } from "./run-rate-limit-retry.js";
 import { terminalVideo, terminalVideoWhere } from "../usage-budget/run-video-terminal.js";
+import { transitionLocked } from "./runs.store.js";
 import { AUDIO_KEYS, audioOwnerHold, setSubmissionHold } from "./run-audio.js";
 import { isRenderStage, terminalRenderFailure } from "./run-render-stage.js";
 import { MissingVideoPricing } from "../scene-media/media-prices.js";
@@ -213,7 +215,32 @@ export async function clearResolvedSubmissionHold(
       : reason);
   if (pauseReason !== reason) {
     if (pauseReason) await setSubmissionHold(db, run, pauseReason);
-    else await db.videoRun.updateMany({ where: { id: run.id }, data: { pauseReason: null } });
+    else {
+      // A rejection can settle while an unrelated submission is held. Its owner can now retry it.
+      const deferred =
+        ["GENERATING", "PAUSED_BUDGET"].includes(run.state) &&
+        (await db.videoRunStep.findFirst({
+          where: {
+            runId: run.id,
+            key: { startsWith: "shot-" },
+            state: "FAILED",
+            error: { path: ["code"], equals: rateLimitReason },
+            providerJobId: null,
+            costMinor: 0,
+          },
+        }));
+      if (deferred) {
+        if (run.state === "GENERATING")
+          await transitionLocked(db, run, "PAUSED_BUDGET", rateLimitReason);
+        else
+          await db.videoRun.updateMany({
+            where: { id: run.id },
+            data: { pauseReason: rateLimitReason },
+          });
+        return rateLimitReason;
+      }
+      await db.videoRun.updateMany({ where: { id: run.id }, data: { pauseReason: null } });
+    }
   }
   return pauseReason;
 }
@@ -231,7 +258,10 @@ export function generationFailure(db: Scoped, runId: string): Promise<Step | nul
   });
 }
 
-export async function failSettledGeneration(db: Scoped, run: Run): Promise<boolean> {
+export async function failSettledGeneration(
+  db: Scoped,
+  run: Run,
+): Promise<"PAUSED_BUDGET" | "FAILED" | false> {
   if (
     !["GENERATING", "PAUSED_BUDGET", "NEEDS_HUMAN"].includes(run.state) ||
     run.pauseReason?.startsWith("RECONCILE_REQUIRED")
@@ -267,15 +297,16 @@ export async function failSettledGeneration(db: Scoped, run: Run): Promise<boole
     error && typeof error === "object" && "code" in error && typeof error.code === "string"
       ? error.code
       : "PROVIDER_FAILED";
+  const state = !permanent && rateLimitedShot(failed) ? "PAUSED_BUDGET" : "FAILED";
   await db.videoRun.updateMany({
     where: { id: run.id },
     data: {
-      state: "FAILED",
+      state,
       pauseReason: reason,
       ...(run.effectiveAutonomy === "L3" ? { effectiveAutonomy: "L2" } : {}),
     },
   });
-  return true;
+  return state;
 }
 /** A terminal critic may race a legacy replacement. Fence every unsubmitted child under the run lock. */
 async function closeUnsubmittedShots(db: Scoped, tx: Transaction, run: Run): Promise<void> {

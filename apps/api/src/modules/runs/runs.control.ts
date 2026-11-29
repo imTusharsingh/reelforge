@@ -6,6 +6,7 @@ import {
 import { audioOwnerHold, completeAudioOwnerResume, setSubmissionHold } from "./run-audio.js";
 import { confirmTextAttempt } from "../usage-budget/text-attempt-owner.js";
 import { terminalRenderFailure } from "./run-render-stage.js";
+import { retryRateLimitedShots } from "./run-rate-limit-retry.js";
 import { rearmDeniedKeyframes } from "./run-keyframe-budget-recovery.js";
 import { SAVED_CAPTION_PLAN_UNUSABLE } from "../usage-budget/run-caption-admission.js";
 import { releaseSteps } from "./run-close-steps.js";
@@ -277,18 +278,15 @@ export class RunsControl {
         ["SCRIPTING", "SHOT_PLANNING", "GENERATING", "ASSEMBLING", "CRITIC"].includes(
           current.state,
         );
-      if (
-        !clearedStop &&
-        !resolved &&
-        !abandoned &&
-        !["PAUSED_BUDGET", "NEEDS_HUMAN"].includes(current.state)
-      )
+      const paused = ["PAUSED_BUDGET", "NEEDS_HUMAN"].includes(current.state);
+      if (!clearedStop && !resolved && !abandoned && !paused)
         throw new ConflictException("Run cannot resume");
       const state =
         (clearedStop || resolved || abandoned) && current.state !== "PAUSED_BUDGET"
           ? current.state
           : "GENERATING";
       if (current.state === "PAUSED_BUDGET") await rearmDeniedKeyframes(db, tx, current);
+      if (state === "GENERATING") await retryRateLimitedShots(db, tx, current);
       if (audioHold) await completeAudioOwnerResume(db, id);
       await db.videoRun.updateMany({ where: { id }, data: { state, pauseReason: null } });
       return {

@@ -249,13 +249,12 @@ async function writeImport(
   });
   const ownHold = `RECONCILE_REQUIRED: provider submission outcome unknown (${step.id})`;
   const held = plan.outcome === "held" || plan.outcome === "sent";
+  const applyHold = !run.pauseReason && held && !["FAILED", "CANCELED"].includes(run.state);
   await tx.videoRun.updateMany({
     where: { workspaceId: run.workspaceId, id: run.id },
     data: {
       revision: { increment: 1 },
-      ...(!run.pauseReason &&
-        held &&
-        !["FAILED", "CANCELED"].includes(run.state) && { pauseReason: ownHold }),
+      ...(applyHold && { pauseReason: ownHold }),
       ...(plan.outcome === "non-dispatched" &&
         run.pauseReason === ownHold && { pauseReason: null }),
     },
@@ -271,6 +270,7 @@ async function writeImport(
       payload: {
         auditId,
         outcome: plan.outcome,
+        ...(applyHold && { reason: ownHold }),
         requestId: request.id,
         reservationId: reservation.id,
         before: plan.before,

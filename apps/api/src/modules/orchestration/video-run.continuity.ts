@@ -1,4 +1,5 @@
 import type { ShotSpec } from "@reelforge/contracts";
+import { rateLimitedShot } from "../runs/run-rate-limit-retry.js";
 import { SETTLED_SHOTS, failSettledGeneration } from "../runs/run-outcomes.js";
 import type { RunsService } from "../runs/runs.service.js";
 import type { Context, Run, Step } from "../runs/runs.types.js";
@@ -16,6 +17,7 @@ export async function waitForShotContinuity(
     orderBy: { attempt: "desc" },
   });
   if (previous.state === "SUCCEEDED") return undefined;
+  if (rateLimitedShot(previous)) return 12000;
   if (!SETTLED_SHOTS.some((state) => state === previous.state)) return 12000;
   const result = await runs.store.mutate(context, run.id, "step_skipped", async (db, current) => {
     const changed = await db.videoRunStep.updateMany({

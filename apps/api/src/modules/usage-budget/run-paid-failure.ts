@@ -1,3 +1,4 @@
+import { rateLimitReason, retryRateLimitedShots } from "../runs/run-rate-limit-retry.js";
 import { lockVideoJob } from "./video-job-evidence.js";
 import { hasVideoDelivery } from "./run-video-terminal.js";
 import { carryRefusalBill } from "./run-pending-receipt.js";
@@ -31,6 +32,7 @@ export async function finalizeFailed(
   dispatched: boolean,
   providerJobId: string | null = step.providerJobId,
   usage?: Record<string, unknown>,
+  retryAfterMs?: number,
 ): Promise<Event> {
   return failureEvent(
     store.mutate(context, step.runId, "step_failed", async (db, run, tx) => {
@@ -53,15 +55,17 @@ export async function finalizeFailed(
         providerJobId,
         usage,
       );
-      await markStepFailed(db, current, providerJobId, cost, { code: reason, message });
+      const error = { code: reason, message, ...(retryAfterMs && { retryAfterMs }) };
+      await markStepFailed(db, current, providerJobId, cost, error);
       await settleEnvelope(db, run, amount, cost);
-      await failRunIfSettled(context, db, tx, run, current, { code: reason, message });
+      const retryStepId = await failRunIfSettled(context, db, tx, run, current, error);
       return {
         value: null,
         payload: {
           reason,
           message,
           releasedMinor: amount,
+          ...(retryStepId && { retryStepId }),
         },
         stepId: step.id,
       };
@@ -108,7 +112,15 @@ async function previousFailure(db: Scoped, step: Step): Promise<Event> {
 }
 
 function canFinalize(current: Step, step: Step): boolean {
-  if (current.state === "FAILED") return false;
+  if (
+    current.state === "FAILED" ||
+    (current.state === "SKIPPED" &&
+      current.error &&
+      typeof current.error === "object" &&
+      "code" in current.error &&
+      current.error.code === rateLimitReason)
+  )
+    return false;
   const waiting = step.providerJobId !== null;
   if (
     current.state !== (waiting ? "WAITING_EXTERNAL" : "RUNNING") ||
@@ -125,27 +137,21 @@ async function failRunIfSettled(
   run: Run,
   step: Step,
   error: { code: string; message: string },
-): Promise<void> {
+): Promise<string | undefined> {
   const pauseReason = await clearResolvedSubmissionHold(db, tx, run, step.id);
   if (
     run.state === "CANCELED" ||
     (run.state === "FAILED" && step.key.startsWith(referenceMediaPrefix))
   )
     return;
+  if (step.key.startsWith("shot-") && error.code === rateLimitReason) {
+    if (run.state === "GENERATING" && !pauseReason)
+      return retryRateLimitedShots(db, tx, run, step.key);
+    return;
+  }
   const frame = /^media:keyframe:(\d+):v(\d+)$/.exec(step.key);
   if (frame || (step.key.startsWith("shot-") && refusalRewrite(step))) {
-    // A keyframe is bought before its owning shot can claim a video reservation.
-    const owner = frame
-      ? await db.videoRunStep.findFirst({
-          where: {
-            runId: run.id,
-            key: `shot-${frame[1]}`,
-            state: "PENDING",
-            input: { path: ["version"], equals: Number(frame[2]) },
-          },
-          orderBy: { attempt: "desc" },
-        })
-      : step;
+    const owner = frame ? await keyframeOwner(db, run.id, frame) : step;
     if (owner) {
       await closeGeneration(context, db, tx, { ...run, pauseReason }, owner, {
         ...error,
@@ -174,6 +180,19 @@ async function failRunIfSettled(
       },
     });
   }
+}
+
+// A keyframe is bought before its owning shot can claim a video reservation.
+function keyframeOwner(db: Scoped, runId: string, frame: RegExpExecArray): Promise<Step | null> {
+  return db.videoRunStep.findFirst({
+    where: {
+      runId,
+      key: `shot-${frame[1]}`,
+      state: "PENDING",
+      input: { path: ["version"], equals: Number(frame[2]) },
+    },
+    orderBy: { attempt: "desc" },
+  });
 }
 
 async function closeGeneration(

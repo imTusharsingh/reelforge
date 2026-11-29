@@ -1,7 +1,7 @@
 import { acceptedAudio, setSubmissionHold } from "../runs/run-audio.js";
 import { SessionLockBusy } from "../runs/session-lock.js";
 import { isRenderStage, terminalRenderFailure } from "../runs/run-render-stage.js";
-import { assemblyFailure } from "../composition/local-assembly-failure.js";
+import { assemblyFailure, LocalAssemblyFailure } from "../composition/local-assembly-failure.js";
 import { recordAssemblyFailure } from "./assembly-recovery.js";
 import { pauseRejectedAssembly, savedCaptionRejection } from "./saved-caption-recovery.js";
 import { recordShotFailure } from "./video-run.billing-recovery.js";
@@ -10,8 +10,8 @@ import {
   shouldCheckShotBoundary,
 } from "../usage-budget/run-pending-receipt.js";
 import { RunsArtifacts } from "../runs/runs.artifacts.js";
-import { ProviderFailure } from "@reelforge/ai-providers";
-import { ConflictException, HttpException, Injectable } from "@nestjs/common";
+import { generationPause } from "./video-run.pause.js";
+import { ConflictException, Injectable } from "@nestjs/common";
 import { createContext, runWithContext, withSpan, metrics } from "@reelforge/observability";
 import { z } from "zod";
 import { RunsService } from "../runs/runs.service.js";
@@ -39,31 +39,6 @@ import { transitionLocked } from "../runs/runs.store.js";
 import { InvalidVideoFormat, ShotBillingFailure, ShotMediaFailure } from "./video-run.handlers.js";
 import { RunGeneration } from "./video-run.generation.js";
 import { RunPlanning } from "./video-run.planning.js";
-
-const pauseCode = z.enum([
-  "BUDGET_CAP",
-  "BUDGET_EXHAUSTED",
-  "BUDGET_POLICY_UNAVAILABLE",
-  "BUDGET_CURRENCY_MISMATCH",
-  "PROVIDER_REFUSED",
-  "PROVIDER_FAILED",
-  "PROVIDER_OUTAGE",
-  "BUDGET_TIMEZONE_INVALID",
-]);
-function generationPause(error: unknown): string {
-  if (error instanceof ProviderFailure) {
-    if (error.kind === "REFUSAL" || error.kind === "NEEDS_HUMAN") return "PROVIDER_REFUSED";
-    return `PROVIDER_${error.kind}`;
-  }
-  if (error instanceof HttpException) {
-    const response = error.getResponse();
-    if (typeof response === "object" && "code" in response) {
-      const parsed = pauseCode.safeParse(response.code);
-      if (parsed.success) return parsed.data;
-    }
-  }
-  return "GENERATION_FAILED";
-}
 
 @Injectable()
 export class VideoRunEngine {
@@ -177,6 +152,7 @@ export class VideoRunEngine {
     } catch (error) {
       if (error instanceof ConflictException && error.message === "Step already claimed")
         return 12000;
+      if (error instanceof LocalAssemblyFailure && error.retryable) return 12000;
       if (error instanceof SubmissionOutcomeUnknown) throw error;
       return this.handleFailure(context, run, error, stepId);
     }
@@ -286,8 +262,8 @@ export class VideoRunEngine {
       async (db, locked) => {
         if (locked.revision !== run.revision || locked.state !== "GENERATING" || locked.pauseReason)
           return { value: false, payload: { stale: true } };
-        if (await failSettledGeneration(db, locked))
-          return { value: false, payload: { from: locked.state, to: "FAILED" } };
+        const stopped = await failSettledGeneration(db, locked);
+        if (stopped) return { value: false, payload: { from: locked.state, to: stopped } };
         await db.videoRun.updateMany({ where: { id: run.id }, data: { state: "ASSEMBLING" } });
         return { value: true, payload: { from: locked.state, to: "ASSEMBLING" } };
       },

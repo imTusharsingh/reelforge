@@ -19,6 +19,14 @@ function text(payload: Readonly<Record<string, unknown>>, key: string, fallback:
   return typeof value === "string" && value.length > 0 ? value.slice(0, 200) : fallback;
 }
 
+function generationPauseTitle(payload: Readonly<Record<string, unknown>>): string | undefined {
+  if (payload.state !== "PAUSED_BUDGET" && payload.state !== "NEEDS_HUMAN") return;
+  if (payload.pauseReason === "MEDIA_TOOL_UNAVAILABLE")
+    return "Short paused because a media tool is unavailable";
+  if (payload.pauseReason === "PROVIDER_RATE_LIMIT")
+    return "Short paused by the provider rate limit";
+}
+
 /**
  * M17-T01 notification event catalog. The key is the stable event type stored on events,
  * notifications, deliveries, and preferences. Adding a type is additive; renaming or removing one
@@ -32,11 +40,15 @@ export const NOTIFICATION_EVENT_CATALOG = {
     severity: "ACTION_REQUIRED",
     linkKind: "videoRun",
     defaults: { inApp: true, email: true },
-    title: (p) => (p.state === "FAILED" ? "Short generation failed" : "Short needs your approval"),
+    title: (p) =>
+      generationPauseTitle(p) ??
+      (p.state === "FAILED" ? "Short generation failed" : "Short needs your approval"),
     body: (p) =>
-      p.state === "FAILED"
-        ? "Open the run to see the failure details."
-        : `Open the approval inbox (${text(p, "pauseReason", "final approval")}).`,
+      generationPauseTitle(p)
+        ? `Open the run for details (${p.pauseReason}).`
+        : p.state === "FAILED"
+          ? "Open the run to see the failure details."
+          : `Open the approval inbox (${text(p, "pauseReason", "final approval")}).`,
   },
   VIDEO_RUN_DAILY_DIGEST: {
     sourceModule: "M17",
