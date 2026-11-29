@@ -96,13 +96,14 @@ export class RunsStore {
       });
       if (hold && "reason" in fields && fields.reason !== hold) {
         // The original reason is used by receipt and release replay. Give the hold its own event.
-        await db.videoRun.updateMany({ where: { id }, data: { revision: { increment: 1 } } });
+        const sequence = event.sequence + 1;
+        await db.videoRun.updateMany({ where: { id }, data: { revision: sequence } });
         await db.runEvent.create({
           data: {
             workspaceId: run.workspaceId,
             runId: id,
             correlationId: run.correlationId,
-            sequence: event.sequence + 1,
+            sequence,
             type: "reconcile_required",
             payload: { reason: hold },
           },
