@@ -1,3 +1,4 @@
+import type { ProviderMediaDetails } from "@reelforge/ai-providers";
 import { isRenderStage } from "../runs/run-render-stage.js";
 import { rateLimitReason, retryRateLimitedShots } from "../runs/run-rate-limit-retry.js";
 import { lockVideoJob } from "./video-job-evidence.js";
@@ -39,7 +40,7 @@ export async function finalizeFailed(
   message: string,
   dispatched: boolean,
   providerJobId: string | null = step.providerJobId,
-  media?: { mimeType: string; byteSize: number },
+  media?: ProviderMediaDetails,
   retryAfterMs?: number,
 ): Promise<Event> {
   return failureEvent(

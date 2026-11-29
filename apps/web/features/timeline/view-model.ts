@@ -61,6 +61,10 @@ export function pauseLabel(reason: string): string {
     )[reason] ?? reason
   );
 }
+export function canSettleTerminalText(run: RunSummary): boolean {
+  return run.state === "FAILED" || run.state === "CANCELED";
+}
+
 export function runPauseLabel(detail: RunDetailView): string {
   const reason = detail.run.pauseReason;
   if (!reason || reason === "PUBLISH_DRY_RUN") return "";
@@ -73,7 +77,9 @@ export function runPauseLabel(detail: RunDetailView): string {
     return (
       `The provider may have billed this attempt. ${estimate} until the outcome is confirmed. Check provider billing before taking action.` +
       (step?.confirmTerminalText
-        ? " A workspace owner can request one new paid attempt within the remaining budget."
+        ? canSettleTerminalText(detail.run)
+          ? " A workspace owner can confirm the call ended and settle the reservation."
+          : " A workspace owner can request one new paid attempt within the remaining budget."
         : "")
     );
   }

@@ -120,7 +120,8 @@ export async function remainingSubmissionHold(
       // Sibling settlement is not evidence that a sender lost its response.
       !(
         settling &&
-        (admission.evidence === "dispatching" ||
+        (admission.evidence === "text-prepared" ||
+          admission.evidence === "dispatching" ||
           (!step.key.startsWith("media:text:") && jobIdFromAdmission(admission)))
       ) &&
       !recoverableJob(step) &&

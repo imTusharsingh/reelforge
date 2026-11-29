@@ -14,7 +14,13 @@ import { useRun } from "./use-run";
 import { RunCost } from "./run-cost";
 import { runRequest } from "./client";
 import { PageHeading } from "../../components/ui/page-heading";
-import { dollars, runMetadata, runPauseLabel, stateLabel } from "./view-model";
+import {
+  canSettleTerminalText,
+  dollars,
+  runMetadata,
+  runPauseLabel,
+  stateLabel,
+} from "./view-model";
 import { ApprovalPanel, CriticSummary } from "../approvals/approval-panel";
 
 export function RunScreen({ id, review = false }: { id: string; review?: boolean }): JSX.Element {
@@ -215,6 +221,7 @@ function AbandonControls({
   controls: { action, busy },
 }: Pick<RunContentProps, "detail" | "controls">): JSX.Element {
   const owner = useActiveWorkspace().role === "OWNER";
+  const terminal = canSettleTerminalText(detail.run);
   return (
     <>
       {" "}
@@ -236,11 +243,11 @@ function AbandonControls({
             tone="danger"
             onClick={() => {
               const text = step.confirmTerminalText;
-              const reask = text && detail.run.state !== "FAILED";
+              const reask = text && !terminal;
               if (
                 window.confirm(
                   text
-                    ? detail.run.state === "FAILED"
+                    ? terminal
                       ? `Confirm the provider call ended and settle the ${dollars(step.costMinor ?? 0)} charge?`
                       : `Request one new paid attempt? The original ${dollars(step.costMinor ?? 0)} reservation stays held. Both calls count toward the cap.`
                     : "Abandon this attempt? Only a confirmed undispatched attempt can release its reservation.",
@@ -253,7 +260,7 @@ function AbandonControls({
             }}
           >
             {step.confirmTerminalText
-              ? detail.run.state === "FAILED"
+              ? terminal
                 ? "Settle terminal text call"
                 : "Re-ask text call"
               : `Abandon ${step.key}`}

@@ -275,7 +275,8 @@ export class RunsService {
         const named = !!run.pauseReason?.includes(step.id);
         const candidate =
           step.key.startsWith("media:text:") &&
-          ((held && named && !reaskedKeys.has(step.key)) ||
+          (run.state === "CANCELED" ||
+            (held && named && !reaskedKeys.has(step.key)) ||
             (run.state === "FAILED" && step.state === "FAILED"));
         return {
           ...step,

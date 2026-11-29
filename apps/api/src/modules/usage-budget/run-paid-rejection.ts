@@ -1,3 +1,4 @@
+import type { ProviderMediaDetails } from "@reelforge/ai-providers";
 import { terminalVideo } from "./run-video-terminal.js";
 import { pendingCorrection } from "./run-pending-receipt.js";
 import type { Prisma } from "@reelforge/database";
@@ -20,7 +21,7 @@ type Failure = {
   dispatched: boolean;
   cost: number;
   providerJobId: string | null;
-  media?: { mimeType: string; byteSize: number };
+  media?: ProviderMediaDetails;
 };
 export async function settleFailedRequest(
   ledger: Pick<UsageBudgetService, "commit" | "release">,

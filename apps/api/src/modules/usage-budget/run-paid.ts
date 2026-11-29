@@ -21,6 +21,7 @@ import {
   ProviderFailure,
   SubmissionRefused,
   providerFailureMessage,
+  type ProviderMediaDetails,
 } from "@reelforge/ai-providers";
 import { ConflictException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { UsageBudgetService } from "./usage-budget.service.js";
@@ -239,7 +240,8 @@ export class RunPaidCalls {
   public finalizeInvalidAudio(
     context: Context,
     step: Step,
-    media: { message: string; mimeType: string; byteSize: number },
+    message: string,
+    media: ProviderMediaDetails,
   ): Promise<Event> {
     return finalizeFailed(
       this.store,
@@ -247,7 +249,7 @@ export class RunPaidCalls {
       context,
       step,
       "PROVIDER_INVALID_AUDIO",
-      media.message,
+      message,
       true,
       step.providerJobId,
       { mimeType: media.mimeType, byteSize: media.byteSize },
@@ -274,7 +276,7 @@ export class RunPaidCalls {
     dispatched: boolean,
     cost: number,
     providerJobId = step.providerJobId,
-    media?: { mimeType: string; byteSize: number },
+    media?: ProviderMediaDetails,
   ): Promise<number> {
     return settleFailedRequest(this.usage, tx, context, step, {
       message,

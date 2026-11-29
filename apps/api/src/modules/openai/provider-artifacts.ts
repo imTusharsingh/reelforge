@@ -29,9 +29,10 @@ export class ProviderArtifacts implements ArtifactStore {
     input: Uint8Array,
     mimeType: string,
     trimSeconds?: number,
+    pcmByteOrder?: "little" | "big",
   ): Promise<Omit<ClipArtifact, "billedSeconds">> {
     try {
-      return await this.saveValidated(providerInput(input, mimeType), trimSeconds);
+      return await this.saveValidated(providerInput(input, mimeType, pcmByteOrder), trimSeconds);
     } catch (error) {
       if (error instanceof MediaValidationError)
         throw new InvalidProviderMedia(

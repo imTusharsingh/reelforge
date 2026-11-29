@@ -45,7 +45,7 @@ function audioContainer(body: Buffer, sniffFrame: boolean): string | undefined {
   if (body.length >= 4 && body.readUInt32BE(0) === 0x1a45dfa3) return "matroska";
 }
 
-function wave(body: Buffer, format: number, parameters: string[]): Buffer {
+function wave(body: Buffer, format: number, parameters: string[], bigEndian: boolean): Buffer {
   const params = new Map(
     parameters.map((p) => {
       const [name, value] = p.trim().split("=");
@@ -78,12 +78,13 @@ function wave(body: Buffer, format: number, parameters: string[]): Buffer {
   header.writeUInt16LE(bytes * 8, 34);
   header.write("data", 36);
   header.writeUInt32LE(body.length, 40);
-  return Buffer.concat([header, body]);
+  return Buffer.concat([header, bigEndian ? body.swap16() : body]);
 }
 
 export function providerInput(
   input: Uint8Array,
   declared: string,
+  pcmByteOrder?: "little" | "big",
 ): { body: Buffer; mimeType: string; format?: string } {
   if (!input.length || input.length > 100 * 1024 * 1024)
     throw new MediaValidationError("Invalid provider media");
@@ -97,7 +98,11 @@ export function providerInput(
     throw new MediaValidationError("Invalid provider media");
   const raw = rawFormats.get(type);
   const magic = audioContainer(body, !raw);
-  if (!magic && raw) return { body: wave(body, raw, params), mimeType: "audio/wav", format: "wav" };
+  if (!magic && raw) {
+    const bigEndian =
+      raw === 1 && (pcmByteOrder ?? (type === "audio/l16" ? "big" : "little")) === "big";
+    return { body: wave(body, raw, params, bigEndian), mimeType: "audio/wav", format: "wav" };
+  }
   const format = magic ?? formats.get(type);
   if (!format) throw new MediaValidationError("Invalid provider media");
   return {

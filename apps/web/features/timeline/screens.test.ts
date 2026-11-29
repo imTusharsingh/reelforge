@@ -216,12 +216,13 @@ describe("V8 mounted experience with fake HTTP", () => {
     await act(async () => FakeEventSource.instances[0]!.emit("reshoot_requested", 8));
     expect(redo()?.disabled).toBe(true);
   });
-  it.each(["SCRIPTING", "FAILED"] as const)(
+  it.each(["SCRIPTING", "FAILED", "CANCELED"] as const)(
     "requires owner confirmation to settle text in %s",
     async (state) => {
       const data = detail(),
         id = crypto.randomUUID();
       const failed = state === "FAILED";
+      const terminal = state !== "SCRIPTING";
       data.run.state = state;
       data.run.pauseReason = failed
         ? "UNAUTHENTICATED"
@@ -253,16 +254,19 @@ describe("V8 mounted experience with fake HTTP", () => {
       if (!failed) expect(host.textContent).toContain("Awaiting reconciliation");
       expect(host.textContent).not.toContain(id);
       const settle = Array.from(host.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes(failed ? "Settle terminal" : "Re-ask"),
+        b.textContent?.includes(terminal ? "Settle terminal text call" : "Re-ask text call"),
       )!;
       await act(async () => settle.click());
-      expect(fetcher.mock.calls.some(([url]) => url.includes("/abandon"))).toBe(false);
+      expect(confirm).toHaveBeenCalledWith(
+        expect.stringContaining(terminal ? "settle the $0.17 charge" : "one new paid attempt"),
+      );
+      expect(fetcher.mock.calls.some(([url]) => /\/(?:abandon|reask)\?/.test(url))).toBe(false);
       confirm.mockReturnValue(true);
       await act(async () => settle.click());
       expect(fetcher).toHaveBeenCalledWith(
-        expect.stringContaining(failed ? "/abandon?" : "/reask?"),
+        expect.stringContaining(`steps/${id}/${terminal ? "abandon" : "reask"}?`),
         expect.objectContaining({
-          body: JSON.stringify(failed ? { confirmedTerminalText: true } : {}),
+          body: JSON.stringify(terminal ? { confirmedTerminalText: true } : {}),
         }),
       );
     },

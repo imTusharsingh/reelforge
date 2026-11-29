@@ -5,6 +5,7 @@ import { MediaReceiptSchema, type MediaReceipt } from "@reelforge/contracts";
 import {
   type MediaJobPort,
   type ClipArtifact,
+  InvalidAudioPayload,
   ProviderFailure,
   SubmissionRefused,
 } from "@reelforge/ai-providers";
@@ -184,9 +185,16 @@ export class MediaJobs {
     const media = await port
       .fetch(step.providerJobId!, seconds || undefined)
       .catch(async (error: unknown) => {
-        if (!(error instanceof InvalidProviderMedia) || (key !== "narration" && key !== "music"))
+        if (key !== "narration" && key !== "music") throw error;
+        if (!(error instanceof InvalidProviderMedia || error instanceof InvalidAudioPayload))
           throw error;
-        const event = await this.access.paid.finalizeInvalidAudio(context, step, error);
+        const media = error instanceof InvalidAudioPayload ? error.media : error;
+        const event = await this.access.paid.finalizeInvalidAudio(
+          context,
+          step,
+          error.message,
+          media,
+        );
         await this.access.runs.events?.publish(event);
         throw new TerminalMediaJobFailure("PROVIDER_INVALID_AUDIO");
       });

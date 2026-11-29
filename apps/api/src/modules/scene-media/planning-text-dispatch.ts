@@ -3,23 +3,18 @@ import { z } from "zod";
 import type { TextPort } from "../reference-library/planning.ports.js";
 import { planningPromptReceiptSchema } from "../script/planning.service.js";
 import type { Context, Step } from "../runs/runs.types.js";
-import {
-  InvalidCompletedScript,
-  isScriptRepair,
-  validationMessage,
-} from "../script/script-repair.js";
+import { InvalidCompletedScript, validationMessage } from "../script/script-repair.js";
 import { paidTextEnabled, type PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
 import type { MediaAccounts } from "./media-accounts.js";
 import type { MediaPorts } from "./media-ports.js";
 
-const repairSpec = z.object({
-  repairOf: z.uuid(),
+const planningSpec = z.object({
+  repairOf: z.uuid().optional(),
   prompt: z.string(),
   promptVersion: planningPromptReceiptSchema,
 });
-// A provably unsent repair keeps its original prompt and repair identity across restarts.
-export function savedRepairSpec(step: Step): z.infer<typeof repairSpec> | undefined {
-  if (isScriptRepair(step)) return z.object({ spec: repairSpec }).parse(step.input).spec;
+export function savedPlanningSpec(step: Step): z.infer<typeof planningSpec> {
+  return z.object({ spec: planningSpec }).parse(step.input).spec;
 }
 
 export type PlanningTextInput = Parameters<TextPort["generate"]>[0];

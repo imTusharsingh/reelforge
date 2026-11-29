@@ -1,4 +1,5 @@
 import {
+  EmptyMediaResponse,
   ProviderFailure,
   SubmissionRefused,
   TerminalMediaJob,
@@ -14,6 +15,15 @@ import type {
   MediaDeliveryFailure,
   RecordBilledSeconds,
 } from "./ports.js";
+
+export type ProviderMediaDetails = { mimeType: string | null; byteSize: number | null };
+
+export class InvalidAudioPayload extends ProviderFailure {
+  public constructor(public readonly media: ProviderMediaDetails) {
+    super("INVALID", true);
+    this.message = "Invalid completed provider audio payload";
+  }
+}
 
 /** REST Interactions boundary. Callers persist the returned id before scheduling polls. */
 export class Interactions {
@@ -72,17 +82,36 @@ export class Interactions {
     kind: "video" | "image" | "audio",
     trimSeconds?: number,
   ): ReturnType<ArtifactStore["save"]> {
-    const content = this.outputs(response)
-      .filter((item) => item.type === kind)
-      .at(-1);
-    if (!content) throw new ProviderFailure("INVALID", true);
-    const bytes =
-      typeof content.uri === "string"
-        ? await this.http.bytes(content.uri)
-        : kind === "audio" && content.data === ""
-          ? new Uint8Array()
-          : this.decode(requiredString(content.data));
-    return this.store.save(bytes, requiredString(content.mime_type), trimSeconds);
+    let declared: unknown;
+    let bytes: Uint8Array | undefined;
+    let mimeType: string;
+    try {
+      const content = this.outputs(response).findLast((item) => item.type === kind);
+      if (!content) throw new ProviderFailure("INVALID", true);
+      declared = content.mime_type;
+      bytes =
+        typeof content.uri === "string"
+          ? await this.http.bytes(content.uri)
+          : kind === "audio" && content.data === ""
+            ? new Uint8Array()
+            : this.decode(requiredString(content.data));
+      mimeType = requiredString(declared);
+    } catch (error) {
+      const invalidContent =
+        error instanceof ProviderFailure && error.kind === "INVALID" && !error.http;
+      const invalidUri =
+        error instanceof TypeError && "code" in error && error.code === "ERR_INVALID_URL";
+      if (kind !== "audio" || !(invalidContent || invalidUri)) throw error;
+      throw new InvalidAudioPayload({
+        mimeType:
+          typeof declared === "string" ? declared.replace(/[^ -~]/g, "").slice(0, 200) : null,
+        byteSize: error instanceof EmptyMediaResponse ? 0 : (bytes?.byteLength ?? null),
+      });
+    }
+    // Gemini raw PCM is little-endian even when the Interactions MIME is audio/L16.
+    return kind === "audio"
+      ? this.store.save(bytes, mimeType, trimSeconds, "little")
+      : this.store.save(bytes, mimeType, trimSeconds);
   }
   private async recordTerminalBilling(
     response: Json,

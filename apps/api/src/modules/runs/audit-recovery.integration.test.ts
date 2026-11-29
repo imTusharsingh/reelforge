@@ -236,6 +236,72 @@ test("the owner can re-ask the director once while its original reservation stay
   );
 });
 
+test("a re-asked script repair retains its original writer and stops after another invalid script", async () => {
+  vi.stubEnv("GEMINI_TEXT_MODEL", "fixture-text");
+  const t = await fixture.tenant(
+    "L2",
+    30,
+    {
+      providerId: "gemini",
+      voiceId: "fixture",
+      language: "English",
+      pace: 1,
+    },
+    false,
+  );
+  const native = fakeMediaPorts(
+    t.run.workspaceId,
+    t.storage,
+    {
+      clip: Buffer.alloc(0),
+      image: Buffer.alloc(0),
+      audio: Buffer.alloc(0),
+    },
+    [],
+  );
+  const keys: string[] = [];
+  native.text.completePaid = async <T>(
+    spec: TextSpec<T>,
+    key: string,
+    sent?: () => Promise<void>,
+  ): Promise<TextCompletion<T>> => {
+    await sent?.();
+    keys.push(key);
+    if (keys.length === 2) throw new Error("repair timeout");
+    return {
+      dispatchKey: key,
+      output: spec.parse({ ...scriptFixture(), hook: "leaf ".repeat(11) }),
+      providerJobId: null,
+      usage: {},
+    };
+  };
+  const { planning } = bindMedia(t, native);
+  await t.engine.process(t.runs.job(t.context, t.run.id));
+  const run = await t.store.get(t.context, t.run.id);
+  await expect(planning.plan(t.context, run, t.brief)).rejects.toThrow("repair timeout");
+  const where = { runId: run.id, key: "media:text:scriptwriter" };
+  const original = await t.db.videoRunStep.findFirstOrThrow({ where: { ...where, attempt: 1 } });
+  const repair = await t.db.videoRunStep.findFirstOrThrow({ where: { ...where, attempt: 2 } });
+  await reaskTextAttempt(t.runs, t.context, run.id, repair.id);
+  await expect(planning.plan(t.context, run, t.brief)).rejects.toThrow();
+  const replacement = await t.db.videoRunStep.findFirstOrThrow({ where: { ...where, attempt: 3 } });
+  expect(replacement).toMatchObject({
+    state: "FAILED",
+    input: { spec: { repairOf: original.id } },
+    error: { code: "SCRIPT_VALIDATION" },
+  });
+  expect(replacement.input).toEqual(repair.input);
+  expect(await t.store.get(t.context, run.id)).toMatchObject({
+    state: "FAILED",
+    pauseReason: "SCRIPT_VALIDATION",
+  });
+  expect(keys).toEqual([
+    original.idempotencyKey,
+    repair.idempotencyKey,
+    replacement.idempotencyKey,
+  ]);
+});
+
 test("reports effective Brief caps in both spend views", async () => {
   const t = await fixture.tenant();
   const policy = {

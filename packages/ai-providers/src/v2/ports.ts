@@ -23,6 +23,7 @@ export interface ArtifactStore {
     body: Uint8Array,
     mimeType: string,
     trimSeconds?: number,
+    pcmByteOrder?: "little" | "big",
   ): Promise<Omit<ClipArtifact, "billedSeconds">>;
 }
 export interface ReferenceResolver {
