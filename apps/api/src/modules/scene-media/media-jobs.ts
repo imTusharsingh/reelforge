@@ -19,6 +19,7 @@ import {
 import { referenceMediaPrefix } from "../runs/run-outcomes.js";
 import { MediaAccess } from "./media-access.js";
 import { MediaAccounts } from "./media-accounts.js";
+import { InvalidProviderMedia } from "../openai/provider-audio.js";
 class TerminalMediaJobFailure extends ConflictException {}
 export class MediaChecksumMismatch extends Error {}
 
@@ -180,7 +181,15 @@ export class MediaJobs {
       await this.access.runs.events?.publish(event);
       throw new TerminalMediaJobFailure(code);
     }
-    const media = await port.fetch(step.providerJobId!, seconds || undefined);
+    const media = await port
+      .fetch(step.providerJobId!, seconds || undefined)
+      .catch(async (error: unknown) => {
+        if (!(error instanceof InvalidProviderMedia) || (key !== "narration" && key !== "music"))
+          throw error;
+        const event = await this.access.paid.finalizeInvalidAudio(context, step, error);
+        await this.access.runs.events?.publish(event);
+        throw new TerminalMediaJobFailure("PROVIDER_INVALID_AUDIO");
+      });
     const body = await this.bytes(context, media);
     const artifact = await this.access.artifacts.put(context, mediaKind(key), body, media.mimeType);
     const receipt = MediaReceiptSchema.parse({

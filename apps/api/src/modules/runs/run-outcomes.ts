@@ -1,8 +1,8 @@
 import { rateLimitedShot, rateLimitReason } from "./run-rate-limit-retry.js";
 import { terminalVideo, terminalVideoWhere } from "../usage-budget/run-video-terminal.js";
 import { transitionLocked } from "./runs.store.js";
-import { AUDIO_KEYS, audioOwnerHold, setSubmissionHold } from "./run-audio.js";
-import { isRenderStage, terminalRenderFailure } from "./run-render-stage.js";
+import { audioOwnerHold, setSubmissionHold } from "./run-audio.js";
+import { terminalRenderFailure } from "./run-render-stage.js";
 import { MissingVideoPricing } from "../scene-media/media-prices.js";
 import { releaseSteps } from "./run-close-steps.js";
 import { correctionHold, pendingCorrectionWhere } from "../usage-budget/run-pending-receipt.js";
@@ -117,13 +117,11 @@ export async function remainingSubmissionHold(
     return legacyBillingHold;
   const other = admissions.find(
     ({ step, ...admission }) =>
-      // An active audio sender can be between dispatch and attachment while its sibling
-      // settles. Only an explicit reconciliation decision should hold this normal handoff.
+      // Sibling settlement is not evidence that a sender lost its response.
       !(
         settling &&
-        isRenderStage(run.state) &&
-        AUDIO_KEYS.includes(step.key) &&
-        admission.evidence === "dispatching"
+        (admission.evidence === "dispatching" ||
+          (!step.key.startsWith("media:text:") && jobIdFromAdmission(admission)))
       ) &&
       !recoverableJob(step) &&
       (!!step.providerJobId || !canRollback(admission)),

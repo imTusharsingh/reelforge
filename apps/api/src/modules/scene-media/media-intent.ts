@@ -1,9 +1,41 @@
 import type { Prisma } from "@reelforge/database";
-import type { Run, Scoped, Step, Transaction } from "../runs/runs.types.js";
+import { json, type Run, type Scoped, type Step, type Transaction } from "../runs/runs.types.js";
 import { appendTextEvidence } from "../usage-budget/text-attempt-store.js";
 import { prepareTextData } from "../usage-budget/text-attempt-runtime.js";
 
 type BudgetEnvelope = Prisma.BudgetEnvelopeGetPayload<object>;
+export async function claimMediaIntent(
+  db: Scoped,
+  run: Run,
+  previous: Step | null,
+  reask: boolean,
+  key: string,
+  input: unknown,
+  modelId: string,
+  costMinor: number | null,
+): Promise<Step> {
+  const admission = {
+    state: "RUNNING" as const,
+    input: json({ spec: input, modelId }),
+    startedAt: new Date(),
+  };
+  if (previous && reask)
+    return db.videoRunStep.update({ where: { id: previous.id }, data: admission });
+  const attempt = (previous?.attempt ?? 0) + 1;
+  return db.videoRunStep.create({
+    data: {
+      ...admission,
+      workspaceId: run.workspaceId,
+      runId: run.id,
+      key,
+      attempt,
+      costMinor,
+      providerId: "gemini",
+      idempotencyKey: `${run.id}:${key}:${attempt}`,
+    },
+  });
+}
+
 export async function prepareMediaIntent(
   tx: Transaction,
   db: Scoped,

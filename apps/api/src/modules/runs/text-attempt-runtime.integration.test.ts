@@ -337,6 +337,7 @@ test("a lost owner acknowledgment replays after a late 401 reverses the booking 
   ).rejects.toThrow();
 
   const mutate = t.store.mutate.bind(t.store);
+  await t.control.cancel(t.context, step.runId);
   const ack = vi.spyOn(t.store, "mutate").mockImplementation(async (context, id, type, work) => {
     const result = await mutate(context, id, type, work);
     if (type === "text_owner_confirmed") throw new Error("confirmation acknowledgment dropped");
@@ -382,7 +383,7 @@ test("a lost owner acknowledgment replays after a late 401 reverses the booking 
   expect(await snapshot(t, step)).toEqual(settled);
   expect(
     await t.db.runEvent.count({
-      where: { runId: step.runId, stepId: step.id, type: "step_failed" },
+      where: { runId: step.runId, stepId: step.id, type: "text_owner_confirmed" },
     }),
   ).toBe(1);
   expect(settled.journal.filter(({ kind }) => kind === "OWNER_CONFIRMED")).toHaveLength(1);

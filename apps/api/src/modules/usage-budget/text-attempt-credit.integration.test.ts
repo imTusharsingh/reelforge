@@ -157,6 +157,7 @@ async function rejectedAttempt(): Promise<{
       kind: "REJECTED",
       data: { dispatchKey: step.idempotencyKey, code: "INVALID_ARGUMENT", httpStatus: 400 },
     });
+  await tenant.control.cancel(context, step.runId);
   const confirm = (): ReturnType<typeof confirmTextAttempt> =>
     confirmTextAttempt(tenant.runs, context, step.runId, step.id);
   return { tenant, step, send, reject, confirm };

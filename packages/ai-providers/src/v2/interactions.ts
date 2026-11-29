@@ -79,7 +79,9 @@ export class Interactions {
     const bytes =
       typeof content.uri === "string"
         ? await this.http.bytes(content.uri)
-        : this.decode(requiredString(content.data));
+        : kind === "audio" && content.data === ""
+          ? new Uint8Array()
+          : this.decode(requiredString(content.data));
     return this.store.save(bytes, requiredString(content.mime_type), trimSeconds);
   }
   private async recordTerminalBilling(

@@ -32,6 +32,7 @@ import {
   attachRecoveredTextEvidence,
   RecoveredTextEvidenceSchema,
 } from "./recovered-text-evidence.js";
+import { reaskTextAttempt } from "../usage-budget/text-attempt-owner.js";
 import { RunsControl } from "./runs.control.js";
 import { RunsArtifacts } from "./runs.artifacts.js";
 import { RunCreateSchema, type Context } from "./runs.types.js";
@@ -151,6 +152,22 @@ export class RunsController {
       this.id(stepId),
     );
   }
+  @Post(":id/steps/:stepId/reask")
+  @HttpCode(204)
+  public async reaskText(
+    @Req() request: AuthenticatedRequest,
+    @Param("id") id: string,
+    @Param("stepId") stepId: string,
+    @Query("workspaceId") workspaceId: string,
+  ): Promise<void> {
+    await reaskTextAttempt(
+      this.runs,
+      await this.context(request, workspaceId),
+      this.id(id),
+      this.id(stepId),
+    );
+  }
+
   @Post(":id/steps/:stepId/text-evidence")
   @HttpCode(204)
   public async recordTextEvidence(

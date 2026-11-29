@@ -253,15 +253,17 @@ describe("V8 mounted experience with fake HTTP", () => {
       if (!failed) expect(host.textContent).toContain("Awaiting reconciliation");
       expect(host.textContent).not.toContain(id);
       const settle = Array.from(host.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes(failed ? "Settle terminal" : "Confirm terminal"),
+        b.textContent?.includes(failed ? "Settle terminal" : "Re-ask"),
       )!;
       await act(async () => settle.click());
       expect(fetcher.mock.calls.some(([url]) => url.includes("/abandon"))).toBe(false);
       confirm.mockReturnValue(true);
       await act(async () => settle.click());
       expect(fetcher).toHaveBeenCalledWith(
-        expect.stringContaining("/abandon?"),
-        expect.objectContaining({ body: JSON.stringify({ confirmedTerminalText: true }) }),
+        expect.stringContaining(failed ? "/abandon?" : "/reask?"),
+        expect.objectContaining({
+          body: JSON.stringify(failed ? { confirmedTerminalText: true } : {}),
+        }),
       );
     },
   );

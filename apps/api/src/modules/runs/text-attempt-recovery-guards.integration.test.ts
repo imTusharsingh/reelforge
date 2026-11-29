@@ -169,6 +169,7 @@ test.each([503, undefined, null, "401", 403])(
     await expect(
       accounts.dispatchTextAttempt(t.context, step, invocation(step, transport)),
     ).rejects.toThrow();
+    await t.control.cancel(t.context, step.runId);
     await t.control.abandonTerminalText(t.context, step.runId, step.id);
     const { journal } = await snapshot(t, step);
     const arm = journal.find((event) => event.kind === "ARMED")!;

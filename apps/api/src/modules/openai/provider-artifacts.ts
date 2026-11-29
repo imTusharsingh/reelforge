@@ -7,6 +7,7 @@ import type { ArtifactStore, ClipArtifact } from "@reelforge/ai-providers";
 import type { StoragePort } from "../asset/storage/storage.port.js";
 import { MediaValidationError, type ProcessRunner } from "@reelforge/media";
 import { SpawnProcessRunner } from "../composition/composition.engine.js";
+import { InvalidProviderMedia, providerInput } from "./provider-audio.js";
 const probeSchema = z.object({
   streams: z.array(
     z.object({
@@ -29,19 +30,32 @@ export class ProviderArtifacts implements ArtifactStore {
     mimeType: string,
     trimSeconds?: number,
   ): Promise<Omit<ClipArtifact, "billedSeconds">> {
-    validateInput(input, mimeType);
+    try {
+      return await this.saveValidated(providerInput(input, mimeType), trimSeconds);
+    } catch (error) {
+      if (error instanceof MediaValidationError)
+        throw new InvalidProviderMedia(
+          error.message,
+          mimeType.replace(/[^ -~]/g, "").slice(0, 200),
+          input.byteLength,
+        );
+      throw error;
+    }
+  }
+  private async saveValidated(
+    { body, mimeType, format }: ReturnType<typeof providerInput>,
+    trimSeconds?: number,
+  ): Promise<Omit<ClipArtifact, "billedSeconds">> {
     const directory = await mkdtemp(join(tmpdir(), "reelforge-provider-"));
     try {
       const source = join(directory, "source");
-      await writeFile(source, input);
-      let body = Buffer.from(input);
+      await writeFile(source, body);
       let path = source;
-      if (trimSeconds !== undefined) {
+      if (trimSeconds !== undefined || (format && !["mp3", "wav"].includes(format))) {
+        if (!format) throw new MediaValidationError("Expected provider audio");
         if (
-          !Number.isFinite(trimSeconds) ||
-          trimSeconds <= 0 ||
-          trimSeconds > 120 ||
-          !mimeType.startsWith("audio/")
+          trimSeconds !== undefined &&
+          (!Number.isFinite(trimSeconds) || trimSeconds <= 0 || trimSeconds > 120)
         )
           throw new Error("Invalid music trim");
         path = join(directory, "trimmed.mp3");
@@ -49,10 +63,16 @@ export class ProviderArtifacts implements ArtifactStore {
           "-nostdin",
           "-v",
           "error",
+          "-protocol_whitelist",
+          "file",
+          "-f",
+          format,
           "-i",
           source,
           "-t",
-          String(trimSeconds),
+          String(trimSeconds ?? 120),
+          "-map",
+          "0:a:0",
           "-vn",
           "-c:a",
           "libmp3lame",
@@ -61,7 +81,7 @@ export class ProviderArtifacts implements ArtifactStore {
         body = await readFile(path);
         mimeType = "audio/mpeg";
       }
-      const metadata = await this.probe(path, mimeType);
+      const metadata = await this.probe(path, mimeType, path === source ? format : "mp3");
       const checksumSha256 = createHash("sha256").update(body).digest("hex");
       const objectKey = `providers/${checksumSha256}`;
       const stored = await this.storage.putObject({
@@ -83,7 +103,13 @@ export class ProviderArtifacts implements ArtifactStore {
   ): Promise<{ stdout: string }> {
     const result = await this.runner.run({ executable, argv, signal: AbortSignal.timeout(30000) });
     if (result.exitCode !== 0) {
-      if (executable === "ffprobe") throw new MediaValidationError("Provider media process failed");
+      if (
+        executable === "ffprobe" ||
+        /invalid data|invalid argument|decoding|matches no streams|header missing|end of file|could not find codec parameters/i.test(
+          result.stderr,
+        )
+      )
+        throw new MediaValidationError("Provider media process failed");
       throw new Error("Provider media process failed");
     }
     return result;
@@ -91,10 +117,12 @@ export class ProviderArtifacts implements ArtifactStore {
   private async probe(
     path: string,
     mimeType: string,
+    format?: string,
   ): Promise<{ durationSeconds: number; width: number; height: number; fps: number }> {
     const { stdout } = await this.execute("ffprobe", [
       "-v",
       "error",
+      ...(format ? ["-protocol_whitelist", "file", "-f", format] : []),
       "-show_streams",
       "-show_format",
       "-of",
@@ -123,13 +151,4 @@ export class ProviderArtifacts implements ArtifactStore {
       throw new MediaValidationError("Invalid probed provider media");
     return { durationSeconds, width: video?.width ?? 0, height: video?.height ?? 0, fps };
   }
-}
-
-function validateInput(input: Uint8Array, mimeType: string): void {
-  if (
-    !input.length ||
-    input.length > 100 * 1024 * 1024 ||
-    !["video/mp4", "image/png", "image/jpeg", "audio/wav", "audio/mpeg"].includes(mimeType)
-  )
-    throw new MediaValidationError("Invalid provider media");
 }

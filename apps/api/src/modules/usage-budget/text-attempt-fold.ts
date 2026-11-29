@@ -3,6 +3,8 @@ import {
   isScriptRepair,
   scriptwriterKey,
 } from "../script/script-repair.js";
+import { recordRunHold } from "../notifications/run-hold-notification.js";
+import { supersededText } from "./text-reask.js";
 import { invalidateAssemblyManifests } from "../composition/assembly-receipts.js";
 import { ConflictException } from "@nestjs/common";
 import { Prisma } from "@reelforge/database";
@@ -159,7 +161,8 @@ async function postLedger(
 async function postStep(tx: Transaction, step: Step, state: TextAttemptState): Promise<void> {
   const where = { workspaceId: step.workspaceId, id: step.id };
   if (state.phase === "PREPARED") return;
-  if (state.phase === "SUCCEEDED" && state.usable) {
+  const projectOutcome = !supersededText(step);
+  if (projectOutcome && state.phase === "SUCCEEDED" && state.usable) {
     // Once promoted the output may be an archived planning/caption receipt. Keep it and
     // the run's terminal state untouched; later receipt enrichment comes from the evidence.
     await tx.videoRunStep.updateMany({
@@ -181,7 +184,7 @@ async function postStep(tx: Transaction, step: Step, state: TextAttemptState): P
               finishedAt: null,
             },
     });
-  } else if (booked(state) || terminal(state)) {
+  } else if (projectOutcome && (booked(state) || terminal(state))) {
     const code = ledgerError(state);
     await tx.videoRunStep.updateMany({
       where,
@@ -239,7 +242,7 @@ async function postEnvelope(
 }
 
 function activeStageFailure(run: Run, step: Step, next: TextAttemptState): string | null {
-  if (next.preparedStage && next.preparedStage !== run.state) return null;
+  if (supersededText(step) || (next.preparedStage && next.preparedStage !== run.state)) return null;
   const ownsStage = step.key.startsWith("media:text:critic:")
     ? run.state === "CRITIC"
     : ["PLANNING", "SCRIPTING", "SHOT_PLANNING"].includes(run.state);
@@ -311,17 +314,15 @@ async function postEvent(
 ): Promise<void> {
   const ownHold = `RECONCILE_REQUIRED: provider submission outcome unknown (${step.id})`;
   const unresolved = next.phase === "ARMED" || next.phase === "SENT";
-  const shouldHold =
-    unresolved &&
-    next.senderRetired &&
-    !run.pauseReason &&
-    !["FAILED", "CANCELED"].includes(run.state);
+  const active = !run.pauseReason && !["FAILED", "CANCELED"].includes(run.state);
+  const shouldHold = active && unresolved && next.senderRetired && !supersededText(step);
   const settledOwnHold = !unresolved && run.pauseReason === ownHold;
   const stageFailure = activeStageFailure(run, step, next);
   const canChangeReason = !run.pauseReason || settledOwnHold;
-  const db = scopedTransaction(tx, context);
   const otherHold =
-    stageFailure && canChangeReason ? await remainingSubmissionHold(db, tx, run) : null;
+    stageFailure &&
+    canChangeReason &&
+    (await remainingSubmissionHold(scopedTransaction(tx, context), tx, run));
   const failStage = canChangeReason && !otherHold ? stageFailure : null;
   if (failStage) await closeFailedStage(tx, run, failStage, next);
   await tx.videoRun.updateMany({
@@ -337,6 +338,8 @@ async function postEvent(
       }),
     },
   });
+  if (shouldHold)
+    await recordRunHold(tx, run, { state: run.state, pauseReason: ownHold }, run.revision + 1);
   await tx.runEvent.create({
     data: {
       workspaceId: run.workspaceId,

@@ -5,11 +5,11 @@ import { pendingShotMedia } from "./run-shot-receipt.js";
 import { lockBooks } from "./text-admission-lock.js";
 import { ConflictException } from "@nestjs/common";
 import type { Context, Step, Transaction } from "../runs/runs.types.js";
-import { json } from "../runs/runs.types.js";
 import {
   BILLING_OVERAGE,
   canConfirmRejection,
   DISPATCHING,
+  AUDIO_SUBMITTED,
   OUTCOME_UNKNOWN,
   readAdmission,
 } from "./run-admission-state.js";
@@ -20,14 +20,14 @@ type Failure = {
   dispatched: boolean;
   cost: number;
   providerJobId: string | null;
-  usage?: Record<string, unknown>;
+  media?: { mimeType: string; byteSize: number };
 };
 export async function settleFailedRequest(
   ledger: Pick<UsageBudgetService, "commit" | "release">,
   tx: Transaction,
   context: Context,
   step: Step,
-  { message, dispatched, cost, providerJobId, usage }: Failure,
+  { message, dispatched, cost, providerJobId, media }: Failure,
 ): Promise<number> {
   if (step.key.startsWith("media:text:"))
     throw new ConflictException("Text settlement requires its evidence journal");
@@ -47,27 +47,28 @@ export async function settleFailedRequest(
   await lockFailureBooks(tx, context.workspaceId, step.runId, billed);
   const charged = billed ?? cost;
   const code =
-    usage !== undefined
+    media !== undefined
       ? "PROVIDER_INVALID_OUTPUT"
       : dispatched
         ? "PROVIDER_JOB_FAILED"
         : "NOT_DISPATCHED";
+  const openCodes = [DISPATCHING, AUDIO_SUBMITTED, OUTCOME_UNKNOWN];
   const updated = await tx.providerRequest.updateMany({
     where: {
       workspaceId: context.workspaceId,
       correlationId: step.id,
       OR: [
-        { errorCode: dispatched ? { in: [DISPATCHING, OUTCOME_UNKNOWN] } : DISPATCHING },
+        { errorCode: dispatched ? { in: openCodes } : DISPATCHING },
         ...stagedPosting(staged?.costMinor, providerJobId),
       ],
     },
     data: {
       status: "FAILED",
       actualCost: dispatched ? (billed === null ? null : (billed / 100).toFixed(2)) : 0,
-      ...(usage !== undefined ? { usage: json(usage) } : {}),
       responseMetadata: {
         dispatched,
         costKnown: !dispatched || billed !== null,
+        ...(media && { media }),
         ...(providerJobId && providerJobId !== step.idempotencyKey ? { providerJobId } : {}),
       },
       errorCode: code,

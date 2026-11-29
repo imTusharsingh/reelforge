@@ -1,9 +1,9 @@
 import { ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { foundationWorkspaceGuard } from "@reelforge/database";
 import { VIDEO_RUN_TRANSITIONS, type VideoRunState } from "@reelforge/contracts";
+import { recordRunHold } from "../notifications/run-hold-notification.js";
 import { scopedTransaction } from "./runs.transaction.js";
 import {
-  json,
   type Context,
   type Database,
   type Event,
@@ -71,18 +71,18 @@ export class RunsStore {
       });
       if (updated.count !== 1) throw new ConflictException("Run revision conflict");
       const result = await work(db, run, tx);
-      const { pauseReason } = await db.videoRun.findFirstOrThrow({
+      const current = await db.videoRun.findFirstOrThrow({
         where: { id },
-        select: { pauseReason: true },
+        select: { state: true, pauseReason: true },
       });
+      const { pauseReason } = current;
+      await recordRunHold(tx, run, current, run.revision + 1);
       // A sibling can place a hold while this step settles. Preserve both causes.
       const hold =
         pauseReason !== run.pauseReason && pauseReason?.startsWith("RECONCILE_REQUIRED")
           ? pauseReason
           : null;
       const payload = result.payload;
-      const fields =
-        typeof payload === "object" && !Array.isArray(payload) ? payload : { value: payload };
       const event = await db.runEvent.create({
         data: {
           workspaceId: context.workspaceId,
@@ -90,25 +90,12 @@ export class RunsStore {
           sequence: run.revision + 1,
           type: result.eventType ?? type,
           correlationId: run.correlationId,
-          payload: hold ? json({ reason: hold, ...fields, pauseReason: hold }) : payload,
+          payload,
           stepId: result.stepId ?? null,
         },
       });
-      if (hold && "reason" in fields && fields.reason !== hold) {
-        // The original reason is used by receipt and release replay. Give the hold its own event.
-        const sequence = event.sequence + 1;
-        await db.videoRun.updateMany({ where: { id }, data: { revision: sequence } });
-        await db.runEvent.create({
-          data: {
-            workspaceId: run.workspaceId,
-            runId: id,
-            correlationId: run.correlationId,
-            sequence,
-            type: "reconcile_required",
-            payload: { reason: hold },
-          },
-        });
-      }
+      if (hold && !announcesHold(event, hold))
+        await appendHoldEvent(db, run, event.sequence + 1, hold);
       return { value: result.value, event };
     });
   }
@@ -158,4 +145,35 @@ export async function transitionLocked(
     },
   });
   return { value: null, payload: { from: run.state, to: state, reason } };
+}
+
+function announcesHold(event: Event, hold: string): boolean {
+  const payload = event.payload;
+  return (
+    event.type === "reconcile_required" &&
+    !!payload &&
+    typeof payload === "object" &&
+    "reason" in payload &&
+    payload.reason === hold
+  );
+}
+
+async function appendHoldEvent(
+  db: Scoped,
+  run: Run,
+  sequence: number,
+  hold: string,
+): Promise<void> {
+  // The original reason is used by receipt and release replay. Give the hold its own event.
+  await db.videoRun.updateMany({ where: { id: run.id }, data: { revision: sequence } });
+  await db.runEvent.create({
+    data: {
+      workspaceId: run.workspaceId,
+      runId: run.id,
+      correlationId: run.correlationId,
+      sequence,
+      type: "reconcile_required",
+      payload: { reason: hold },
+    },
+  });
 }

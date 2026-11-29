@@ -1,3 +1,4 @@
+import { isRenderStage } from "../runs/run-render-stage.js";
 import { rateLimitReason, retryRateLimitedShots } from "../runs/run-rate-limit-retry.js";
 import { lockVideoJob } from "./video-job-evidence.js";
 import { hasVideoDelivery } from "./run-video-terminal.js";
@@ -7,7 +8,14 @@ import { closeSteps } from "../runs/run-close-steps.js";
 import { refusalRewrite } from "../orchestration/video-run.refusal.js";
 import { ConflictException } from "@nestjs/common";
 import type { RunsStore } from "../runs/runs.store.js";
-import type { Context, Run, Scoped, Step, Transaction, Event } from "../runs/runs.types.js";
+import {
+  type Context,
+  type Run,
+  type Scoped,
+  type Step,
+  type Transaction,
+  type Event,
+} from "../runs/runs.types.js";
 import type { RunPaidCalls } from "./run-paid.js";
 import {
   PLANNING_MANIFEST_KEY,
@@ -31,7 +39,7 @@ export async function finalizeFailed(
   message: string,
   dispatched: boolean,
   providerJobId: string | null = step.providerJobId,
-  usage?: Record<string, unknown>,
+  media?: { mimeType: string; byteSize: number },
   retryAfterMs?: number,
 ): Promise<Event> {
   return failureEvent(
@@ -53,9 +61,14 @@ export async function finalizeFailed(
         dispatched,
         dispatched ? (readReceiptBudget(current.output)?.estimateMinor ?? amount) : 0,
         providerJobId,
-        usage,
+        media,
       );
-      const error = { code: reason, message, ...(retryAfterMs && { retryAfterMs }) };
+      const error = {
+        code: reason,
+        message,
+        ...(media && { media }),
+        ...(retryAfterMs && { retryAfterMs }),
+      };
       await markStepFailed(db, current, providerJobId, cost, error);
       await settleEnvelope(db, run, amount, cost);
       const retryStepId = await failRunIfSettled(context, db, tx, run, current, error);
@@ -138,6 +151,15 @@ async function failRunIfSettled(
   step: Step,
   error: { code: string; message: string },
 ): Promise<string | undefined> {
+  if (error.code === "PROVIDER_INVALID_AUDIO" && isRenderStage(run.state)) {
+    await db.videoRunStep.updateMany({
+      where: { runId: run.id, key: run.state, state: "RUNNING" },
+      data: { state: "FAILED", finishedAt: new Date(), error: { ...error, inputStepId: step.id } },
+    });
+    if (!run.pauseReason || run.pauseReason.startsWith("RECONCILE_REQUIRED"))
+      await db.videoRun.updateMany({ where: { id: run.id }, data: { pauseReason: error.code } });
+    return;
+  }
   const pauseReason = await clearResolvedSubmissionHold(db, tx, run, step.id);
   if (
     run.state === "CANCELED" ||

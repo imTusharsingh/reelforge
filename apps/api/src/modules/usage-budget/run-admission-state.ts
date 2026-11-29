@@ -5,6 +5,7 @@ import type { Context, Scoped, Step, Transaction } from "../runs/runs.types.js";
 
 export const ADMISSION_ORDERING = "v2-commit-before-dispatch";
 export const DISPATCHING = "VIDEO_RUN_DISPATCHING";
+export const AUDIO_SUBMITTED = "VIDEO_RUN_AUDIO_SUBMITTED";
 export const BILLING_OVERAGE = "VIDEO_RUN_BILLING_OVERAGE";
 export const OUTCOME_UNKNOWN = "VIDEO_RUN_OUTCOME_UNKNOWN";
 

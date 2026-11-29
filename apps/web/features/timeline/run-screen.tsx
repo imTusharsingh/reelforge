@@ -226,6 +226,7 @@ function AbandonControls({
                 detail.run.pauseReason === "OPERATOR_ABANDONED") &&
               step.state === "RUNNING" &&
               detail.run.pauseReason.includes(step.id) &&
+              !step.key.startsWith("media:text:") &&
               (step.key.startsWith("media:") || step.key.startsWith("shot-")),
         )
         .map((step) => (
@@ -235,25 +236,26 @@ function AbandonControls({
             tone="danger"
             onClick={() => {
               const text = step.confirmTerminalText;
+              const reask = text && detail.run.state !== "FAILED";
               if (
                 window.confirm(
                   text
                     ? detail.run.state === "FAILED"
                       ? `Confirm the provider call ended and settle the ${dollars(step.costMinor ?? 0)} charge?`
-                      : `Have you confirmed the provider call ended? Book the reserved estimate (${dollars(step.costMinor ?? 0)}) and end this run without retrying.`
+                      : `Request one new paid attempt? The original ${dollars(step.costMinor ?? 0)} reservation stays held. Both calls count toward the cap.`
                     : "Abandon this attempt? Only a confirmed undispatched attempt can release its reservation.",
                 )
               )
                 void action(
-                  `steps/${step.id}/abandon`,
-                  text ? { confirmedTerminalText: true } : {},
+                  `steps/${step.id}/${reask ? "reask" : "abandon"}`,
+                  text && !reask ? { confirmedTerminalText: true } : {},
                 );
             }}
           >
             {step.confirmTerminalText
               ? detail.run.state === "FAILED"
                 ? "Settle terminal text call"
-                : "Confirm terminal text call and end run"
+                : "Re-ask text call"
               : `Abandon ${step.key}`}
           </Button>
         ))}

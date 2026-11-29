@@ -1,3 +1,4 @@
+import { pendingTextReask } from "../usage-budget/text-reask.js";
 import type { PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
 import {
   InvalidCompletedScript,
@@ -228,6 +229,14 @@ export class MediaPlanning {
       return output;
     }
 
+    if (previous && pendingTextReask(previous)) {
+      const saved = z
+        .object({
+          spec: z.object({ prompt: z.string(), promptVersion: planningPromptReceiptSchema }),
+        })
+        .parse(previous.input);
+      input = { ...input, ...saved.spec };
+    }
     const priorRepair =
       previous && this.accounts.abandoned(previous) ? savedRepairSpec(previous) : undefined;
     if (priorRepair) {
@@ -238,6 +247,7 @@ export class MediaPlanning {
     const modelId = process.env.GEMINI_TEXT_MODEL?.trim() ?? "";
     const pending =
       previous &&
+      !pendingTextReask(previous) &&
       !this.accounts.abandoned(previous) &&
       !(await this.accounts.recoverUndispatched(context, previous))
         ? previous

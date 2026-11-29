@@ -57,6 +57,7 @@ export async function terminalRenderFailure(
       state: "FAILED",
       OR: [
         { error: { path: ["code"], equals: SAVED_CAPTION_PLAN_UNUSABLE } },
+        { error: { path: ["code"], equals: "PROVIDER_INVALID_AUDIO" } },
         { error: { path: ["localRenderFailures"], gt: 0 } },
       ],
     },

@@ -12,7 +12,7 @@ import {
   type ShotSpec,
 } from "@reelforge/contracts";
 import { RunsService } from "../runs/runs.service.js";
-import { json, type Context, type Run, type Step } from "../runs/runs.types.js";
+import { json, type Context, type Run, type Step, type Transaction } from "../runs/runs.types.js";
 import { pinnedBudget, runEstimate } from "../usage-budget/run-envelope.js";
 import {
   AssemblyInterrupted,
@@ -158,42 +158,50 @@ export class RunPlanning {
       : stubShots(run, this.brief(run));
     this.validateShots(run, shots);
     const { targetMinor, hardCapMinor } = pinnedBudget(run);
-    const result = await this.runs.store.mutate(context, run.id, "budget_estimated", async (db) => {
-      if (await db.budgetEnvelope.findFirst({ where: { runId: run.id } }))
-        return { value: null, payload: json({ replay: true }) };
-      const planningSpentMinor = await settledMediaSpend(db, run.id, true);
-      const estimate = runEstimate(shots, false, hardCapMinor, planningSpentMinor);
-      await db.budgetEnvelope.create({
-        data: {
-          workspaceId: context.workspaceId,
-          runId: run.id,
-          targetMinor,
-          hardCapMinor,
-          baseEstimateMinor: estimate.baseEstimateMinor,
-          reshootReserveMinor: estimate.reshootReserveMinor,
-          spentMinor: planningSpentMinor,
-          route: estimate.route,
-        },
-      });
-      for (const shot of shots)
-        await db.videoRunStep.create({
+    const result = await this.runs.store.mutate(
+      context,
+      run.id,
+      "budget_estimated",
+      async (db, _, tx) => {
+        if (await db.budgetEnvelope.findFirst({ where: { runId: run.id } }))
+          return { value: null, payload: json({ replay: true }) };
+        const planningSpentMinor = await settledMediaSpend(db, run.id, true);
+        const reservedMinor = await heldTextCost(tx, run);
+        const planningCost = planningSpentMinor + reservedMinor;
+        const estimate = runEstimate(shots, false, hardCapMinor, planningCost);
+        await db.budgetEnvelope.create({
           data: {
             workspaceId: context.workspaceId,
             runId: run.id,
-            key: `shot-${shot.ordinal}`,
-            attempt: 1,
-            idempotencyKey: `${run.id}:${shot.ordinal}:1`,
-            input: json(shot),
+            targetMinor,
+            hardCapMinor,
+            baseEstimateMinor: estimate.baseEstimateMinor,
+            reshootReserveMinor: estimate.reshootReserveMinor,
+            spentMinor: planningSpentMinor,
+            reservedMinor,
+            route: estimate.route,
           },
         });
-      return {
-        value: null,
-        payload: {
-          ...estimate,
-          warn: estimate.baseEstimateMinor + estimate.reshootReserveMinor > targetMinor,
-        },
-      };
-    });
+        for (const shot of shots)
+          await db.videoRunStep.create({
+            data: {
+              workspaceId: context.workspaceId,
+              runId: run.id,
+              key: `shot-${shot.ordinal}`,
+              attempt: 1,
+              idempotencyKey: `${run.id}:${shot.ordinal}:1`,
+              input: json(shot),
+            },
+          });
+        return {
+          value: null,
+          payload: {
+            ...estimate,
+            warn: estimate.baseEstimateMinor + estimate.reshootReserveMinor > targetMinor,
+          },
+        };
+      },
+    );
     await this.runs.events?.publish(result.event);
   }
   private async reedit(context: Context, run: Run): Promise<void> {
@@ -233,4 +241,12 @@ export class RunPlanning {
     )
       throw new ConflictException("Invalid shot list");
   }
+}
+
+async function heldTextCost(tx: Transaction, run: Run): Promise<number> {
+  const holds = await tx.textAttemptProjection.aggregate({
+    where: { workspaceId: run.workspaceId, attempt: { runId: run.id } },
+    _sum: { reservedMinor: true },
+  });
+  return holds._sum.reservedMinor ?? 0;
 }
