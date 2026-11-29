@@ -280,7 +280,7 @@ export class RunsControl {
         if (unresolvedStepIds.length) {
           await preserveRateLimitPause(db, current);
           return {
-            value: rateLimitReason,
+            value: false,
             payload: { reason: rateLimitReason, unresolvedStepIds },
             eventType: "resume_blocked",
           };
@@ -296,7 +296,7 @@ export class RunsControl {
       };
     });
     await this.runs.events?.publish(result.event);
-    if (result.value === rateLimitReason)
+    if (result.event.type === "resume_blocked")
       throw new ConflictException({
         code: rateLimitReason,
         message: "Retry requires proof that the rate-limited shot was not dispatched",
