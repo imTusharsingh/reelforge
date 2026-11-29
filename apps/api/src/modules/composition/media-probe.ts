@@ -4,10 +4,9 @@ import { join } from "node:path";
 import { z } from "zod";
 import { assemblyOutputArguments, type AssemblyClip } from "./media-filter.js";
 
-const clip = (audio: boolean, fade: boolean): AssemblyClip => ({
+const clip = (fade: boolean): AssemblyClip => ({
   path: "",
   seconds: 0.25,
-  audio,
   fade,
 });
 const video = "color=c=black:s=64x112:r=24";
@@ -44,7 +43,7 @@ export async function verifyAssemblyRoundTrip(
     await writeFile(captions, fixture);
     const inputs = [video, video, `${video}[out0];${audio}[out1]`, audio, audio];
     const args = assemblyOutputArguments(
-      [clip(false, true), clip(false, false), clip(true, false)],
+      [clip(true), clip(false), clip(false)],
       captions,
       output,
       0.75,

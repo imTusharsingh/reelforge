@@ -148,7 +148,6 @@ export class MediaRenderer {
       clips.push({
         path,
         seconds: clip.seconds,
-        audio: probe.some((stream) => stream.codec_type === "audio"),
         fade: /fade|crossfade/i.test(clip.transition),
       });
     }

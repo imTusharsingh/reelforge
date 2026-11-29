@@ -1,4 +1,4 @@
-export type AssemblyClip = { path: string; seconds: number; audio: boolean; fade: boolean };
+export type AssemblyClip = { path: string; seconds: number; fade: boolean };
 /** Pad only transition tails so crossfades do not shorten the narration timeline. */
 export function assemblyArguments(
   clips: readonly AssemblyClip[],
@@ -72,11 +72,6 @@ function assemblyFilters(
     filters.push(
       `[${index}:v]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1,fps=24,settb=AVTB,format=yuv420p,trim=duration=${clip.seconds},setpts=PTS-STARTPTS,fps=24,settb=AVTB${pad}[v${index}]`,
     );
-    filters.push(
-      clip.audio
-        ? `[${index}:a]atrim=duration=${clip.seconds},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration=${clip.seconds},volume=-18dB[a${index}]`
-        : `anullsrc=r=48000:cl=stereo,atrim=duration=${clip.seconds}[a${index}]`,
-    );
   });
   let video = "v0",
     elapsed = clips[0]!.seconds;
@@ -91,9 +86,6 @@ function assemblyFilters(
     elapsed += clips[index]!.seconds;
   }
   filters.push(
-    clips.map((_, index) => `[a${index}]`).join("") + `concat=n=${clips.length}:v=0:a=1[ambience]`,
-  );
-  filters.push(
     `[${clips.length}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration=${seconds},asplit=2[voice][duckkey]`,
   );
   filters.push(
@@ -102,9 +94,7 @@ function assemblyFilters(
   filters.push(
     "[music][duckkey]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=250[ducked]",
   );
-  filters.push(
-    "[voice][ambience][ducked]amix=inputs=3:normalize=0,loudnorm=I=-14:TP=-1:LRA=11[audio]",
-  );
+  filters.push("[voice][ducked]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1:LRA=11[audio]");
   const escaped = captions.replaceAll("\\", "/").replaceAll(":", "\\:").replaceAll("'", "\\'");
   filters.push(`[${video}]subtitles=filename='${escaped}'[video]`);
   return filters;

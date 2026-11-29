@@ -125,6 +125,7 @@ export class GrokVideo implements VideoGenPort {
         duration: spec.durationSeconds,
         aspect_ratio: "9:16",
         resolution: "720p",
+        generate_audio: false,
         ...(refs.length ? { reference_images: refs.map((ref) => ({ url: url(ref) })) } : {}),
         ...(options.firstFrame ? { image: { url: url(options.firstFrame) } } : {}),
         ...(options.lastFrame ? { last_frame: { url: url(options.lastFrame) } } : {}),
