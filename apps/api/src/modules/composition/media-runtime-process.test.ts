@@ -57,3 +57,17 @@ it("keeps raw permanent spawn failures non-retryable without exposing subprocess
     message: expect.stringContaining("FFmpeg with the subtitles filter"),
   });
 });
+
+it("retries an encode probe killed by the preflight timeout before admitting paid work", async () => {
+  const gate = createMediaRuntimeGate();
+  await gate.activate(env);
+  let encodes = 0;
+  execute.mockImplementation(async (file, args) => {
+    if (file === env.FFMPEG_PATH && args.includes("-filter_complex") && ++encodes === 1)
+      throw Object.assign(new Error("timed out"), { killed: true, signal: "SIGKILL", code: null });
+    return { stdout: readyProbeOutput(file, args) };
+  });
+  const proof = await gate.prepareLanguage(() => "English", env);
+  gate.assertFreshLanguage(() => "English", proof, env);
+  expect(encodes).toBe(2);
+});

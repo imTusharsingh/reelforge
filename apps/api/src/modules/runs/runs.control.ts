@@ -6,6 +6,11 @@ import {
 import { audioOwnerHold, completeAudioOwnerResume, setSubmissionHold } from "./run-audio.js";
 import { confirmTextAttempt } from "../usage-budget/text-attempt-owner.js";
 import { terminalRenderFailure } from "./run-render-stage.js";
+import {
+  preserveRateLimitPause,
+  rateLimitReason,
+  retryRateLimitedShots,
+} from "./run-rate-limit-retry.js";
 import { rearmDeniedKeyframes } from "./run-keyframe-budget-recovery.js";
 import { SAVED_CAPTION_PLAN_UNUSABLE } from "../usage-budget/run-caption-admission.js";
 import { releaseSteps } from "./run-close-steps.js";
@@ -269,35 +274,33 @@ export class RunsControl {
         };
       }
       await this.assertGenerationResumable(db, current);
-      const clearedStop =
-        current.pauseReason === "EMERGENCY_STOP" && resumableStoppedStages.includes(current.state);
-      const abandoned = current.pauseReason === "OPERATOR_ABANDONED";
-      const resolved =
-        current.pauseReason?.startsWith("RECONCILE_REQUIRED") &&
-        ["SCRIPTING", "SHOT_PLANNING", "GENERATING", "ASSEMBLING", "CRITIC"].includes(
-          current.state,
-        );
-      if (
-        !clearedStop &&
-        !resolved &&
-        !abandoned &&
-        !["PAUSED_BUDGET", "NEEDS_HUMAN"].includes(current.state)
-      )
-        throw new ConflictException("Run cannot resume");
-      const state =
-        (clearedStop || resolved || abandoned) && current.state !== "PAUSED_BUDGET"
-          ? current.state
-          : "GENERATING";
+      const state = resumeTarget(current);
+      if (state === "GENERATING") {
+        const { unresolvedStepIds } = await retryRateLimitedShots(db, tx, current);
+        if (unresolvedStepIds.length) {
+          await preserveRateLimitPause(db, current);
+          return {
+            value: false,
+            payload: { reason: rateLimitReason, unresolvedStepIds },
+            eventType: "resume_blocked",
+          };
+        }
+      }
       if (current.state === "PAUSED_BUDGET") await rearmDeniedKeyframes(db, tx, current);
       if (audioHold) await completeAudioOwnerResume(db, id);
       await db.videoRun.updateMany({ where: { id }, data: { state, pauseReason: null } });
       return {
         value: true,
         payload: { from: current.state, to: state, reason: null },
-        eventType: abandoned ? "resumed" : "transition",
+        eventType: current.pauseReason === "OPERATOR_ABANDONED" ? "resumed" : "transition",
       };
     });
     await this.runs.events?.publish(result.event);
+    if (result.event.type === "resume_blocked")
+      throw new ConflictException({
+        code: rateLimitReason,
+        message: "Retry requires proof that the rate-limited shot was not dispatched",
+      });
     if (!result.value) throw new ConflictException("Reconcile the unknown attempt before resuming");
     await this.runs.enqueue(context, await this.runs.store.get(context, id));
   }
@@ -371,6 +374,19 @@ export class RunsControl {
     if (current.state === "NEEDS_HUMAN" && (await generationFailure(db, current.id)))
       throw new ConflictException("Required generation input failed");
   }
+}
+
+function resumeTarget(current: Run): Run["state"] {
+  if (current.state === "PAUSED_BUDGET") return "GENERATING";
+  const clearedStop =
+    current.pauseReason === "EMERGENCY_STOP" && resumableStoppedStages.includes(current.state);
+  const abandoned = current.pauseReason === "OPERATOR_ABANDONED";
+  const resolved =
+    current.pauseReason?.startsWith("RECONCILE_REQUIRED") &&
+    ["SCRIPTING", "SHOT_PLANNING", "GENERATING", "ASSEMBLING", "CRITIC"].includes(current.state);
+  if (clearedStop || resolved || abandoned) return current.state;
+  if (current.state === "NEEDS_HUMAN") return "GENERATING";
+  throw new ConflictException("Run cannot resume");
 }
 
 async function assertAssemblyResumable(db: Scoped, run: Run): Promise<void> {

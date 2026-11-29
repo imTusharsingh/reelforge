@@ -2,7 +2,16 @@ import { ConflictException, Inject, Injectable, NotFoundException } from "@nestj
 import { foundationWorkspaceGuard } from "@reelforge/database";
 import { VIDEO_RUN_TRANSITIONS, type VideoRunState } from "@reelforge/contracts";
 import { scopedTransaction } from "./runs.transaction.js";
-import type { Context, Database, Event, Json, Run, Scoped, Transaction } from "./runs.types.js";
+import {
+  json,
+  type Context,
+  type Database,
+  type Event,
+  type Json,
+  type Run,
+  type Scoped,
+  type Transaction,
+} from "./runs.types.js";
 
 @Injectable()
 export class RunsStore {
@@ -62,6 +71,18 @@ export class RunsStore {
       });
       if (updated.count !== 1) throw new ConflictException("Run revision conflict");
       const result = await work(db, run, tx);
+      const { pauseReason } = await db.videoRun.findFirstOrThrow({
+        where: { id },
+        select: { pauseReason: true },
+      });
+      // A sibling can place a hold while this step settles. Preserve both causes.
+      const hold =
+        pauseReason !== run.pauseReason && pauseReason?.startsWith("RECONCILE_REQUIRED")
+          ? pauseReason
+          : null;
+      const payload = result.payload;
+      const fields =
+        typeof payload === "object" && !Array.isArray(payload) ? payload : { value: payload };
       const event = await db.runEvent.create({
         data: {
           workspaceId: context.workspaceId,
@@ -69,10 +90,25 @@ export class RunsStore {
           sequence: run.revision + 1,
           type: result.eventType ?? type,
           correlationId: run.correlationId,
-          payload: result.payload,
+          payload: hold ? json({ reason: hold, ...fields, pauseReason: hold }) : payload,
           stepId: result.stepId ?? null,
         },
       });
+      if (hold && "reason" in fields && fields.reason !== hold) {
+        // The original reason is used by receipt and release replay. Give the hold its own event.
+        const sequence = event.sequence + 1;
+        await db.videoRun.updateMany({ where: { id }, data: { revision: sequence } });
+        await db.runEvent.create({
+          data: {
+            workspaceId: run.workspaceId,
+            runId: id,
+            correlationId: run.correlationId,
+            sequence,
+            type: "reconcile_required",
+            payload: { reason: hold },
+          },
+        });
+      }
       return { value: result.value, event };
     });
   }

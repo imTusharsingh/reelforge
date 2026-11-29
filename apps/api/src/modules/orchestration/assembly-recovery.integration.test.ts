@@ -235,7 +235,7 @@ test.each(["preflight", "renderer"] as const)(
     }
     const tts = vi.spyOn(native.tts, "submit");
     const music = vi.spyOn(native.music, "submit");
-    await expect(restart().process(job)).resolves.toBe(5000);
+    if (failure === "renderer") await expect(restart().process(job)).resolves.toBe(5000);
     await expect(restart().process(job)).resolves.toBeNull();
     expect(await t.store.get(t.context, run.id)).toMatchObject({
       state: "CRITIC",

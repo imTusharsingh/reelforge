@@ -1,4 +1,5 @@
 import { LocalAssemblyFailure, localRenderFailure } from "./local-assembly-failure.js";
+import { setTimeout as delay } from "node:timers/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { verifyAssemblyRoundTrip } from "./media-probe.js";
@@ -38,8 +39,26 @@ const probe: Probe = async (executable, args) => {
   return stdout;
 };
 
+function transientProbeFailure(error: unknown): boolean {
+  const killed =
+    typeof error === "object" && error !== null && "signal" in error && error.signal === "SIGKILL";
+  return killed || localRenderFailure(error).retryable;
+}
+
+function retryProbe(execute: Probe): Probe {
+  return async (file, args) => {
+    try {
+      return await execute(file, args);
+    } catch (error) {
+      if (!transientProbeFailure(error)) throw error;
+      await delay(250);
+      return execute(file, args);
+    }
+  };
+}
+
 function propagateTransientProbeFailure(error: unknown): void {
-  if (localRenderFailure(error).retryable)
+  if (transientProbeFailure(error))
     throw new LocalAssemblyFailure(
       "LOCAL_RENDER_TRANSIENT",
       "Local media preflight was temporarily interrupted.",
@@ -221,7 +240,7 @@ function readinessChanged(): LocalAssemblyFailure {
   );
 }
 
-export function createMediaRuntimeGate(run: Probe = probe): {
+export function createMediaRuntimeGate(execute: Probe = probe): {
   activate: (env?: NodeJS.ProcessEnv) => Promise<void>;
   assertReady: (env?: NodeJS.ProcessEnv) => void;
   assertLanguage: (language: () => unknown, env?: NodeJS.ProcessEnv) => void;
@@ -239,6 +258,7 @@ export function createMediaRuntimeGate(run: Probe = probe): {
   // The production entry points explicitly activate this guard before Nest boots.
   // Isolated test harnesses that inject fake ports do not activate it.
 
+  const run = retryProbe(execute);
   let state: { ready: Ready | null } | undefined;
   function ready(env: NodeJS.ProcessEnv): Ready | undefined {
     if (!state) return undefined;
