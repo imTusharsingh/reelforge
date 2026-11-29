@@ -5,7 +5,6 @@ import { LocalAssemblyFailure } from "../composition/local-assembly-failure.js";
 import { catalogEntry } from "../notifications/notifications.catalog.js";
 import { RunPaidCalls } from "../usage-budget/run-paid.js";
 import { OUTCOME_UNKNOWN } from "../usage-budget/run-admission-state.js";
-import { submissionHold } from "./run-outcomes.js";
 import type { RunJob, Step } from "./runs.types.js";
 import { generating, runsFixture } from "./runs.fixture.js";
 
@@ -125,7 +124,7 @@ describe.skipIf(!process.env.DATABASE_URL)("generation interruptions", () => {
     expect(await t.db.usageReservation.count({ where: { workspaceId: run.workspaceId } })).toBe(0);
   });
 
-  it("names the media pause in the notification and records an implicit sibling hold on the receipt event", async () => {
+  it("names the media pause in the notification and keeps an in-flight sibling out of the receipt event", async () => {
     const t = await fixture.tenant();
     const run = await generating(t);
     const db = t.store.scoped(t.context);
@@ -161,13 +160,12 @@ describe.skipIf(!process.env.DATABASE_URL)("generation interruptions", () => {
     try {
       await Promise.race([entered.promise, sending]);
       await t.engine.process(secondJob);
-      const hold = submissionHold(first!.id);
-      expect((await t.store.get(t.context, run.id)).pauseReason).toBe(hold);
-      expect(
-        await db.runEvent.findFirstOrThrow({
-          where: { runId: run.id, stepId: second!.id, type: "provider_submitted" },
-        }),
-      ).toMatchObject({ payload: { reason: hold } });
+      expect((await t.store.get(t.context, run.id)).pauseReason).toBeNull();
+      const submitted = await db.runEvent.findFirstOrThrow({
+        where: { runId: run.id, stepId: second!.id, type: "provider_submitted" },
+      });
+      expect(submitted.payload).not.toHaveProperty("reason");
+      expect(submitted.payload).not.toHaveProperty("pauseReason");
     } finally {
       reply.resolve({ providerJobId: "first-fixture-job" });
       await sending;
