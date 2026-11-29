@@ -122,6 +122,7 @@ describe.skipIf(!process.env.DATABASE_URL)("audited legacy text upgrade", () => 
       armNonce: null,
     });
     vi.stubEnv("PAID_TEXT_V3_ENABLED", "1");
+    await t.db.videoRun.update({ where: { id: sent.runId }, data: { state: "FAILED" } });
     await expect(confirmTextAttempt(t.runs, t.context, sent.runId, bareV2.id)).rejects.toThrow();
     await confirmTextAttempt(t.runs, t.context, sent.runId, sent.id);
     await confirmTextAttempt(t.runs, t.context, sent.runId, sent.id);

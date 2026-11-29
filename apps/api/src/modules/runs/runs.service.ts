@@ -1,3 +1,4 @@
+import { supersededText } from "../usage-budget/text-reask.js";
 import { canOwnerConfirmText } from "../usage-budget/text-attempt-owner.js";
 import { completedStages } from "./completed-stages.js";
 import { claimedRunCost, pinnedBudget } from "../usage-budget/run-envelope.js";
@@ -266,6 +267,7 @@ export class RunsService {
     run: Run,
     steps: Step[],
   ): Promise<(Step & { confirmTerminalText: boolean; awaitingReconciliation: boolean })[]> {
+    const reaskedKeys = new Set(steps.filter(supersededText).map((step) => step.key));
     return Promise.all(
       steps.map(async (step) => {
         const held =
@@ -273,7 +275,9 @@ export class RunsService {
         const named = !!run.pauseReason?.includes(step.id);
         const candidate =
           step.key.startsWith("media:text:") &&
-          ((held && named) || (run.state === "FAILED" && step.state === "FAILED"));
+          (run.state === "CANCELED" ||
+            (held && named && !reaskedKeys.has(step.key)) ||
+            (run.state === "FAILED" && step.state === "FAILED"));
         return {
           ...step,
           confirmTerminalText:

@@ -1,6 +1,7 @@
 import { audioOwnerHold } from "../runs/run-audio.js";
 import { authorizesScriptRepair } from "../script/script-repair.js";
-import { prepareMediaIntent } from "./media-intent.js";
+import { pendingTextReask } from "../usage-budget/text-reask.js";
+import { claimMediaIntent, prepareMediaIntent } from "./media-intent.js";
 import {
   dispatchPaidText,
   refuseTextPreparation,
@@ -53,32 +54,28 @@ export class MediaAccounts {
           where: { runId: run.id, key },
           orderBy: { attempt: "desc" },
         });
+        const reask = journal && previous && pendingTextReask(previous);
         const repair = journal && previous && authorizesScriptRepair(previous, input);
         if (previous?.state === "FAILED" && !repair)
           throw new ConflictException("Media provider request was rejected");
-        if (previous && !repair && !this.abandoned(previous))
+        if (previous && !repair && !reask && !this.abandoned(previous))
           return {
             value: previous,
             payload: { replay: true },
           };
-        if (previous && !repair) await this.verifyRetry(tx, context, previous, journal);
+        if (previous && !repair && !reask) await this.verifyRetry(tx, context, previous, journal);
         await assertCriticRevision(db, tx, current, { key, input: { spec: input } });
         const { budget, warning } = await this.checkRoom(db, current, cost);
-        const attempt = (previous?.attempt ?? 0) + 1;
-        const step = await db.videoRunStep.create({
-          data: {
-            workspaceId: context.workspaceId,
-            runId: run.id,
-            key,
-            attempt,
-            state: "RUNNING",
-            costMinor: journal ? null : cost,
-            providerId: "gemini",
-            idempotencyKey: `${run.id}:${key}:${attempt}`,
-            input: json({ spec: input, modelId }),
-            startedAt: new Date(),
-          },
-        });
+        const step = await claimMediaIntent(
+          db,
+          current,
+          previous,
+          !!reask,
+          key,
+          input,
+          modelId,
+          journal ? null : cost,
+        );
         await prepareMediaIntent(tx, db, current, step, modelId, journal, budget, cost);
         return { value: step, payload: { key, costMinor: cost, ...warning }, stepId: step.id };
       },

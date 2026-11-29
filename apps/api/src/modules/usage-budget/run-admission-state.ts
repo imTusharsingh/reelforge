@@ -5,6 +5,7 @@ import type { Context, Scoped, Step, Transaction } from "../runs/runs.types.js";
 
 export const ADMISSION_ORDERING = "v2-commit-before-dispatch";
 export const DISPATCHING = "VIDEO_RUN_DISPATCHING";
+export const AUDIO_SUBMITTED = "VIDEO_RUN_AUDIO_SUBMITTED";
 export const BILLING_OVERAGE = "VIDEO_RUN_BILLING_OVERAGE";
 export const OUTCOME_UNKNOWN = "VIDEO_RUN_OUTCOME_UNKNOWN";
 
@@ -81,7 +82,13 @@ function classify(
   reservation: Reservation | null,
   marked: boolean,
   step: Attempt,
+  textMarker: string | undefined,
 ): Evidence {
+  if (isBillingHold(step.error)) return "billing-overage";
+  if (textMarker && (!request || request.errorCode === "TEXT_AWAITING_EVIDENCE")) {
+    if (!reservation) return "text-prepared";
+    return textMarker === "SENDER_RETIRED" ? "recorded" : "dispatching";
+  }
   const jobId = step.providerJobId;
   const dispatched = !!jobId || marked;
   if (!request) return dispatched || reservation ? "ambiguous" : "never-dispatched";
@@ -211,14 +218,19 @@ export async function readAdmissions<T extends Attempt>(
       select: { stepId: true, payload: true },
     }),
     tx.textAttemptEvidence.findMany({
-      where: { workspaceId, attemptId: { in: steps.map((s) => s.id) }, kind: "PREPARED" },
-      select: { attemptId: true },
+      where: {
+        workspaceId,
+        attemptId: { in: steps.map((s) => s.id) },
+        kind: { in: ["PREPARED", "SENDER_RETIRED"] },
+      },
+      orderBy: { sequence: "asc" },
+      select: { attemptId: true, kind: true },
     }),
   ]);
   const byStep = new Map(requests.map((row) => [row.correlationId, row]));
   const byKey = new Map(reservations.map((row) => [row.idempotencyKey, row]));
   const marked = markedSteps(steps, markers);
-  const journal = new Set(text.map(({ attemptId }) => attemptId));
+  const journal = new Map(text.map(({ attemptId, kind }) => [attemptId, kind]));
   return steps.map((step) => {
     const request = byStep.get(step.id) ?? null;
     const reservation = byKey.get(`m08:${step.idempotencyKey}`) ?? null;
@@ -226,14 +238,7 @@ export async function readAdmissions<T extends Attempt>(
       step,
       request,
       reservation,
-      evidence:
-        journal.has(step.id) && (!request || request.errorCode === "TEXT_AWAITING_EVIDENCE")
-          ? reservation
-            ? "dispatching"
-            : "text-prepared"
-          : isBillingHold(step.error)
-            ? "billing-overage"
-            : classify(request, reservation, marked.has(step.id), step),
+      evidence: classify(request, reservation, marked.has(step.id), step, journal.get(step.id)),
     };
   });
 }

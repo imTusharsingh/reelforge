@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
+import { Interactions, ProviderHttp } from "@reelforge/ai-providers";
 import type { ProcessRunner } from "@reelforge/media";
 import type { StoragePort } from "../asset/storage/storage.port.js";
 import { ProviderArtifacts } from "./provider-artifacts.js";
@@ -46,6 +47,27 @@ describe("provider artifact boundary without native executables", () => {
     );
     putObject.mockResolvedValueOnce({ objectKey: "bad", byteSize: 0, checksumSha256: "bad" });
     await expect(store.save(body, "video/mp4")).rejects.toThrow("integrity");
+  });
+  it("stores the same WAV samples from network-order L16 and Gemini little-endian PCM", async () => {
+    const { store, run, putObject } = fixture();
+    run.mockResolvedValue({
+      stdout: JSON.stringify({ streams: [{ codec_type: "audio" }], format: { duration: "1" } }),
+      stderr: "",
+      exitCode: 0,
+    });
+    const mimeType = "audio/L16;rate=24000;channels=1";
+    const samples = Buffer.from([0x34, 0x12, 0xfe, 0xff]);
+    await store.save(Buffer.from([0x12, 0x34, 0xff, 0xfe]), mimeType);
+    const content = [{ type: "audio", mime_type: mimeType, data: samples.toString("base64") }];
+    const http = new ProviderHttp("AIza" + "aB1".repeat(12), "gemini", async () =>
+      Response.json({ status: "completed", steps: [{ type: "model_output", content }] }),
+    );
+    await new Interactions(http, store).fetch("saved-job", "audio");
+    expect(putObject).toHaveBeenCalledTimes(2);
+    for (const [{ body, contentType }] of putObject.mock.calls) {
+      expect(contentType).toBe("audio/wav");
+      expect(body.subarray(44)).toEqual(samples);
+    }
   });
   it("uses bounded FFmpeg arguments and stores the trimmed audio bytes", async () => {
     const { store, run, putObject } = fixture();

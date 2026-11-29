@@ -5,6 +5,7 @@ import {
   canConfirmRejection,
   BILLING_OVERAGE,
   DISPATCHING,
+  AUDIO_SUBMITTED,
   OUTCOME_UNKNOWN,
   jobIdFromAdmission,
   readAdmission,
@@ -20,6 +21,7 @@ import {
   ProviderFailure,
   SubmissionRefused,
   providerFailureMessage,
+  type ProviderMediaDetails,
 } from "@reelforge/ai-providers";
 import { ConflictException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { UsageBudgetService } from "./usage-budget.service.js";
@@ -39,7 +41,7 @@ import {
   type Transaction,
 } from "../runs/runs.types.js";
 
-import { audioOwnerHold, setSubmissionHold } from "../runs/run-audio.js";
+import { AUDIO_KEYS, audioOwnerHold, setSubmissionHold } from "../runs/run-audio.js";
 import { submissionHold, remainingSubmissionHold } from "../runs/run-outcomes.js";
 
 export { SubmissionOutcomeUnknown } from "./run-paid-admission.js";
@@ -174,7 +176,10 @@ export class RunPaidCalls {
   public async recordJob(context: Context, step: Step, providerJobId: string): Promise<void> {
     const recorded = await this.store.db.providerRequest.updateMany({
       where: { workspaceId: context.workspaceId, correlationId: step.id, errorCode: DISPATCHING },
-      data: { responseMetadata: { dispatched: true, costKnown: false, providerJobId } },
+      data: {
+        ...(AUDIO_KEYS.includes(step.key) && { errorCode: AUDIO_SUBMITTED }),
+        responseMetadata: { dispatched: true, costKnown: false, providerJobId },
+      },
     });
     if (recorded.count !== 1)
       throw new ConflictException("Provider job receipt could not be recorded");
@@ -193,7 +198,11 @@ export class RunPaidCalls {
       });
       if (marked.count !== 1) throw new ConflictException("Paid dispatch outcome changed");
       if (run.pauseReason !== "EMERGENCY_STOP")
-        await setSubmissionHold(db, run, (await remainingSubmissionHold(db, tx, run)) ?? reason);
+        await setSubmissionHold(
+          db,
+          run,
+          (await remainingSubmissionHold(db, tx, run, true)) ?? reason,
+        );
       return { value: null, payload: { reason }, stepId: step.id };
     });
     throw new SubmissionOutcomeUnknown(reason, { cause });
@@ -228,6 +237,25 @@ export class RunPaidCalls {
     );
   }
 
+  public finalizeInvalidAudio(
+    context: Context,
+    step: Step,
+    message: string,
+    media: ProviderMediaDetails,
+  ): Promise<Event> {
+    return finalizeFailed(
+      this.store,
+      this,
+      context,
+      step,
+      "PROVIDER_INVALID_AUDIO",
+      message,
+      true,
+      step.providerJobId,
+      { mimeType: media.mimeType, byteSize: media.byteSize },
+    );
+  }
+
   public async finalizeJobFailure(context: Context, step: Step, reason: string): Promise<Event> {
     return finalizeFailed(
       this.store,
@@ -248,14 +276,14 @@ export class RunPaidCalls {
     dispatched: boolean,
     cost: number,
     providerJobId = step.providerJobId,
-    usage?: Record<string, unknown>,
+    media?: ProviderMediaDetails,
   ): Promise<number> {
     return settleFailedRequest(this.usage, tx, context, step, {
       message,
       dispatched,
       cost,
       providerJobId,
-      ...(usage !== undefined && { usage }),
+      ...(media && { media }),
     });
   }
 
@@ -268,19 +296,24 @@ export class RunPaidCalls {
     const reservation = await tx.usageReservation.findFirstOrThrow({
       where: { workspaceId: context.workspaceId, idempotencyKey: `m08:${step.idempotencyKey}` },
     });
+    const audio = AUDIO_KEYS.includes(step.key);
     const updated = await tx.providerRequest.updateMany({
       where: {
         workspaceId: context.workspaceId,
         correlationId: step.id,
         OR: [
-          { errorCode: { in: [DISPATCHING, OUTCOME_UNKNOWN, BILLING_OVERAGE] } },
+          { errorCode: { in: [DISPATCHING, AUDIO_SUBMITTED, OUTCOME_UNKNOWN, BILLING_OVERAGE] } },
           { status: "SUCCEEDED", errorCode: null },
         ],
       },
       data: {
         status: "SUCCEEDED",
-        actualCost: actualMinor / 100,
-        responseMetadata: { dispatched: true, costKnown: true },
+        actualCost: audio ? null : actualMinor / 100,
+        responseMetadata: {
+          dispatched: true,
+          costKnown: !audio,
+          ...(audio && { costBasis: "RESERVATION", providerJobId: step.providerJobId }),
+        },
         errorCode: null,
       },
     });

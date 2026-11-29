@@ -1,3 +1,4 @@
+import { pendingTextReask } from "../usage-budget/text-reask.js";
 import { QualityRubricSchema } from "@reelforge/contracts";
 import { ConflictException } from "@nestjs/common";
 import { createHash } from "node:crypto";
@@ -95,6 +96,7 @@ export function criticTextPort(deps: CriticDependencies): TextPort {
         throw new ConflictException("Critic provider request was rejected");
       if (
         previous &&
+        !pendingTextReask(previous) &&
         !accounts.abandoned(previous) &&
         !(await accounts.recoverUndispatched(context, previous))
       ) {

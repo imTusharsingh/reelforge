@@ -1,6 +1,8 @@
+import { pendingTextReask } from "../usage-budget/text-reask.js";
 import type { PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
 import {
   InvalidCompletedScript,
+  isScriptRepair,
   repairMessage,
   scriptwriterKey,
   validationMessage,
@@ -8,7 +10,7 @@ import {
 import {
   dispatchPlanningText,
   replayPlanningText,
-  savedRepairSpec,
+  savedPlanningSpec,
   type PlanningTextInput,
 } from "./planning-text-dispatch.js";
 import { textReceiptReference } from "../usage-budget/text-evidence.js";
@@ -228,16 +230,20 @@ export class MediaPlanning {
       return output;
     }
 
-    const priorRepair =
-      previous && this.accounts.abandoned(previous) ? savedRepairSpec(previous) : undefined;
-    if (priorRepair) {
-      repairOf = priorRepair.repairOf;
-      input = { ...input, prompt: priorRepair.prompt, promptVersion: priorRepair.promptVersion };
+    if (
+      previous &&
+      (pendingTextReask(previous) ||
+        (this.accounts.abandoned(previous) && isScriptRepair(previous)))
+    ) {
+      const saved = savedPlanningSpec(previous);
+      repairOf = saved.repairOf;
+      input = { ...input, prompt: saved.prompt, promptVersion: saved.promptVersion };
     }
     const cost = textCallCents();
     const modelId = process.env.GEMINI_TEXT_MODEL?.trim() ?? "";
     const pending =
       previous &&
+      !pendingTextReask(previous) &&
       !this.accounts.abandoned(previous) &&
       !(await this.accounts.recoverUndispatched(context, previous))
         ? previous

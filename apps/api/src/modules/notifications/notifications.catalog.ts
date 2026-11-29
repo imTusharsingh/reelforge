@@ -20,6 +20,7 @@ function text(payload: Readonly<Record<string, unknown>>, key: string, fallback:
 }
 
 function generationPauseTitle(payload: Readonly<Record<string, unknown>>): string | undefined {
+  if (payload.held === true) return "Short paused and needs your attention";
   if (payload.state !== "PAUSED_BUDGET" && payload.state !== "NEEDS_HUMAN") return;
   if (payload.pauseReason === "MEDIA_TOOL_UNAVAILABLE")
     return "Short paused because a media tool is unavailable";

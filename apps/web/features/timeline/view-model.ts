@@ -52,6 +52,8 @@ export function pauseLabel(reason: string): string {
         NARRATION_PACE_UNSUPPORTED: "The saved narrator pace isn’t supported.",
         NARRATION_LANGUAGE_UNSUPPORTED: "The saved narration language isn’t supported.",
         BUDGET_CAP: "Budget cap reached. Review spend before resuming.",
+        PROVIDER_INVALID_AUDIO:
+          "The provider returned unusable audio. Open the failed audio step for its media type and byte size.",
         PROVIDER_REFUSED: "Provider refused this content. Review the prompt.",
         HUMAN_REJECTED: "You rejected this Short. Publishing is blocked.",
         EMERGENCY_STOP: "Emergency stop is active.",
@@ -59,6 +61,10 @@ export function pauseLabel(reason: string): string {
     )[reason] ?? reason
   );
 }
+export function canSettleTerminalText(run: RunSummary): boolean {
+  return run.state === "FAILED" || run.state === "CANCELED";
+}
+
 export function runPauseLabel(detail: RunDetailView): string {
   const reason = detail.run.pauseReason;
   if (!reason || reason === "PUBLISH_DRY_RUN") return "";
@@ -71,7 +77,9 @@ export function runPauseLabel(detail: RunDetailView): string {
     return (
       `The provider may have billed this attempt. ${estimate} until the outcome is confirmed. Check provider billing before taking action.` +
       (step?.confirmTerminalText
-        ? " Once the call has ended, a workspace owner can book the estimate and close this run. It will not retry automatically."
+        ? canSettleTerminalText(detail.run)
+          ? " A workspace owner can confirm the call ended and settle the reservation."
+          : " A workspace owner can request one new paid attempt within the remaining budget."
         : "")
     );
   }

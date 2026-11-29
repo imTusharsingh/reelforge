@@ -14,7 +14,13 @@ import { useRun } from "./use-run";
 import { RunCost } from "./run-cost";
 import { runRequest } from "./client";
 import { PageHeading } from "../../components/ui/page-heading";
-import { dollars, runMetadata, runPauseLabel, stateLabel } from "./view-model";
+import {
+  canSettleTerminalText,
+  dollars,
+  runMetadata,
+  runPauseLabel,
+  stateLabel,
+} from "./view-model";
 import { ApprovalPanel, CriticSummary } from "../approvals/approval-panel";
 
 export function RunScreen({ id, review = false }: { id: string; review?: boolean }): JSX.Element {
@@ -215,6 +221,7 @@ function AbandonControls({
   controls: { action, busy },
 }: Pick<RunContentProps, "detail" | "controls">): JSX.Element {
   const owner = useActiveWorkspace().role === "OWNER";
+  const terminal = canSettleTerminalText(detail.run);
   return (
     <>
       {" "}
@@ -226,6 +233,7 @@ function AbandonControls({
                 detail.run.pauseReason === "OPERATOR_ABANDONED") &&
               step.state === "RUNNING" &&
               detail.run.pauseReason.includes(step.id) &&
+              !step.key.startsWith("media:text:") &&
               (step.key.startsWith("media:") || step.key.startsWith("shot-")),
         )
         .map((step) => (
@@ -235,25 +243,26 @@ function AbandonControls({
             tone="danger"
             onClick={() => {
               const text = step.confirmTerminalText;
+              const reask = text && !terminal;
               if (
                 window.confirm(
                   text
-                    ? detail.run.state === "FAILED"
+                    ? terminal
                       ? `Confirm the provider call ended and settle the ${dollars(step.costMinor ?? 0)} charge?`
-                      : `Have you confirmed the provider call ended? Book the reserved estimate (${dollars(step.costMinor ?? 0)}) and end this run without retrying.`
+                      : `Request one new paid attempt? The original ${dollars(step.costMinor ?? 0)} reservation stays held. Both calls count toward the cap.`
                     : "Abandon this attempt? Only a confirmed undispatched attempt can release its reservation.",
                 )
               )
                 void action(
-                  `steps/${step.id}/abandon`,
-                  text ? { confirmedTerminalText: true } : {},
+                  `steps/${step.id}/${reask ? "reask" : "abandon"}`,
+                  text && !reask ? { confirmedTerminalText: true } : {},
                 );
             }}
           >
             {step.confirmTerminalText
-              ? detail.run.state === "FAILED"
+              ? terminal
                 ? "Settle terminal text call"
-                : "Confirm terminal text call and end run"
+                : "Re-ask text call"
               : `Abandon ${step.key}`}
           </Button>
         ))}

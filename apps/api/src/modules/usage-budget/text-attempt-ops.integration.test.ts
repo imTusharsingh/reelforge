@@ -136,6 +136,7 @@ describe.skipIf(!process.env.DATABASE_URL)("DB operator paid text recovery", () 
         );
         await expect(reject()).rejects.toThrow("Contradictory");
         vi.stubEnv("PAID_TEXT_V3_ENABLED", "1");
+        await t.control.cancel(t.context, step.runId);
         await t.control.abandonTerminalText(t.context, step.runId, step.id);
       }
       expect(

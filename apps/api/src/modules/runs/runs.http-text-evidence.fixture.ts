@@ -93,6 +93,7 @@ export async function assertOwnerReportedTextEvidence(
   expect(await receiptTenant.db.usageReservation.findMany({ where: reservation })).toMatchObject([
     { status: "RESERVED", committedMinor: null, amountMinor: 7n },
   ]);
+  await receiptTenant.control.cancel(receiptTenant.context, run.id);
   await receiptTenant.control.abandonTerminalText(receiptTenant.context, run.id, step.id);
   await post(owner)
     .send({ ...data, usage: { output_tokens: 3 } })
