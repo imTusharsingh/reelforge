@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { wordCaptions } from "./media-alignment.js";
 import { assemblyArguments } from "./media-filter.js";
 describe("V5 media composition plan", () => {
-  it("normalizes real video, preserves timeline length with crossfades, ducks music and keeps quiet ambience", () => {
+  it("preserves the video timeline and mixes only narration and ducked music", () => {
     const args = assemblyArguments(
       [
-        { path: "a.mp4", seconds: 5, audio: true, fade: true },
-        { path: "b.mp4", seconds: 5, audio: false, fade: false },
+        { path: "a.mp4", seconds: 5, fade: true },
+        { path: "b.mp4", seconds: 5, fade: false },
       ],
       "voice.wav",
       "music.wav",
@@ -18,15 +18,16 @@ describe("V5 media composition plan", () => {
     for (const expected of [
       "scale=1080:1920",
       "fps=24",
-      "volume=-18dB",
-      "sidechaincompress",
-      "loudnorm=I=-14",
+      "[music][duckkey]sidechaincompress",
+      "[voice][ducked]amix=inputs=2:normalize=0,loudnorm=I=-14",
       "xfade=transition=fade:duration=0.25:offset=5",
       "tpad=stop_mode=clone",
-      "anullsrc",
       "subtitles=",
     ])
       expect(filters).toContain(expected);
+    expect(filters.match(/\[\d+:a\]/g)).toEqual(["[2:a]", "[3:a]"]);
+    for (const excluded of ["[ambience]", "anullsrc", "volume=-18dB"])
+      expect(filters).not.toContain(excluded);
     expect(args).toContain("libx264");
     expect(args).not.toContain("-loop");
   });
