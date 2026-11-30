@@ -3,7 +3,7 @@
 import { useNotify } from "./ui/notifications";
 import { AccountEmailForm } from "./account-email-form";
 import { useEffect, useState, type FormEvent, type JSX } from "react";
-import { Alert, Button, Field, Panel, StateMessage } from "./ui/primitives";
+import { Alert, Badge, Button, Field, Panel, StateMessage } from "./ui/primitives";
 import { ApiError, api, type AuthMe } from "../lib/api";
 
 function errorMessage(error: unknown): string {
@@ -99,14 +99,19 @@ function ProfilePanel(): JSX.Element {
     <Panel>
       <p className="rf-eyebrow">Profile</p>
       <h2>Account details</h2>
-      <p className="rf-muted">Your email is read-only. Email changes aren&apos;t available yet.</p>
+      <dl className="rf-account-email">
+        <dt className="rf-cluster">
+          Email address <Badge>Read only</Badge>
+        </dt>
+        <dd>{me?.email ?? "Unavailable"}</dd>
+      </dl>
+      <p className="rf-field-hint">Your sign-in email can’t be changed here.</p>
       {error && (
         <Alert tone="danger" title="Profile not updated">
           {error}
         </Alert>
       )}
       <form className="rf-form" onSubmit={save} noValidate>
-        <Field id="account-email" label="Email" value={me?.email ?? ""} readOnly disabled />
         <Field
           id="account-display-name"
           label="Display name"

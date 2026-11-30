@@ -1537,3 +1537,21 @@ td {
   background: linear-gradient(145deg, #cee7cd, #acc9b9);
   border-color: var(--rf-input-border);
 }
+
+.rf-account-email {
+  margin-block: var(--rf-space-3) var(--rf-space-1);
+  padding: var(--rf-space-3);
+  border: 1px solid var(--rf-border);
+  border-radius: var(--rf-radius-sm);
+  background: var(--rf-bg);
+}
+.rf-account-email dt {
+  font-size: var(--rf-type-sm);
+  font-weight: 650;
+  color: var(--rf-muted);
+}
+.rf-account-email dd {
+  margin: var(--rf-space-1) 0 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
