@@ -90,7 +90,9 @@ describe.skipIf(!enabled)("V7 persisted Brief versions", () => {
       { putObject: vi.fn(), getObject: vi.fn(), deleteObject: vi.fn() },
       store,
     );
-    const runs = new RunsService(store, artifacts);
+    const runs = new RunsService(store, artifacts, {
+      requireGenerationKey: async (): Promise<void> => {},
+    });
     const run = await runs.create(context, legacy.id, randomUUID());
     await db.videoRun.update({
       where: { id: run.id },

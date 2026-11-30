@@ -38,7 +38,10 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function transport(reply: (index: number) => Response | Promise<Response>): {
+function transport(
+  reply: (index: number) => Response | Promise<Response>,
+  gemini = true,
+): {
   attempts: Attempt[];
   setNewerBrief: () => void;
   briefReads: () => number;
@@ -56,6 +59,7 @@ function transport(reply: (index: number) => Response | Promise<Response>): {
         reads++;
         return Response.json([latest]);
       }
+      if (url.endsWith("/providers/keys")) return Response.json({ gemini, xai: false });
       if (url.endsWith("/auth/csrf")) return new Response(null, { status: 204 });
       if (url.endsWith("/runs") && init?.method === "POST") {
         attempts.push(JSON.parse(String(init.body)) as Attempt);
@@ -179,4 +183,15 @@ it("loads a corrected brief after a definitive unsupported-language rejection", 
   expect(host.querySelector(`a[href="/runs/${runId}"]`)).not.toBeNull();
   expect(f.attempts.map(({ channelBriefId }) => channelBriefId)).toEqual([brief.id, newerBrief.id]);
   expect(f.attempts[0]?.idempotencyKey).not.toBe(f.attempts[1]?.idempotencyKey);
+});
+
+it("blocks a new Short until a workspace Gemini key is available", async () => {
+  const f = transport(() => Response.json({ id: runId }, { status: 202 }), false);
+  await mount();
+  await click("New Short");
+  expect(host.textContent).toContain("Add a Gemini API key to generate a Short");
+  expect(host.querySelector('a[href="/settings"]')).not.toBeNull();
+  expect(button("Queue Short")?.disabled).toBe(true);
+  await click("Queue Short");
+  expect(f.attempts).toHaveLength(0);
 });

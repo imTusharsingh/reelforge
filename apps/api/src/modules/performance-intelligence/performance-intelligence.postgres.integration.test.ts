@@ -181,7 +181,7 @@ suite("M15 PostgreSQL persistence", () => {
       db as never,
       analytics as never,
       publishing as never,
-      llm as never,
+      async () => llm,
     );
   }
 

@@ -46,8 +46,9 @@ function Settings({
     <Panel>
       <h2>Provider keys</h2>
       <p>
-        See which providers have an API key available. Configuration status does not check whether a
-        key works.
+        A Gemini key is required to generate Shorts. xAI is optional and enables the video fallback.
+        Configuration status does not check whether a key works. Replace keys after active jobs
+        finish.
       </p>
       <p className="rf-muted">{editable ? ownerHint : memberHint}</p>
       {error && (

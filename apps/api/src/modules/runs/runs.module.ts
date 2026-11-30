@@ -4,6 +4,7 @@ import { IdentityModule } from "../identity/identity.module.js";
 import { WorkspaceModule } from "../workspace/workspace.module.js";
 import { AssetModule } from "../asset/asset.module.js";
 import { EmergencyStopModule } from "../admin/emergency-stop.module.js";
+import { ProvidersModule } from "../openai/providers.module.js";
 import { UsageBudgetModule } from "../usage-budget/usage-budget.module.js";
 import { RunPaidCalls } from "../usage-budget/run-paid.js";
 import { RunGeneration } from "../orchestration/video-run.generation.js";
@@ -20,7 +21,14 @@ import { RunsQueue } from "./runs.queue.js";
 import { RunsEvents } from "./runs.events.js";
 
 @Module({
-  imports: [IdentityModule, WorkspaceModule, AssetModule, EmergencyStopModule, UsageBudgetModule],
+  imports: [
+    IdentityModule,
+    WorkspaceModule,
+    AssetModule,
+    EmergencyStopModule,
+    UsageBudgetModule,
+    ProvidersModule,
+  ],
   controllers: [RunsController],
   providers: [
     RunsStore,

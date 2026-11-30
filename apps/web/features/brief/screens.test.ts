@@ -23,7 +23,12 @@ describe("V7 mounted screens", () => {
   it("queues a Short with five inputs and reuses saved objects when run-create fails", async () => {
     const completed = vi.fn();
     stub.failRun = true;
-    await render(createElement(Onboarding, { onComplete: completed }));
+    await render(
+      createElement(Onboarding, {
+        workspace: { id: workspaceId, name: "Science", role: "OWNER" },
+        onComplete: completed,
+      }),
+    );
     expect(container.querySelectorAll("input,select")).toHaveLength(3);
     await change("#setup-niche", "Science");
     await change("#setup-audience", "Adults");
@@ -117,7 +122,12 @@ describe("V7 mounted screens", () => {
         ? Response.json({ message: "ambiguous" }, { status: 503 })
         : stub.fetch(url, init);
     });
-    await render(createElement(Onboarding, { onComplete: completed }));
+    await render(
+      createElement(Onboarding, {
+        workspace: { id: workspaceId, name: "Science", role: "OWNER" },
+        onComplete: completed,
+      }),
+    );
     await change("#setup-niche", "Science");
     await change("#setup-audience", "Adults");
     await change("#setup-language", "Klingon");
@@ -145,7 +155,7 @@ describe("V7 mounted screens", () => {
     expect(attempts[2]).toEqual(attempts[1]);
     expect(completed).toHaveBeenCalledOnce();
     const posts = stub.calls.filter(({ method }) => method === "POST");
-    expect(posts.filter(({ path }) => path.endsWith("/workspaces"))).toHaveLength(1);
+    expect(posts.filter(({ path }) => path.endsWith("/workspaces"))).toHaveLength(0);
     expect(posts.filter(({ path }) => path.endsWith("/channels"))).toHaveLength(1);
     expect(posts.filter(({ path }) => path.endsWith("/briefs"))).toHaveLength(2);
     expect(stub.versions[0]).toMatchObject({

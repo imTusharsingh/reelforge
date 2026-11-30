@@ -139,7 +139,9 @@ export function runsFixture(maxConnections?: number): {
       const store = new FixtureRunsStore(db, workspaceId),
         storage = new LocalFilesystemStorageAdapter(root);
       const artifacts = new RunsArtifacts(storage, store),
-        runs = new RunsService(store, artifacts);
+        runs = new RunsService(store, artifacts, {
+          requireGenerationKey: async (): Promise<void> => {},
+        });
       const stop = { stopped: false, scope: null, reason: null };
       const boundary = new RunsBoundary({ check: async (): Promise<typeof stop> => stop }, runs);
       const usage = new UsageBudgetService(db, () => new Date());

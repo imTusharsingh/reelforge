@@ -1,6 +1,5 @@
 import {
   ProviderError,
-  providerKey,
   providerKeyIssue,
   type CapabilityMetadata,
   type LlmRequest,
@@ -13,6 +12,7 @@ import type {
 } from "../performance-intelligence/performance-intelligence.ports.js";
 
 import { requestJson, notSent, jsonOutput, provenance, isRecord } from "./openai.http.js";
+import { allowsLocalProviderKeys } from "./provider-key-policy.js";
 import { geminiLegacyText } from "./gemini.legacy.js";
 type FetchImplementation = typeof fetch;
 
@@ -122,28 +122,29 @@ export class OpenAiInsightReportLlm extends OpenAiTextClient implements InsightR
   }
 }
 
-export type OpenAiRuntimeConfig = Readonly<{
+type OpenAiRuntimeConfig = Readonly<{
   key: string | undefined;
   providerId: "openai" | "gemini";
   textModel: string;
   textFallbackEnabled: boolean;
-  imageModel: string;
-  ttsModel: string;
 }>;
-export function openAiRuntimeConfig(env: NodeJS.ProcessEnv = process.env): OpenAiRuntimeConfig {
-  const gemini = providerKey("gemini", env);
+export function openAiRuntimeConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  workspaceGemini?: string,
+): OpenAiRuntimeConfig {
+  const local = allowsLocalProviderKeys(env);
+  const gemini = workspaceGemini;
+  const openaiFallback = local && env.OPENAI_TEXT_FALLBACK_ENABLED === "true";
   return {
     providerId: gemini ? "gemini" : "openai",
-    key: gemini ?? (env.OPENAI_TEXT_FALLBACK_ENABLED === "true" ? openAiKey(env) : undefined),
+    key: gemini ?? (openaiFallback ? openAiKey(env) : undefined),
     textModel: gemini ? env.GEMINI_TEXT_MODEL?.trim() || "" : openAiTextModel(env),
-    textFallbackEnabled: !!gemini || env.OPENAI_TEXT_FALLBACK_ENABLED === "true",
-    imageModel: env.GEMINI_IMAGE_MODEL?.trim() || "",
-    ttsModel: env.GEMINI_TTS_MODEL?.trim() || "",
+    textFallbackEnabled: !!gemini || openaiFallback,
   };
 }
-export function openAiKey(env: NodeJS.ProcessEnv = process.env): string | undefined {
+function openAiKey(env: NodeJS.ProcessEnv = process.env): string | undefined {
   return env.OPENAI_API_KEY || undefined;
 }
-export function openAiTextModel(env: NodeJS.ProcessEnv = process.env): string {
+function openAiTextModel(env: NodeJS.ProcessEnv = process.env): string {
   return env.OPENAI_TEXT_MODEL?.trim() || "";
 }

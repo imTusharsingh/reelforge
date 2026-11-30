@@ -3,8 +3,10 @@ import { Test } from "@nestjs/testing";
 import type { INestApplication } from "@nestjs/common";
 import { afterAll, beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { assertOwnerReportedTextEvidence } from "./runs.http-text-evidence.fixture.js";
+import { TokenVault } from "../social-accounts/token-vault.js";
+import { ProviderKeys } from "../openai/provider-keys.js";
 import { RunsModule } from "./runs.module.js";
 import { RunsService } from "./runs.service.js";
 import { RunsController } from "./runs.controller.js";
@@ -20,6 +22,8 @@ import { generateClips, generating, runsFixture, type Tenant } from "./runs.fixt
 describe.skipIf(!process.env.DATABASE_URL)("V3 run HTTP boundary", () => {
   const fixture = runsFixture();
   let t: Tenant, other: Tenant, app: INestApplication;
+  let keys: ProviderKeys;
+  const key = "AIza" + "aB1".repeat(12);
   let artifact: Artifact, artifactStepId: string, artifactRunId: string;
   const token = randomUUID();
   afterEach(() => vi.unstubAllEnvs());
@@ -47,13 +51,15 @@ describe.skipIf(!process.env.DATABASE_URL)("V3 run HTTP boundary", () => {
         expiresAt: new Date(Date.now() + 86400000),
       },
     });
+    keys = new ProviderKeys(t.db, new TokenVault(randomBytes(32).toString("base64url")));
+    await keys.write(t.context, "gemini", { key });
     const module = await Test.createTestingModule({ imports: [RunsModule] })
       .overrideProvider("DATABASE")
       .useValue(t.db)
       .overrideProvider(RunsStore)
       .useValue(t.store)
-      .overrideProvider(RunsService)
-      .useValue(t.runs)
+      .overrideProvider(ProviderKeys)
+      .useValue(keys)
       .overrideProvider(RunsArtifacts)
       .useValue(t.artifacts)
       .overrideProvider(RunsControl)
@@ -89,6 +95,29 @@ describe.skipIf(!process.env.DATABASE_URL)("V3 run HTTP boundary", () => {
       .get(`/api/v1/runs/${result.body.id}?workspaceId=${t.context.workspaceId}`)
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
+  });
+  it("blocks the HTTP request before creating a run when only a server key exists", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("GEMINI_API_KEY", key);
+    const idempotencyKey = randomUUID();
+    await keys.remove(t.context, "gemini");
+    try {
+      const response = await request(app.getHttpServer() as never)
+        .post("/api/v1/runs")
+        .set("Authorization", `Bearer ${token}`)
+        .send({
+          workspaceId: t.context.workspaceId,
+          channelBriefId: t.brief.id,
+          idempotencyKey,
+        })
+        .expect(409);
+      expect(response.body).toMatchObject({ code: "WORKSPACE_GEMINI_KEY_REQUIRED" });
+      expect(
+        await t.store.scoped(t.context).videoRun.findFirst({ where: { idempotencyKey } }),
+      ).toBeNull();
+    } finally {
+      await keys.write(t.context, "gemini", { key });
+    }
   });
   it("enforces authentication, workspace membership, UUID and body validation", async () => {
     await request(app.getHttpServer() as never)
@@ -128,12 +157,13 @@ describe.skipIf(!process.env.DATABASE_URL)("V3 run HTTP boundary", () => {
         "9007199254740992",
       ),
     ).rejects.toThrow();
-    const transport = t.runs.events;
-    t.runs.events = null;
+    const httpRuns = app.get(RunsService);
+    const transport = httpRuns.events;
+    httpRuns.events = null;
     await expect(
       controller.events(req as never, t.run.id, t.context.workspaceId, undefined, "0"),
     ).rejects.toThrow();
-    t.runs.events = transport;
+    httpRuns.events = transport;
     await expect(
       controller.reshoot(req as never, t.run.id, "-1", t.context.workspaceId, randomUUID()),
     ).rejects.toThrow();

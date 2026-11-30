@@ -49,10 +49,8 @@ import {
 } from "../usage-budget/paid-call.js";
 import type { GenerateInsightReportInput } from "./performance-intelligence.validation.js";
 import type { PaidCallReservation } from "../usage-budget/usage-budget.types.js";
-import {
-  INSIGHT_REPORT_LLM,
-  type InsightReportLlmPort,
-} from "./performance-intelligence.tokens.js";
+import { INSIGHT_REPORT_LLM } from "./performance-intelligence.tokens.js";
+import type { InsightReportLlmFactory } from "./performance-intelligence.ports.js";
 
 const editableRoles = new Set(["OWNER", "EDITOR"]);
 const dayMilliseconds = 24 * 60 * 60 * 1000;
@@ -466,7 +464,7 @@ export class PerformanceIntelligenceService {
     @Inject("DATABASE") private readonly db: Database,
     private readonly analytics: AnalyticsService,
     private readonly publishing: PublishingService,
-    @Inject(INSIGHT_REPORT_LLM) private readonly llm: InsightReportLlmPort,
+    @Inject(INSIGHT_REPORT_LLM) private readonly insightLlm: InsightReportLlmFactory,
     @Optional() private readonly usage?: UsageBudgetService,
   ) {}
 
@@ -552,8 +550,9 @@ export class PerformanceIntelligenceService {
       limitations.push(
         "KPI comparison uses VIDEO-granularity snapshots for both windows because CHANNEL snapshots were unavailable in one window.",
       );
-    if (status !== "INSUFFICIENT_DATA" && this.llm.isConfigured()) {
-      const capability = paidCapability(this.llm);
+    const llm = status === "INSUFFICIENT_DATA" ? undefined : await this.insightLlm(context);
+    if (llm?.isConfigured()) {
+      const capability = paidCapability(llm);
       const estimate = capability?.costModel.amount;
       if (
         capability === null ||
@@ -605,7 +604,7 @@ export class PerformanceIntelligenceService {
             });
             ledgerCreated = true;
             dispatched = true;
-            const result = await this.llm.generate({
+            const result = await llm.generate({
               correlationId,
               channelId: input.channelId,
               currentWindow,
@@ -616,7 +615,7 @@ export class PerformanceIntelligenceService {
             narrative = result.narrative;
             aiStatus = "GENERATED";
             provider = {
-              providerId: this.llm.capability.providerId,
+              providerId: llm.capability.providerId,
               modelVersion: result.provenance.modelVersion,
               promptVersion: result.provenance.promptVersion,
               cost: result.provenance.cost,

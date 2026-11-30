@@ -13,6 +13,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Inject,
   NotFoundException,
 } from "@nestjs/common";
 import { autonomyPolicy, StoredChannelBriefSchema, type VideoRunState } from "@reelforge/contracts";
@@ -21,6 +22,7 @@ import { activeSubmissionHold, clearResolvedSubmissionHold } from "./run-outcome
 import { RunsStore, transitionLocked } from "./runs.store.js";
 import { json, type Context, type Run, type RunJob, type Step, type Json } from "./runs.types.js";
 import type { RunQueueHealth, RunsQueue } from "./runs.queue.js";
+import { ProviderKeys } from "../openai/provider-keys.js";
 import type { RunsEvents } from "./runs.events.js";
 
 @Injectable()
@@ -34,6 +36,7 @@ export class RunsService {
   public constructor(
     public readonly store: RunsStore,
     public readonly artifacts: RunsArtifacts,
+    @Inject(ProviderKeys) private readonly keys: Pick<ProviderKeys, "requireGenerationKey">,
   ) {}
   public editor(context: Context): void {
     if (context.role === "VIEWER") throw new ForbiddenException("Editor permission required");
@@ -53,8 +56,7 @@ export class RunsService {
       brief.channelId !== briefRow.channelId
     )
       throw new ConflictException("Brief ownership/version mismatch");
-    assertVideoRunPace(brief.narratorVoice?.pace);
-    assertVideoRunLanguage(() => brief.languages.narration);
+    await this.assertAdmission(context, brief);
     const approvedShorts = await countApprovedShorts(db, brief.channelId);
     const requestContext = currentContext();
     const traceparent = requestContext && formatTraceparent(requestContext);
@@ -97,6 +99,14 @@ export class RunsService {
       if (winner) return this.replay(winner, briefId);
       throw error;
     }
+  }
+  private async assertAdmission(
+    context: Context,
+    brief: ReturnType<typeof StoredChannelBriefSchema.parse>,
+  ): Promise<void> {
+    assertVideoRunPace(brief.narratorVoice?.pace);
+    assertVideoRunLanguage(() => brief.languages.narration);
+    await this.keys.requireGenerationKey(context);
   }
   private replay(run: Run, briefId: string): Run {
     if (run.channelBriefId !== briefId)

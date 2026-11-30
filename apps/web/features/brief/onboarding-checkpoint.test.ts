@@ -74,3 +74,18 @@ it("restores create-only success from the saved Brief even if no final checkpoin
     write.mockRestore();
   }
 });
+
+it("lets a new workspace save the channel without making a paid request", async () => {
+  await render(createElement(Onboarding, {}));
+  await change("#setup-niche", "Science");
+  await change("#setup-audience", "Adults");
+  await submit();
+  await submit();
+  expect(container.textContent).toContain("Create your channel first, then add a key");
+  expect(container.querySelector<HTMLButtonElement>('button[value="queue"]')?.disabled).toBe(true);
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[type="submit"]:not([value])')!.click(),
+  );
+  expect(container.textContent).toContain("channel and Brief are saved");
+  expect(stub.calls.filter(({ path }) => path.endsWith("/runs"))).toHaveLength(0);
+});

@@ -18,7 +18,6 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   let workspaceId = "",
     channelId = "",
     runCalls = 0;
-  const configured = { gemini: false, xai: false };
   page.on("response", (response) => {
     if (response.status() !== 202 || !response.url().endsWith("/api/v1/runs")) return;
     const body = response.request().postDataJSON() as { workspaceId: string };
@@ -28,16 +27,6 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   page.on("response", (response) => {
     if (response.request().method() !== "POST" || !response.url().endsWith("/briefs")) return;
     channelId = response.url().split("/").at(-2) ?? "";
-  });
-  await page.route("**/api/v1/workspaces/*/providers/keys", (route) =>
-    route.fulfill({ json: configured }),
-  );
-  await page.route("**/api/v1/workspaces/*/providers/*/key", async (route) => {
-    const provider = route.request().url().split("/").at(-2);
-    if (route.request().method() === "PUT" && (provider === "gemini" || provider === "xai")) {
-      configured[provider] = true;
-      await route.fulfill({ status: 204, body: "" });
-    } else await route.fulfill({ json: configured });
   });
   await page.route("**/api/v1/workspaces/*/providers/health", (route) =>
     route.fulfill({ json: [{ ...capability, workspaceId }] }),
@@ -50,10 +39,18 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Narrator voice").selectOption("Puck");
   await page.getByRole("button", { name: "Continue" }).click();
+  await expect(
+    page.getByRole("button", { name: "Create channel and start first Short" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Create channel", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await configureGemini(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "New Short", exact: true }).click();
   const queued = page.waitForResponse(
     (response) => response.status() === 202 && new URL(response.url()).pathname === "/api/v1/runs",
   );
-  await page.getByRole("button", { name: "Create channel and start first Short" }).click();
+  await page.getByRole("button", { name: "Queue Short", exact: true }).click();
   const { id: runId } = (await (await queued).json()) as { id: string };
   await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
   expect(runCalls).toBe(1);
@@ -77,12 +74,18 @@ async function settings(page: Page): Promise<void> {
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Provider keys" })).toBeVisible();
   await accessible(page);
-  await page.getByLabel("New gemini API key").fill("fixture-key-not-a-live-credential");
-  await page.getByRole("button", { name: "Save gemini key" }).click();
-  await expect(page.getByLabel("New gemini API key")).toHaveValue("");
-  await expect(page.getByText("Configured", { exact: true })).toBeVisible();
-  expect(await page.content()).not.toContain("fixture-key-not-a-live-credential");
   await page.goto("/settings/providers");
   await expect(page.getByRole("table")).toBeVisible();
   await accessible(page);
+}
+
+async function configureGemini(page: Page): Promise<void> {
+  const inertKey = "AIza" + "aB1".repeat(12);
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Provider keys" })).toBeVisible();
+  await page.getByLabel("New gemini API key").fill(inertKey);
+  await page.getByRole("button", { name: "Save gemini key" }).click();
+  await expect(page.getByLabel("New gemini API key")).toHaveValue("");
+  await expect(page.getByText("Configured", { exact: true })).toBeVisible();
+  expect(await page.content()).not.toContain(inertKey);
 }

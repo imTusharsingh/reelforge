@@ -10,6 +10,7 @@ import { planningFixture, shotsFixture } from "../script/planning.fixture.js";
 import { AuditService } from "../admin/audit.service.js";
 import { hashSessionToken } from "../identity/auth.crypto.js";
 import { NOTIFICATION_EMAIL_PORT } from "../notifications/notifications.ports.js";
+import type { InsightReportLlmFactory } from "../performance-intelligence/performance-intelligence.ports.js";
 import { INSIGHT_REPORT_LLM } from "../performance-intelligence/performance-intelligence.tokens.js";
 import { BILLING_PROVIDER } from "../usage-budget/usage-budget.types.js";
 
@@ -84,6 +85,9 @@ suite("M20 release gate: provider boundaries fail clearly with no charge and no 
       },
     });
     vi.stubGlobal("fetch", fetchSpy);
+    vi.stubEnv("GEMINI_API_KEY", "AIza" + "aB1".repeat(12));
+    vi.stubEnv("XAI_API_KEY", "xai-" + "bC2".repeat(12));
+    vi.stubEnv("REELFORGE_ALLOW_LOCAL_AI_KEYS", "true");
     for (const model of [
       "GEMINI_VIDEO_MODEL",
       "GEMINI_IMAGE_MODEL",
@@ -153,8 +157,8 @@ suite("M20 release gate: provider boundaries fail clearly with no charge and no 
       await expect(call()).rejects.toMatchObject({ kind: "NOT_CONFIGURED", dispatched: false });
     expect(await db.providerRequest.count({ where: { workspaceId } })).toBe(0);
     expect(await db.usageReservation.count({ where: { workspaceId } })).toBe(0);
-    const insight = port(INSIGHT_REPORT_LLM);
-    expect((insight["isConfigured"] as () => boolean)()).toBe(false);
+    const insight = await port<InsightReportLlmFactory>(INSIGHT_REPORT_LLM)(context);
+    expect(insight.isConfigured()).toBe(false);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
