@@ -50,7 +50,7 @@ describe("V8 mounted experience with fake HTTP", () => {
     await act(async () => root.render(createElement(RunScreen, { id: runId })));
     expect(host.textContent).toContain("$5.79 used of $8.00 cap");
     expect(host.querySelectorAll(".rf-timeline li")).toHaveLength(10);
-    expect(host.querySelector("details summary")?.textContent).toContain("Technical details");
+    expect(host.querySelector("details summary")?.textContent).toContain("Step history");
     expect(host.querySelectorAll("details[open]")).toHaveLength(0);
     expect(host.textContent).toContain("Ready to review");
     expect(host.querySelector(".rf-timeline")?.textContent).toContain("✓ Critic");

@@ -553,14 +553,65 @@ ol {
   background: var(--rf-accent);
   border-color: var(--rf-accent);
 }
-.rf-step-log {
-  max-height: 280px;
-  /* Keep native number markers within the scrollable box. */
-  padding-inline-start: 3.25rem;
-  padding-inline-end: var(--rf-space-2);
-  overflow: auto;
+.rf-step-history {
+  margin-top: var(--rf-space-4);
+  padding-top: var(--rf-space-3);
+  border-top: 1px solid var(--rf-border);
+}
+.rf-step-history summary {
+  cursor: pointer;
+  padding-block: var(--rf-space-2);
   overflow-wrap: anywhere;
+}
+.rf-step-history summary > span:not(.rf-step-history-name, .rf-badge),
+.rf-step-history > p {
   color: var(--rf-muted);
+  font-size: var(--rf-type-sm);
+}
+.rf-step-history-list,
+.rf-step-history-attempts {
+  list-style: none;
+  padding: 0;
+}
+.rf-step-history-list {
+  display: grid;
+  gap: var(--rf-space-2);
+  margin-block: var(--rf-space-3) 0;
+}
+.rf-step-history-row {
+  background: var(--rf-bg);
+  border: 1px solid var(--rf-border);
+  border-radius: var(--rf-radius-sm);
+  padding-inline: var(--rf-space-3);
+}
+.rf-step-history-row summary > span {
+  margin-inline-end: var(--rf-space-2);
+}
+.rf-step-history-name {
+  font-weight: 650;
+}
+.rf-step-history-count {
+  white-space: nowrap;
+}
+.rf-step-history-body {
+  border-top: 1px solid var(--rf-border);
+  padding-block: var(--rf-space-2);
+  color: var(--rf-muted);
+  overflow-wrap: anywhere;
+}
+.rf-step-history-body code {
+  font-size: var(--rf-type-sm);
+}
+.rf-step-history-attempts {
+  margin: var(--rf-space-1) 0 0;
+}
+.rf-step-history-attempts > li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--rf-space-2);
+  min-height: 32px;
+  font-size: var(--rf-type-sm);
 }
 .rf-shot {
   padding: var(--rf-space-3);

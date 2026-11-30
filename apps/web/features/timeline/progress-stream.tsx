@@ -2,6 +2,7 @@ import type { JSX } from "react";
 import { VideoRunStateSchema } from "../../../../packages/contracts/src/foundations";
 import type { RunDetailView } from "../../../../packages/contracts/src/run-experience";
 import { Badge, Card } from "../../components/ui/primitives";
+import { StepHistory } from "./step-history";
 import { stateLabel } from "./view-model";
 
 export function ProgressStream({
@@ -46,20 +47,7 @@ export function ProgressStream({
             );
           })}
       </ol>
-      {detail.steps.length > 0 && (
-        <details>
-          <summary>Technical details: step attempts</summary>
-          <ol className="rf-step-log">
-            {detail.steps.map((step) => (
-              <li key={step.id}>
-                {step.key} ·{" "}
-                {step.awaitingReconciliation ? "Awaiting reconciliation" : stateLabel(step.state)} ·
-                Attempt {step.attempt}
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
+      <StepHistory steps={detail.steps} />
     </Card>
   );
 }
