@@ -627,6 +627,20 @@ meter {
   gap: var(--rf-space-5);
   align-items: start;
 }
+.rf-review > * + * {
+  margin-block-start: 0;
+}
+.rf-review-decision > .rf-eyebrow + h2,
+.rf-provider-card .rf-eyebrow + h3 {
+  margin-block-start: var(--rf-space-1);
+}
+.rf-review-policy {
+  padding-top: var(--rf-space-3);
+  border-top: 1px solid var(--rf-border);
+}
+.rf-review-policy > p {
+  margin-top: var(--rf-space-2);
+}
 .rf-player-card {
   padding: var(--rf-space-3);
   border: 1px solid var(--rf-border);
@@ -673,6 +687,9 @@ meter {
   .rf-review {
     grid-template-columns: minmax(0, 1fr);
   }
+  .rf-review .rf-player-card .rf-frame {
+    width: min(100%, 190px);
+  }
 }
 
 .rf-schedule {
@@ -699,6 +716,27 @@ meter {
   }
 }
 
+.rf-usage-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr));
+  gap: var(--rf-space-2);
+}
+.rf-usage-metrics > div {
+  padding: var(--rf-space-2) var(--rf-space-3);
+  border-radius: var(--rf-radius-sm);
+  border: 1px solid var(--rf-border);
+  background: var(--rf-sidebar);
+}
+.rf-usage-metrics dt {
+  color: var(--rf-muted);
+  font-size: var(--rf-type-sm);
+}
+.rf-usage-metrics dd {
+  margin: var(--rf-space-1) 0 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
 .rf-ideas {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));

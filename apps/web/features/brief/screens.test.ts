@@ -218,16 +218,36 @@ describe("V7 mounted screens", () => {
     );
     await render(createElement(ProviderSettings));
     await change("#key-gemini", "fixture-secret");
-    await submit("form:first-of-type");
+    await submit('section[aria-labelledby="provider-gemini"] form');
     expect(container.querySelector<HTMLInputElement>("#key-gemini")!.value).toBe("");
     expect(container.innerHTML).not.toContain("fixture-secret");
     expect(container.textContent).toContain("Configured");
     await change("#key-xai", "fixture-secret");
-    await submit("form:last-of-type");
+    await submit('section[aria-labelledby="provider-xai"] form');
     expect(container.textContent).toContain("The service is unavailable. Retry when it is ready.");
     expect(container.querySelector<HTMLInputElement>("#key-xai")!.value).toBe("");
     expect(container.innerHTML).not.toContain("fixture-secret");
   });
+  it.each(["VIEWER", "EDITOR"] as const)(
+    "shows provider status without key controls for %s",
+    async (role) => {
+      await act(async () =>
+        root.render(
+          createElement(WorkspaceProvider, {
+            workspace: { id: workspaceId, name: "Science", role },
+            children: createElement(ProviderSettings),
+          }),
+        ),
+      );
+      expect(container.textContent).toContain("Primary provider");
+      expect(container.textContent).toContain("Video fallback");
+      expect(container.textContent).toContain(
+        "Only workspace owners can add or replace provider keys.",
+      );
+      expect(container.querySelectorAll("form,input")).toHaveLength(0);
+      expect(stub.calls.every(({ method }) => method === "GET")).toBe(true);
+    },
+  );
   it("renders registry health without provider probes and handles an unavailable service", async () => {
     await render(createElement(ProviderHealth));
     expect(container.textContent).toContain("gemini-omni");

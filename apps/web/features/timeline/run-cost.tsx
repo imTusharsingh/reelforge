@@ -1,57 +1,76 @@
 "use client";
 
-import { useEffect, useState, type JSX } from "react";
-import { Alert } from "../../components/ui/primitives";
+import { useCallback, type JSX } from "react";
+import { Button } from "../../components/ui/primitives";
+import { useResource } from "../../components/ui/use-resource";
 import { runRequest } from "./client";
 import { dollars } from "./view-model";
+
+type Totals = { reservedMinor: number; committedMinor: number };
 
 export function RunCost({
   workspaceId,
   id,
   revision,
+  availableMinor,
 }: {
   workspaceId: string;
   id: string;
   revision?: object;
+  availableMinor?: number | undefined;
 }): JSX.Element {
-  const [cost, setCost] = useState<{ reservedMinor: number; committedMinor: number } | null>(null);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    let active = true;
-    setError(false);
-    void runRequest(`workspaces/${workspaceId}/usage/runs/${id}`, workspaceId)
-      .then((data) => {
-        if (!active) return;
-        setCost(usdTotals(data));
-      })
-      .catch(() => {
-        if (active) setError(true);
-      });
-    return (): void => {
-      active = false;
-    };
-  }, [workspaceId, id, revision]);
-  if (error)
-    return (
-      <Alert tone="warning" title="Run costs unavailable">
-        Actual spend could not be loaded.
-      </Alert>
-    );
-  if (!cost)
-    return (
-      <p role="status" className="rf-loading-label">
-        <span className="rf-spinner" aria-hidden="true" />
-        Loading run costs…
-      </p>
-    );
+  const load = useCallback(
+    async () => ({
+      cost: usdTotals(await runRequest(`workspaces/${workspaceId}/usage/runs/${id}`, workspaceId)),
+    }),
+    [workspaceId, id, revision],
+  );
+  const { data, error, loading, retry } = useResource(load);
+  const cost = error ? null : data?.cost;
   return (
-    <p>
-      {dollars(cost.reservedMinor)} reserved · {dollars(cost.committedMinor)} committed
-    </p>
+    <div className="rf-stack">
+      {!data && !error ? (
+        <p role="status" className="rf-loading-label">
+          <span className="rf-spinner" aria-hidden="true" />
+          Loading run costs…
+        </p>
+      ) : (
+        !cost && (
+          <div className="rf-cluster" role="status">
+            <span>Billing data unavailable.</span>
+            {error && (
+              <Button tone="secondary" loading={loading} onClick={retry}>
+                Retry billing
+              </Button>
+            )}
+          </div>
+        )
+      )}
+      {(cost || availableMinor !== undefined) && (
+        <dl className="rf-usage-metrics">
+          {cost && (
+            <>
+              <UsageMetric label="Spent" value={cost.committedMinor} />
+              <UsageMetric label="Held" value={cost.reservedMinor} />
+            </>
+          )}
+          {availableMinor !== undefined && <UsageMetric label="Available" value={availableMinor} />}
+        </dl>
+      )}
+    </div>
   );
 }
 
-function usdTotals(data: unknown): { reservedMinor: number; committedMinor: number } {
+export function UsageMetric({ label, value }: { label: string; value: number }): JSX.Element {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{dollars(value)}</dd>
+    </div>
+  );
+}
+
+function usdTotals(data: unknown): Totals | null {
   if (typeof data !== "object" || data === null || !("totals" in data))
     throw new Error("Invalid run costs");
   const totals = data.totals;
@@ -68,11 +87,13 @@ function usdTotals(data: unknown): { reservedMinor: number; committedMinor: numb
     if (
       !("reservedMinor" in row) ||
       typeof row.reservedMinor !== "number" ||
+      !Number.isSafeInteger(row.reservedMinor) ||
       !("committedMinor" in row) ||
-      typeof row.committedMinor !== "number"
+      typeof row.committedMinor !== "number" ||
+      !Number.isSafeInteger(row.committedMinor)
     )
       throw new Error("Invalid USD totals");
     return { reservedMinor: row.reservedMinor, committedMinor: row.committedMinor };
   }
-  return { reservedMinor: 0, committedMinor: 0 };
+  return null;
 }

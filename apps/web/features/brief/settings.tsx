@@ -8,13 +8,16 @@ import { StudioLink } from "../../components/studio-link";
 import { Skeleton } from "../../components/ui/studio";
 import type { ProviderCapability } from "../../../../packages/contracts/src/foundations";
 
+const ownerHint = "Workspace keys are encrypted when saved. Existing key values are never shown.";
+const memberHint = "Only workspace owners can add or replace provider keys.";
+
 export function ProviderSettings(): JSX.Element {
   const workspace = useActiveWorkspace();
   return (
     <Settings
       key={`${workspace.id}:${workspace.role}`}
       workspaceId={workspace.id}
-      editable={workspace.role !== "VIEWER"}
+      editable={workspace.role === "OWNER"}
     />
   );
 }
@@ -43,9 +46,10 @@ function Settings({
     <Panel>
       <h2>Provider keys</h2>
       <p>
-        Paste each key once. The provider service stores it encrypted. Only configuration status is
-        shown.
+        See which providers have an API key available. Configuration status does not check whether a
+        key works.
       </p>
+      <p className="rf-muted">{editable ? ownerHint : memberHint}</p>
       {error && (
         <Alert tone="danger" title="Settings unavailable">
           {error}
@@ -73,6 +77,20 @@ function Settings({
     </Panel>
   );
 }
+const providers = {
+  gemini: {
+    name: "Google Gemini",
+    route: "Primary provider",
+    detail: "ReelForge uses Gemini for planning and as the first choice for video.",
+  },
+  xai: {
+    name: "xAI",
+    route: "Video fallback",
+    detail:
+      "ReelForge can use xAI when the primary video route is unavailable and the run permits a fallback.",
+  },
+} as const;
+
 function KeyForm({
   provider,
   configured,
@@ -146,39 +164,54 @@ function KeyFormView({
   error,
   submit,
 }: ReturnType<typeof useKeyFormState>): JSX.Element {
+  const info = providers[provider];
   return (
-    <form onSubmit={submit} className="rf-form rf-panel">
-      <h3>{provider === "gemini" ? "Google (Gemini)" : "xAI fallback"}</h3>
-      <p role="status">
-        <Badge tone={configured ? "success" : "neutral"}>
-          {configured === null
-            ? "Configuration unknown"
-            : configured
-              ? "Configured"
-              : "Not configured"}
-        </Badge>
-      </p>
-      {error && (
-        <Alert tone="danger" title="Unable to save key">
-          {error}
-        </Alert>
+    <section
+      className="rf-panel rf-stack rf-provider-card"
+      aria-labelledby={`provider-${provider}`}
+    >
+      <header className="rf-toolbar">
+        <div>
+          <p className="rf-eyebrow">{info.route}</p>
+          <h3 id={`provider-${provider}`}>{info.name}</h3>
+        </div>
+        <div role="status">
+          <Badge tone={configured ? "success" : "neutral"}>
+            {configured === null ? "Status unknown" : configured ? "Configured" : "Not configured"}
+          </Badge>
+        </div>
+      </header>
+      <p>{info.detail}</p>
+      {editable && (
+        <form onSubmit={submit} className="rf-form">
+          {error && (
+            <Alert tone="danger" title="Unable to save key">
+              {error}
+            </Alert>
+          )}
+          <div className="rf-field">
+            <label htmlFor={`key-${provider}`}>
+              {configured ? "Replacement" : "New"} {info.name} API key
+            </label>
+            <input
+              ref={input}
+              id={`key-${provider}`}
+              className="rf-input"
+              type="password"
+              autoComplete="off"
+              required
+              disabled={busy}
+            />
+          </div>
+          <Button type="submit" loading={busy}>
+            {configured ? "Replace key" : "Save key"}
+          </Button>
+        </form>
       )}
-      <label htmlFor={`key-${provider}`}>New {provider} API key</label>
-      <input
-        ref={input}
-        id={`key-${provider}`}
-        className="rf-input"
-        type="password"
-        autoComplete="off"
-        required
-        disabled={!editable || busy}
-      />
-      <Button type="submit" disabled={!editable} loading={busy}>
-        Save {provider} key
-      </Button>
-    </form>
+    </section>
   );
 }
+
 export function ProviderHealth(): JSX.Element {
   const workspace = useActiveWorkspace();
   return <Health key={workspace.id} workspaceId={workspace.id} />;

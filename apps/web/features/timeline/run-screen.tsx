@@ -372,7 +372,7 @@ function RunBudget({
       <details onToggle={(event) => setShowProvider(event.currentTarget.open)}>
         <summary>Provider billing details</summary>
         {showProvider && <RunCost workspaceId={workspaceId} id={detail.run.id} revision={detail} />}
-        <p>Reserved is held for a call. Committed is spend already recorded.</p>
+        <p>Held is money set aside for provider calls. Spent is money already recorded.</p>
         <StudioLink href="/runs/usage">Run usage</StudioLink>
       </details>
     </Card>
