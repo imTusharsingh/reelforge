@@ -1,4 +1,4 @@
-import { saveAssemblyOutput } from "./assembly-archive.js";
+import { assemblyOutput, saveAssemblyOutput } from "./assembly-archive.js";
 import {
   assertSavedCaptionFit,
   rejectInvalidSavedCaptionPlan,
@@ -54,16 +54,8 @@ export class MediaAssembly {
     private readonly renderer: MediaRenderer,
   ) {}
   public async execute(context: Context, run: Run, brief: ChannelBrief): Promise<Artifact[]> {
-    const existing = await this.artifacts(context, run);
-    await assertCurrentAssemblyCost(this.access.runs.store.scoped(context), run.id);
-    if (existing.length) {
-      if (!existing.some((a) => a.kind === "manifest"))
-        throw new LocalAssemblyFailure(
-          "ASSEMBLY_ARTIFACT_TOO_LARGE",
-          "Assembly manifest exceeds delivery budget",
-        );
-      return existing;
-    }
+    const existing = await this.cachedForExecution(context, run);
+    if (existing.length) return existing;
     const plan = await this.planning
       .saved(context, run, brief)
       .catch(rejectInvalidSavedCaptionPlan);
@@ -374,11 +366,37 @@ export class MediaAssembly {
     await this.access.runs.events?.publish(result.event);
     throw new AssemblyInterrupted(result.value ? 12000 : null);
   }
+  private async cachedForExecution(context: Context, run: Run): Promise<Artifact[]> {
+    const cached = await this.archivedAssembly(context, run);
+    const existing = this.access.artifacts.descriptors(cached);
+    await assertCurrentAssemblyCost(this.access.runs.store.scoped(context), run.id);
+    if (existing.length) {
+      if (!existing.some((a) => a.kind === "manifest")) {
+        const archive = assemblyOutput.safeParse(cached).data;
+        if (archive?.pendingManifest && !archive.manifestArchiveInvalid)
+          throw new LocalAssemblyFailure(
+            "ASSEMBLY_MANIFEST_PENDING",
+            "The saved render is ready, but its updated manifest has not been stored yet.",
+            true,
+          );
+        throw new LocalAssemblyFailure(
+          "ASSEMBLY_ARTIFACT_TOO_LARGE",
+          "Assembly manifest exceeds delivery budget",
+        );
+      }
+    }
+    return existing;
+  }
+
   public async artifacts(context: Context, run: Run): Promise<Artifact[]> {
+    return this.access.artifacts.descriptors(await this.archivedAssembly(context, run));
+  }
+
+  private async archivedAssembly(context: Context, run: Run): Promise<Step["output"] | undefined> {
     await this.access.artifacts.refreshManifests(context, run.id);
     const step = await this.access.runs.store.scoped(context).videoRunStep.findFirst({
       where: { runId: run.id, key: "local:assembly", state: "SUCCEEDED" },
     });
-    return this.access.artifacts.descriptors(step?.output);
+    return step?.output;
   }
 }

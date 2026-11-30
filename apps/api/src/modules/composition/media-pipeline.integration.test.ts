@@ -336,9 +336,10 @@ describe.skipIf(
     });
     expect(t.artifacts.descriptors(pending.output).some((a) => a.kind === "manifest")).toBe(false);
     put.mockRejectedValueOnce(new Error("manifest storage offline"));
-    await expect(assembly.execute(t.context, t.run, t.brief)).rejects.toThrow(
-      "manifest storage offline",
-    );
+    await expect(assembly.execute(t.context, t.run, t.brief)).rejects.toMatchObject({
+      code: "ASSEMBLY_MANIFEST_PENDING",
+      retryable: true,
+    });
     const artifacts = await assembly.execute(t.context, t.run, t.brief);
     const manifest = await read(artifacts);
     const descriptor = artifacts.find((a) => a.kind === "manifest")!;
