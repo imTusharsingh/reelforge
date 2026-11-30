@@ -260,7 +260,7 @@ function OnboardingView({ error, queued, createdOnly, ...form }: OnboardingState
 
   return (
     <Panel className="rf-wizard" aria-labelledby="onboarding-title">
-      <BrandLogo inverse />
+      <BrandLogo />
       <h1 id="onboarding-title">Create a Channel Brief</h1>
       <WizardProgress step={form.step} />
       {error && (

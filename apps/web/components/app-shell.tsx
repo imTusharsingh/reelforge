@@ -75,7 +75,7 @@ export function AppShell({
         Skip to content
       </a>
       <aside className="rf-sidebar">
-        <BrandLogo inverse />
+        <BrandLogo />
         <p className="rf-sidebar-label">Workspace</p>
         <Navigation />
         <div className="rf-sidebar-note" aria-hidden="true">

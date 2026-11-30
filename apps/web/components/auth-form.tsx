@@ -139,7 +139,7 @@ function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Elemen
 function AuthStage(): JSX.Element {
   return (
     <div className="rf-auth-stage">
-      <BrandLogo inverse />
+      <BrandLogo />
       <div className="rf-auth-art" aria-hidden="true">
         <div className="rf-auth-art-frame">
           <Icon name="play" />
