@@ -221,9 +221,6 @@ ol {
 .rf-stack > * + * {
   margin-block-start: var(--rf-space-4);
 }
-.rf-page-heading {
-  margin-bottom: var(--rf-space-6);
-}
 .rf-page-heading p,
 .rf-lede {
   max-width: 60ch;
@@ -403,17 +400,10 @@ ol {
   border-radius: var(--rf-radius);
 }
 .rf-auth-intro,
-.rf-auth-brand,
 .rf-auth-links,
 .rf-password-field {
   display: grid;
   gap: var(--rf-space-2);
-}
-.rf-auth-card h1 {
-  font-size: 2rem;
-}
-.rf-auth-mark {
-  width: 48px;
 }
 .rf-eyebrow {
   color: var(--rf-accent);
@@ -868,12 +858,6 @@ td {
 .rf-account-page > * + * {
   margin-block-start: var(--rf-space-4);
 }
-.rf-auth-brand {
-  justify-items: start;
-}
-.rf-auth-unavailable {
-  font-size: var(--rf-type-sm);
-}
 
 /* Studio refresh: shared surface treatments and route hierarchy. */
 .rf-icon {
@@ -895,8 +879,7 @@ td {
 .rf-sidebar .rf-brand {
   margin-inline: 4px;
 }
-.rf-sidebar-label,
-.rf-workspace-caption {
+.rf-sidebar-label {
   color: var(--rf-muted);
   font-size: 0.69rem;
   font-weight: 720;
@@ -931,9 +914,6 @@ td {
   display: grid;
   place-items: center;
   font-size: 1rem;
-}
-.rf-heading-copy {
-  min-width: 0;
 }
 .rf-button.rf-workspace-switch {
   justify-content: flex-start;
@@ -1061,10 +1041,8 @@ td {
 .rf-button--ghost:hover:not(:disabled) {
   background: var(--rf-raised);
 }
-.rf-page-heading:has(.rf-heading-copy) {
-  margin-bottom: var(--rf-space-5);
-}
 .rf-heading-copy {
+  min-width: 0;
   display: grid;
   gap: 9px;
 }
@@ -1072,6 +1050,7 @@ td {
   margin-block: 0 3px;
 }
 .rf-heading-copy > p:not(.rf-eyebrow) {
+  color: var(--rf-muted);
   font-size: 1rem;
 }
 .rf-heading-actions {
@@ -1081,6 +1060,7 @@ td {
   gap: 8px;
 }
 .rf-page-heading {
+  margin-bottom: var(--rf-space-5);
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -1101,9 +1081,6 @@ td {
 .rf-page-heading > .rf-heading-copy,
 .rf-page-heading > .rf-heading-actions {
   z-index: 1;
-}
-.rf-page-heading .rf-heading-copy > p:not(.rf-eyebrow) {
-  color: var(--rf-muted);
 }
 .rf-hero-art {
   position: absolute;

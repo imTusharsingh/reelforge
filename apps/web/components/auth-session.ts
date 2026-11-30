@@ -23,7 +23,7 @@ export class AuthSession {
     logoutError: "",
   };
   private readonly listeners = new Set<() => void>();
-  public generation = 0;
+  private generation = 0;
   public readonly snapshot = (): SessionState => this.state;
   public readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -40,7 +40,7 @@ export class AuthSession {
     window.localStorage.removeItem("reelforge.activeWorkspace");
     this.update({ workspaces: [], selected: null, view: "auth", booting: false });
   }
-  public readonly refresh = async (expected = this.generation): Promise<Workspace[] | null> => {
+  private async refresh(expected: number): Promise<Workspace[] | null> {
     try {
       const items = await resolveCurrentRequest(
         api.listWorkspaces(),
@@ -69,7 +69,7 @@ export class AuthSession {
       }
       throw error;
     }
-  };
+  }
   public readonly load = async (): Promise<void> => {
     const expected = this.generation;
     try {

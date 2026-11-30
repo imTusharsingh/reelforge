@@ -10,8 +10,6 @@ export function WorkspaceSetup({
 }: {
   workspaces: Workspace[];
   onSelected: (workspace: Workspace) => void;
-  onRefresh: (generation: number) => Promise<Workspace[] | null>;
-  generation: number;
 }): JSX.Element {
   const [creating, setCreating] = useState(false);
   if (!workspaces.length || creating)
