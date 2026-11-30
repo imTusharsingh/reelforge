@@ -2,6 +2,7 @@
 import { useState, type JSX } from "react";
 import { Button, Panel } from "./ui/primitives";
 import type { Workspace } from "../lib/api";
+import { offerJourney } from "../lib/studio-journey";
 import { Onboarding } from "../features/brief/onboarding";
 export function WorkspaceSetup({
   workspaces,
@@ -16,7 +17,12 @@ export function WorkspaceSetup({
   if (!workspaces.length || creating)
     return (
       <main className="rf-onboarding">
-        <Onboarding onComplete={onSelected} />
+        <Onboarding
+          onComplete={(workspace) => {
+            offerJourney(workspace.id);
+            onSelected(workspace);
+          }}
+        />
       </main>
     );
   return (

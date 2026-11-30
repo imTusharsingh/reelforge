@@ -10,6 +10,7 @@ import { useResource } from "../../components/ui/use-resource";
 import { PageHeading } from "../../components/ui/page-heading";
 import { Icon, type IconName } from "../../components/ui/icon";
 import { NewShort } from "./new-short";
+import { StudioJourney } from "./studio-journey";
 import { runClient } from "./client";
 import {
   dollars,
@@ -48,25 +49,14 @@ function RunGallery({
   const visible = inbox ? attention : runs;
   return (
     <section className="rf-stack rf-run-library">
-      <PageHeading
-        label={inbox ? "02 / Review" : "01 / Production"}
-        title={inbox ? "Review queue" : "Creator studio"}
-        hero
-        actions={
-          inbox ? undefined : (
-            <>
-              <StudioLink className="rf-button rf-button--secondary" href="/runs/usage">
-                Run usage
-              </StudioLink>
-              {editable && <NewShort onQueued={retry} />}
-            </>
-          )
-        }
-      >
-        {inbox
-          ? "Open a Short to check its preview and make a decision."
-          : "Track your Shorts from the first idea to the published video."}
-      </PageHeading>
+      <GalleryHeading inbox={inbox} editable={editable} retry={retry} />
+      {!inbox && (
+        <StudioJourney
+          workspaceId={workspaceId}
+          mayAutoOpen={editable}
+          empty={!error && runs?.length === 0}
+        />
+      )}
       {!inbox && runs && (
         <WorkspaceSnapshot
           runs={runs.length}
@@ -90,6 +80,38 @@ function RunGallery({
       {!runs && !error && <Skeleton label="Loading runs…" />}
       {visible && <RunCards runs={visible} workspaceId={workspaceId} inbox={inbox} />}
     </section>
+  );
+}
+
+function GalleryHeading({
+  inbox,
+  editable,
+  retry,
+}: {
+  inbox: boolean;
+  editable: boolean;
+  retry: () => void;
+}): JSX.Element {
+  return (
+    <PageHeading
+      label={inbox ? "02 / Review" : "01 / Production"}
+      title={inbox ? "Review queue" : "Creator studio"}
+      hero
+      actions={
+        inbox ? undefined : (
+          <>
+            <StudioLink className="rf-button rf-button--secondary" href="/runs/usage">
+              Run usage
+            </StudioLink>
+            {editable && <NewShort onQueued={retry} />}
+          </>
+        )
+      }
+    >
+      {inbox
+        ? "Open a Short to check its preview and make a decision."
+        : "Track your Shorts from the first idea to the published video."}
+    </PageHeading>
   );
 }
 

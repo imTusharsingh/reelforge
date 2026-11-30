@@ -716,6 +716,43 @@ meter {
   }
 }
 
+.rf-journey-entry {
+  display: flex;
+  justify-content: flex-end;
+}
+.rf-journey {
+  border-inline-start: 3px solid var(--rf-accent);
+}
+.rf-journey-steps {
+  margin-inline: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rf-space-2);
+}
+.rf-journey-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rf-space-1);
+  border: 1px solid var(--rf-border);
+  border-radius: var(--rf-radius-sm);
+  padding: var(--rf-space-1) var(--rf-space-2);
+  font-size: var(--rf-type-sm);
+  color: var(--rf-muted);
+}
+.rf-journey-steps li[aria-current="step"] {
+  background: var(--rf-sidebar);
+  border-color: var(--rf-accent);
+  color: var(--rf-text);
+  font-weight: 700;
+}
+.rf-journey-steps li span {
+  font-variant-numeric: tabular-nums;
+}
+.rf-journey-copy h3 {
+  margin-block: var(--rf-space-1) var(--rf-space-2);
+}
 .rf-usage-metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr));
