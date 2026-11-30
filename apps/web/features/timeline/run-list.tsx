@@ -10,7 +10,7 @@ import { useResource } from "../../components/ui/use-resource";
 import { PageHeading } from "../../components/ui/page-heading";
 import { Icon, type IconName } from "../../components/ui/icon";
 import { NewShort } from "./new-short";
-import { StudioJourney } from "./studio-journey";
+import { useStudioTourOffer } from "../../components/studio-tour";
 import { runClient } from "./client";
 import {
   dollars,
@@ -45,18 +45,12 @@ function RunGallery({
 }): JSX.Element {
   const load = useCallback(() => runClient.list(workspaceId), [workspaceId]);
   const { data: runs, error, loading, retry } = useResource(load, 15000);
+  useStudioTourOffer(!inbox && !error && runs?.length === 0);
   const attention = runs?.filter(needsAttention);
   const visible = inbox ? attention : runs;
   return (
     <section className="rf-stack rf-run-library">
       <GalleryHeading inbox={inbox} editable={editable} retry={retry} />
-      {!inbox && (
-        <StudioJourney
-          workspaceId={workspaceId}
-          mayAutoOpen={editable}
-          empty={!error && runs?.length === 0}
-        />
-      )}
       {!inbox && runs && (
         <WorkspaceSnapshot
           runs={runs.length}
@@ -96,7 +90,7 @@ function GalleryHeading({
     <PageHeading
       label={inbox ? "02 / Review" : "01 / Production"}
       title={inbox ? "Review queue" : "Creator studio"}
-      hero
+      tourAnchor={inbox ? "review-queue" : "studio"}
       actions={
         inbox ? undefined : (
           <>
@@ -138,7 +132,9 @@ function RunCards({
       {runs.length > 0 && (
         <>
           <div className="rf-section-heading">
-            <h2>{inbox ? "Needs attention" : "Your Shorts"}</h2>
+            <h2 data-tour-anchor={inbox ? undefined : "track"}>
+              {inbox ? "Needs attention" : "Your Shorts"}
+            </h2>
             <span>
               {runs.length} {runs.length === 1 ? "Short" : "Shorts"}
             </span>
@@ -271,7 +267,7 @@ function RunTile({
           }
         />
         <div className="rf-run-caption">
-          <strong>{title}</strong>
+          <strong data-tour-anchor={inbox ? "review-item" : undefined}>{title}</strong>
           <span className="rf-cluster">
             <Badge tone={runBadgeTone(run)}>
               {run.pauseReason === "PUBLISH_DRY_RUN" ? "Dry run" : stateLabel(run.state)}

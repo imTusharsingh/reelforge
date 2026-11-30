@@ -21,7 +21,7 @@ function Schedule({ workspaceId }: { workspaceId: string }): JSX.Element {
   const { data: slots, error, loading, retry } = useResource(load, 30000);
   return (
     <section className="rf-stack">
-      <PageHeading label="03 / Delivery" title="Publishing schedule">
+      <PageHeading label="03 / Delivery" title="Publishing schedule" tourAnchor="schedule">
         Approved Shorts fill the next available channel slot. YouTube keeps them private until the
         scheduled time.
       </PageHeading>

@@ -2,6 +2,7 @@
 import { useCallback, type JSX } from "react";
 import { useActiveWorkspace } from "../../components/studio-workspace-context";
 import { StudioLink } from "../../components/studio-link";
+import { PageHeading } from "../../components/ui/page-heading";
 import { useResource } from "../../components/ui/use-resource";
 import { BriefClient } from "./client";
 export function ChannelOverview({ channelId }: { channelId: string }): JSX.Element {
@@ -14,7 +15,9 @@ export function ChannelOverview({ channelId }: { channelId: string }): JSX.Eleme
   const brief = data?.[0];
   return (
     <section className="rf-stack">
-      <h1>Channel overview</h1>
+      <PageHeading label="05 / Workspace" title="Channel overview">
+        Review how this channel makes and schedules Shorts.
+      </PageHeading>
       {error ? (
         <p role="alert">{error}</p>
       ) : !data ? (

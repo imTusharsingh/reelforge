@@ -3,6 +3,7 @@
 import { useId, useRef, type JSX, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { StudioLink } from "./studio-link";
+import { StudioTourTrigger } from "./studio-tour";
 import { BrandLogo } from "./brand-logo";
 import { Button } from "./ui/primitives";
 import { Modal } from "./ui/studio";
@@ -38,6 +39,7 @@ function WorkspaceSwitch({ name, onSwitch }: { name: string; onSwitch: () => voi
   return (
     <Button
       className="rf-workspace-switch"
+      data-tour-anchor="workspace"
       tone="ghost"
       aria-label={`Switch workspace: ${name}`}
       title={`Switch workspace: ${name}`}
@@ -93,9 +95,12 @@ export function AppShell({
             <Icon name="menu" />
           </Button>
           <WorkspaceSwitch name={workspaceName} onSwitch={onWorkspaceSwitch} />
-          <Button tone="ghost" className="rf-desktop-signout" onClick={onSignOut}>
-            Sign out
-          </Button>
+          <div className="rf-shell-tools">
+            <StudioTourTrigger />
+            <Button tone="ghost" className="rf-desktop-signout" onClick={onSignOut}>
+              Sign out
+            </Button>
+          </div>
         </header>
         <main id="main-content" className="rf-workspace-main" tabIndex={-1}>
           {children}

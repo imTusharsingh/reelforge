@@ -716,42 +716,90 @@ meter {
   }
 }
 
-.rf-journey-entry {
+.rf-shell-tools {
   display: flex;
-  justify-content: flex-end;
-}
-.rf-journey {
-  border-inline-start: 3px solid var(--rf-accent);
-}
-.rf-journey-steps {
-  margin-inline: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-wrap: wrap;
   gap: var(--rf-space-2);
-}
-.rf-journey-steps li {
-  display: inline-flex;
   align-items: center;
-  gap: var(--rf-space-1);
-  border: 1px solid var(--rf-border);
-  border-radius: var(--rf-radius-sm);
-  padding: var(--rf-space-1) var(--rf-space-2);
-  font-size: var(--rf-type-sm);
-  color: var(--rf-muted);
+  justify-content: flex-end;
+  margin-inline-start: auto;
+  flex-shrink: 0;
 }
-.rf-journey-steps li[aria-current="step"] {
-  background: var(--rf-sidebar);
-  border-color: var(--rf-accent);
+.rf-button.rf-tour-trigger {
+  min-inline-size: 44px;
+}
+dialog.rf-tour {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
   color: var(--rf-text);
-  font-weight: 700;
+  background: none;
+  overflow: hidden;
 }
-.rf-journey-steps li span {
-  font-variant-numeric: tabular-nums;
+.rf-tour::backdrop {
+  background: transparent;
 }
-.rf-journey-copy h3 {
-  margin-block: var(--rf-space-1) var(--rf-space-2);
+body:has(.rf-tour[open]) {
+  overflow: hidden;
+}
+.rf-tour-shade,
+.rf-tour-spotlight {
+  position: absolute;
+  pointer-events: none;
+}
+.rf-tour-shade {
+  inset: 0;
+  background: #050a11bd;
+}
+.rf-tour-spotlight {
+  border: 2px solid var(--rf-accent);
+  border-radius: var(--rf-radius-sm);
+  box-shadow: 0 0 0 200vmax #050a11bd;
+}
+.rf-tour-panel {
+  position: absolute;
+  inset: auto;
+  bottom: 14px;
+  left: 14px;
+  width: min(352px, calc(100% - 28px));
+  max-height: calc(100% - 28px);
+  overflow: auto;
+  padding: var(--rf-space-4);
+  border: 1px solid var(--rf-border);
+  border-radius: var(--rf-radius);
+  background: var(--rf-surface);
+  box-shadow: 0 16px 40px #0008;
+}
+.rf-tour-panel[style*="top"] {
+  bottom: auto;
+}
+.rf-tour-panel > * + *,
+.rf-tour-panel h2 + p {
+  margin-block-start: var(--rf-space-2);
+}
+.rf-tour-panel .rf-toolbar {
+  gap: var(--rf-space-1);
+}
+.rf-tour-panel h2 {
+  font-size: clamp(1.12rem, 2vw, 1.35rem);
+}
+@media (max-width: 899px) {
+  .rf-tour-panel {
+    max-height: min(52%, calc(100% - 28px));
+  }
+  .rf-button.rf-tour-trigger {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 550px) {
+  .rf-tour-trigger span {
+    display: none;
+  }
 }
 .rf-usage-metrics {
   display: grid;
@@ -1029,7 +1077,7 @@ td {
   align-items: start;
   gap: 8px;
 }
-.rf-page-heading--hero {
+.rf-page-heading {
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -1042,11 +1090,11 @@ td {
   border-radius: 24px;
   background: linear-gradient(120deg, #182622, #172019 62%, #182a24);
 }
-.rf-page-heading--hero > .rf-heading-copy,
-.rf-page-heading--hero > .rf-heading-actions {
+.rf-page-heading > .rf-heading-copy,
+.rf-page-heading > .rf-heading-actions {
   z-index: 1;
 }
-.rf-page-heading--hero .rf-heading-copy > p:not(.rf-eyebrow) {
+.rf-page-heading .rf-heading-copy > p:not(.rf-eyebrow) {
   color: #bdcbbd;
 }
 .rf-hero-art {
@@ -1349,7 +1397,7 @@ td {
     padding: 0;
   }
   .rf-button.rf-workspace-switch {
-    max-inline-size: min(100%, 260px);
+    max-inline-size: min(calc(100% - 104px), 260px);
   }
   .rf-button.rf-desktop-signout {
     display: none;
@@ -1386,7 +1434,7 @@ td {
 }
 
 @media (max-width: 620px) {
-  .rf-page-heading--hero {
+  .rf-page-heading {
     min-height: 206px;
     border-radius: 17px;
   }
@@ -1648,12 +1696,12 @@ td {
     display: initial;
   }
 }
-:root[data-theme="light"] .rf-page-heading--hero,
+:root[data-theme="light"] .rf-page-heading,
 :root[data-theme="light"] .rf-auth-page--split > .rf-auth-stage {
   background: linear-gradient(145deg, #edf7e9, #e2efe6);
   border-color: var(--rf-border);
 }
-:root[data-theme="light"] .rf-page-heading--hero .rf-heading-copy > p:not(.rf-eyebrow),
+:root[data-theme="light"] .rf-page-heading .rf-heading-copy > p:not(.rf-eyebrow),
 :root[data-theme="light"] .rf-auth-stage-copy > p:last-child,
 :root[data-theme="light"] .rf-auth-art > span {
   color: var(--rf-muted);

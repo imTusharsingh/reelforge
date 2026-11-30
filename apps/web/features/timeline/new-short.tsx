@@ -32,6 +32,7 @@ export function NewShort({ onQueued }: { onQueued?: () => void }): JSX.Element {
       </StudioLink>
       <Button
         ref={trigger}
+        data-tour-anchor="create"
         aria-haspopup="dialog"
         onClick={() => {
           if (!dialog.current || dialog.current.open) return;
