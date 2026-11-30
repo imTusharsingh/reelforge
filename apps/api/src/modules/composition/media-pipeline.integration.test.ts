@@ -1,4 +1,5 @@
-import type { WordAlignment } from "./media-alignment.js";
+import { EarlyNarration } from "./early-narration.js";
+import { fixtureWordAligner } from "./media-recovery.fixture.js";
 import type { ReferenceResolver, VideoRoutingState } from "@reelforge/ai-providers";
 import { CriticEvidence } from "../quality/critic-evidence.js";
 import { CriticPipeline } from "../quality/critic.pipeline.js";
@@ -153,23 +154,19 @@ describe.skipIf(
     );
     const frames = new MediaFrames(access, jobs, ports, new SpawnProcessRunner()),
       planning = new MediaPlanning(access, accounts, jobs, ports);
-    const aligner = {
-      alignPhrases: async (
-        _path: string,
-        text: string,
-      ): Promise<{ text: string; start: number; end: number }[]> => [{ text, start: 0, end: 20 }],
-      alignMeasured: async (_path: string, text: string): Promise<WordAlignment> => {
-        const words = text.split(/\s+/).map((word, index) => ({
-          text: word,
-          start: index * 0.3,
-          end: index * 0.3 + 0.25,
-        }));
-        return { words, highlights: words };
-      },
-    };
-    const renderer = new MediaRenderer(t.storage, new SpawnProcessRunner(), aligner);
+    const renderer = new MediaRenderer(t.storage, new SpawnProcessRunner(), fixtureWordAligner);
     const assembly = new MediaAssembly(access, jobs, ports, planning, renderer);
-    const binding = new MediaBindings(access, accounts, frames, ports, jobs, planning, assembly);
+    const timing = new EarlyNarration(access, jobs, ports, planning, renderer);
+    const binding = new MediaBindings(
+      access,
+      accounts,
+      frames,
+      ports,
+      jobs,
+      planning,
+      assembly,
+      timing,
+    );
     binding.onModuleInit();
     const evidence = new CriticEvidence(
       assembly,
@@ -210,23 +207,23 @@ describe.skipIf(
     expect(await envelope()).toMatchObject({
       baseEstimateMinor: 357,
       reshootReserveMinor: 0,
-      spentMinor: 55,
+      spentMinor: 56,
     });
     const charges = await t.db.videoRunStep.findMany({
       where: { ...where, key: { startsWith: "media:" } },
     });
     expect(charges.map(({ output }) => output)).toMatchObject(
-      Array(4).fill({ budgetAccounted: true }),
+      Array(5).fill({ budgetAccounted: true }),
     );
     // A historical sync could already have added the unmarked text calls a second time.
-    await t.db.budgetEnvelope.updateMany({ where, data: { spentMinor: 106 } });
+    await t.db.budgetEnvelope.updateMany({ where, data: { spentMinor: 107 } });
     const shots = await t.db.videoRunStep.findMany({
       where: { ...where, key: { startsWith: "shot-" } },
       orderBy: { key: "asc" },
     });
     for (const shot of shots) await t.engine.process(t.runs.job(t.context, t.run.id, shot.id));
     expect(native.submitted).toHaveLength(3);
-    expect(await envelope()).toMatchObject({ spentMinor: 277, reservedMinor: 54 });
+    expect(await envelope()).toMatchObject({ spentMinor: 278, reservedMinor: 54 });
     for (let advance = 0; advance < 3; advance++)
       await t.engine.process(t.runs.job(t.context, t.run.id));
     expect((await t.store.get(t.context, t.run.id)).state).toBe("AWAITING_APPROVAL");

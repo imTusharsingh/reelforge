@@ -1,3 +1,4 @@
+import { EarlyNarration } from "../composition/early-narration.js";
 import { ConfigService } from "../config/config.service.js";
 import { PromptService } from "../config/prompt.service.js";
 import { PlanningPromptService } from "../config/planning-prompt.service.js";
@@ -36,6 +37,7 @@ export class MediaBindings {
     private readonly jobs: MediaJobs,
     private readonly planning: MediaPlanning,
     private readonly assembly: MediaAssembly,
+    private readonly narration: EarlyNarration,
   ) {}
   public onModuleInit(): void {
     const module = this.access.modules;
@@ -53,6 +55,8 @@ export class MediaBindings {
       );
     planning.recoverTextJournal = (context): Promise<void> =>
       recoverTextEvidence(this.access, context);
+    planning.admitNarration = (context, run, brief): Promise<void> =>
+      this.narration.check(context, run, brief);
     planning.collectAdmittedAudio = (context, run): Promise<number | null> =>
       this.assembly.collectAdmittedAudio(context, run);
     planning.handlers = {
@@ -133,6 +137,7 @@ export class MediaBindings {
     MediaFrames,
     MediaPlanning,
     MediaAssembly,
+    EarlyNarration,
     MediaRenderer,
     LocalWordAligner,
     SpawnProcessRunner,

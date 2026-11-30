@@ -24,6 +24,7 @@ import {
 @Injectable()
 export class RunPlanning {
   public collectAdmittedReference?: (context: Context, step: Step) => Promise<number | null>;
+  public admitNarration?: (context: Context, run: Run, brief: ChannelBrief) => Promise<void>;
   public collectAdmittedAudio?: (context: Context, run: Run) => Promise<number | null>;
   public recoverTextJournal?: (context: Context) => Promise<void>;
   public handlers: Readonly<Record<string, StepHandler>> = stepHandlers;
@@ -145,6 +146,16 @@ export class RunPlanning {
     await this.runs.events?.publish(result.event);
     return result.value;
   }
+  public async prepareClips(context: Context, run: Run): Promise<Run> {
+    if (run.state !== "SHOT_PLANNING" || run.pauseReason) throw new AssemblyInterrupted(null);
+    await this.prepare(context, run);
+    await this.admitNarration?.(context, run, this.brief(run));
+    const current = await this.runs.store.get(context, run.id);
+    if (current.state !== "SHOT_PLANNING" || current.pauseReason)
+      throw new AssemblyInterrupted(null);
+    return current;
+  }
+
   public async prepare(context: Context, run: Run): Promise<void> {
     const scoped = this.runs.store.scoped(context);
     if (await scoped.budgetEnvelope.findFirst({ where: { runId: run.id } })) return;

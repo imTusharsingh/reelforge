@@ -24,6 +24,8 @@ import { InvalidProviderMedia } from "../openai/provider-audio.js";
 class TerminalMediaJobFailure extends ConflictException {}
 export class MediaChecksumMismatch extends Error {}
 
+const fullNarration = z.object({ spec: z.object({ fullAudio: z.literal(true) }) });
+
 type CompletedMedia = { receipt: MediaReceipt; artifact: Artifact };
 @Injectable()
 export class MediaJobs {
@@ -182,22 +184,25 @@ export class MediaJobs {
       await this.access.runs.events?.publish(event);
       throw new TerminalMediaJobFailure(code);
     }
-    const media = await port
-      .fetch(step.providerJobId!, seconds || undefined)
-      .catch(async (error: unknown) => {
-        if (key !== "narration" && key !== "music") throw error;
-        if (!(error instanceof InvalidProviderMedia || error instanceof InvalidAudioPayload))
-          throw error;
-        const media = error instanceof InvalidAudioPayload ? error.media : error;
-        const event = await this.access.paid.finalizeInvalidAudio(
-          context,
-          step,
-          error.message,
-          media,
-        );
-        await this.access.runs.events?.publish(event);
-        throw new TerminalMediaJobFailure("PROVIDER_INVALID_AUDIO");
-      });
+    // Early narration must retain the whole signal. The persisted flag also applies after a restart.
+    const trim =
+      key === "narration" && fullNarration.safeParse(step.input).success
+        ? undefined
+        : seconds || undefined;
+    const media = await port.fetch(step.providerJobId!, trim).catch(async (error: unknown) => {
+      if (key !== "narration" && key !== "music") throw error;
+      if (!(error instanceof InvalidProviderMedia || error instanceof InvalidAudioPayload))
+        throw error;
+      const media = error instanceof InvalidAudioPayload ? error.media : error;
+      const event = await this.access.paid.finalizeInvalidAudio(
+        context,
+        step,
+        error.message,
+        media,
+      );
+      await this.access.runs.events?.publish(event);
+      throw new TerminalMediaJobFailure("PROVIDER_INVALID_AUDIO");
+    });
     const body = await this.bytes(context, media);
     const artifact = await this.access.artifacts.put(context, mediaKind(key), body, media.mimeType);
     const receipt = MediaReceiptSchema.parse({

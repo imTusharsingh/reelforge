@@ -5,6 +5,10 @@ import type { Run, Scoped, Step, Transaction } from "./runs.types.js";
 
 export const AUDIO_KEYS = ["media:narration", "media:music"];
 
+export function isAudioStage(state: Run["state"]): boolean {
+  return state === "SHOT_PLANNING" || isRenderStage(state);
+}
+
 export async function acceptedAudio(db: Scoped, tx: Transaction, run: Run): Promise<Step[]> {
   const active = await db.videoRunStep.findMany({
     where: {
@@ -56,7 +60,7 @@ async function isAudioSubmissionHold(
   run: Run,
   reason: string | null,
 ): Promise<boolean> {
-  if (!isRenderStage(run.state) || !reason) return false;
+  if (!isAudioStage(run.state) || !reason) return false;
   const id = audioHoldId.exec(reason)?.[1];
   return (
     !!id &&
@@ -69,7 +73,7 @@ async function isAudioSubmissionHold(
 }
 
 export async function audioOwnerHold(db: Scoped, run: Run): Promise<string | null> {
-  if (!isRenderStage(run.state)) return null;
+  if (!isAudioStage(run.state)) return null;
   const marker = await db.videoRunStep.findFirst({
     where: { runId: run.id, key: audioOwnerReviewKey, state: "WAITING_APPROVAL" },
     select: { input: true },

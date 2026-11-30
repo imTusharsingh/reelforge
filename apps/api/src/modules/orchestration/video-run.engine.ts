@@ -1,4 +1,4 @@
-import { acceptedAudio, setSubmissionHold } from "../runs/run-audio.js";
+import { acceptedAudio, isAudioStage, setSubmissionHold } from "../runs/run-audio.js";
 import { SessionLockBusy } from "../runs/session-lock.js";
 import { isRenderStage, terminalRenderFailure } from "../runs/run-render-stage.js";
 import { assemblyFailure, LocalAssemblyFailure } from "../composition/local-assembly-failure.js";
@@ -217,20 +217,17 @@ export class VideoRunEngine {
       const current = await this.runs.store.get(context, run.id);
       if (isRenderStage(run.state) && (current.state !== run.state || current.pauseReason))
         return null;
-      if (run.state === "SHOT_PLANNING") await this.planning.prepare(context, current);
+      const ready =
+        run.state === "SHOT_PLANNING"
+          ? await this.planning.prepareClips(context, current)
+          : current;
       const next = {
         SCRIPTING: "SHOT_PLANNING",
         SHOT_PLANNING: "GENERATING",
         ASSEMBLING: "CRITIC",
         CRITIC: "AWAITING_APPROVAL",
       } as const;
-      if (
-        !(await this.runs.move(
-          context,
-          run.state === "SHOT_PLANNING" ? await this.runs.store.get(context, run.id) : current,
-          next[run.state as keyof typeof next],
-        ))
-      )
+      if (!(await this.runs.move(context, ready, next[run.state as keyof typeof next])))
         return 12000;
     } else if (run.state === "GENERATING") return this.generate(context, run);
     else return null;
@@ -354,7 +351,7 @@ export class VideoRunEngine {
   }
   private async enqueueAdmitted(context: Context, db: Scoped, run: Run): Promise<void> {
     if (
-      (run.state === "CANCELED" || isRenderStage(run.state)) &&
+      (run.state === "CANCELED" || isAudioStage(run.state)) &&
       (await acceptedAudio(db, this.runs.store.db, run)).length
     )
       await this.runs.queue?.enqueue(

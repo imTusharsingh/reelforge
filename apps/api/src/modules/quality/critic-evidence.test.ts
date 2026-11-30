@@ -11,7 +11,8 @@ import type { MediaAssembly } from "../composition/media-assembly.js";
 import type { MediaJobs } from "../scene-media/media-jobs.js";
 import type { MediaPlanning } from "../scene-media/media-planning.js";
 import type { MediaProbe } from "./media-probe.js";
-import { CriticEvidence, narrationPacingFailure } from "./critic-evidence.js";
+import { CriticEvidence } from "./critic-evidence.js";
+import { narrationPacingFailure } from "../composition/narration-timing.js";
 
 describe("V5 evidence for V6", () => {
   it("flags an excessive explainer tail without affecting a short outro or other formats", () => {

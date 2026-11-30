@@ -1,16 +1,27 @@
+import { narrationPacingFailure } from "./narration-timing.js";
 import { LocalAssemblyFailure } from "./local-assembly-failure.js";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Inject, Injectable } from "@nestjs/common";
-import { NarratorPaceSchema, type AlignedWord, type MediaReceipt } from "@reelforge/contracts";
+import {
+  NarratorPaceSchema,
+  type AlignedWord,
+  type ChannelBrief,
+  type MediaReceipt,
+} from "@reelforge/contracts";
 import { STORAGE_PORT, type StoragePort } from "../asset/storage/storage.port.js";
 import { SpawnProcessRunner } from "./composition.engine.js";
 import { LocalWordAligner, type WordAligner, type WordAlignment } from "./media-alignment.js";
 import { highlightedCaptions } from "./highlighted-captions.js";
 import type { CaptionCue } from "./phrase-captions.js";
 import { assemblyArguments, type AssemblyClip } from "./media-filter.js";
+type NarrationInput = Pick<
+  RenderMediaInput,
+  "workspaceId" | "narration" | "transcript" | "language" | "pace"
+>;
+
 type RenderMediaInput = {
   workspaceId: string;
   clips: { receipt: MediaReceipt; seconds: number; transition: string }[];
@@ -38,31 +49,12 @@ export class MediaRenderer {
     const root = await mkdtemp(join(tmpdir(), "reelforge-v5-"));
     try {
       const seconds = input.clips.reduce((sum, clip) => sum + clip.seconds, 0);
-      if (!NarratorPaceSchema.safeParse(input.pace).success)
-        throw new LocalAssemblyFailure("NARRATION_PACE_UNSUPPORTED", "Unsupported narration pace");
       if (seconds < 30 || seconds > 45)
         throw new LocalAssemblyFailure("RENDER_DURATION_UNSUPPORTED", "Unsupported video duration");
       const clips = await this.prepareClips(input, root);
-      const rawVoice = join(root, "raw-voice"),
-        narration = join(root, "narration.wav"),
-        music = join(root, "music");
-      await this.materialize(input.workspaceId, input.narration, rawVoice);
+      const narration = await this.prepareNarration(input, root, seconds);
+      const music = join(root, "music");
       await this.materialize(input.workspaceId, input.music, music);
-      await this.call("ffmpeg", [
-        "-nostdin",
-        "-y",
-        "-i",
-        rawVoice,
-        "-af",
-        `atempo=${input.pace}`,
-        "-t",
-        String(seconds),
-        "-ar",
-        "16000",
-        "-ac",
-        "1",
-        narration,
-      ]);
       // The mix pads voice to the video duration later. Align only the paced speech:
       // trailing mix silence can collapse the last several words onto the final frame.
       const { words, highlights, cues } = await this.timings(narration, input, root, seconds);
@@ -85,6 +77,62 @@ export class MediaRenderer {
       await rm(root, { recursive: true, force: true });
     }
   }
+  public async checkNarrationTiming(
+    input: NarrationInput,
+    format: ChannelBrief["formatKey"],
+    seconds: number,
+  ): Promise<void> {
+    const root = await mkdtemp(join(tmpdir(), "reelforge-narration-"));
+    try {
+      // No trim here: measuring the capped render would hide speech that doesn't fit.
+      const path = await this.prepareNarration(input, root);
+      const duration = await this.narrationDuration(path);
+      if (duration > seconds + 0.15)
+        throw new LocalAssemblyFailure(
+          "NARRATION_TOO_LONG",
+          `Paced narration runs ${duration.toFixed(1)}s in a ${seconds.toFixed(1)}s Short.`,
+        );
+      const { words } = await this.aligner.alignMeasured(
+        path,
+        input.transcript,
+        input.language,
+        root,
+        duration,
+      );
+      const mismatch = narrationPacingFailure(format, seconds, words);
+      if (mismatch) throw new LocalAssemblyFailure("NARRATION_TOO_SHORT", mismatch);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  private async prepareNarration(
+    input: NarrationInput,
+    root: string,
+    maximum?: number,
+  ): Promise<string> {
+    if (!NarratorPaceSchema.safeParse(input.pace).success)
+      throw new LocalAssemblyFailure("NARRATION_PACE_UNSUPPORTED", "Unsupported narration pace");
+    const raw = join(root, "raw-voice"),
+      paced = join(root, "narration.wav");
+    await this.materialize(input.workspaceId, input.narration, raw);
+    await this.call("ffmpeg", [
+      "-nostdin",
+      "-y",
+      "-i",
+      raw,
+      "-af",
+      `atempo=${input.pace}`,
+      ...(maximum === undefined ? [] : ["-t", String(maximum)]),
+      "-ar",
+      "16000",
+      "-ac",
+      "1",
+      paced,
+    ]);
+    return paced;
+  }
+
   private async timings(
     path: string,
     input: RenderMediaInput,

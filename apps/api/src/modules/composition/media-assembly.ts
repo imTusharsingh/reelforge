@@ -30,6 +30,7 @@ import { MediaAccess } from "../scene-media/media-access.js";
 import { MediaJobs } from "../scene-media/media-jobs.js";
 import { MediaPorts } from "../scene-media/media-ports.js";
 import { MediaPlanning } from "../scene-media/media-planning.js";
+import { submitNarration } from "./narration-job.js";
 import { audioCosts } from "../scene-media/media-prices.js";
 import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import { LocalAssemblyFailure, localRenderFailure } from "./local-assembly-failure.js";
@@ -208,15 +209,13 @@ export class MediaAssembly {
     const costs = audioCosts(seconds);
     await this.drainFailedAudio(context, run, ports, seconds);
     const [narration, music] = await Promise.allSettled([
-      this.jobs.tick(
+      submitNarration(
+        this.jobs,
         context,
         run,
-        "narration",
         ports.tts,
-        { text: transcript, voice: brief.narratorVoice.voiceId },
-        costs.narration,
-        process.env.GEMINI_TTS_MODEL ?? "",
-        "channel-narrator:v1",
+        brief.narratorVoice.voiceId,
+        transcript,
         seconds,
       ),
       this.jobs.tick(

@@ -1,3 +1,4 @@
+import type { WordAligner, WordAlignment } from "./media-alignment.js";
 import { createHash } from "node:crypto";
 import type {
   ClipArtifact,
@@ -7,7 +8,13 @@ import type {
   VideoOptions,
 } from "@reelforge/ai-providers";
 import { capabilityCatalog, secondsCost } from "@reelforge/ai-providers";
-import { MediaReceiptSchema, ShotSpecSchema, type ShotSpec } from "@reelforge/contracts";
+import {
+  captionPhrases,
+  MediaReceiptSchema,
+  ShotSpecSchema,
+  type AlignedWord,
+  type ShotSpec,
+} from "@reelforge/contracts";
 import type { Tenant } from "../runs/runs.fixture.js";
 import { json } from "../runs/runs.types.js";
 import type { StoragePort } from "../asset/storage/storage.port.js";
@@ -135,3 +142,35 @@ export async function seedPlayableShotReceipts(
   }
   return shots;
 }
+
+// Model evenly spoken fixture text over the supplied audio duration.
+function fixtureWords(text: string, duration: number): AlignedWord[] {
+  const tokens = text.split(/\s+/);
+  const spacing = (duration - 0.75) / tokens.length;
+  return tokens.map((word, index) => ({
+    text: word,
+    start: index * spacing,
+    end: index * spacing + spacing * 0.9,
+  }));
+}
+export const fixtureWordAligner: WordAligner = {
+  alignMeasured: async (_path, text, _language, _root, duration): Promise<WordAlignment> => {
+    const words = fixtureWords(text, duration);
+    return { words, highlights: words };
+  },
+  alignPhrases: async (
+    _path,
+    text,
+    _language,
+    _root,
+    duration,
+  ): ReturnType<WordAligner["alignPhrases"]> => {
+    const words = fixtureWords(text, duration);
+    let offset = 0;
+    return captionPhrases(text).map((text) => {
+      const start = words[offset]!.start;
+      offset += text.split(/\s+/).length;
+      return { text, start, end: words[offset - 1]!.end };
+    });
+  },
+};

@@ -49,6 +49,12 @@ export function pauseLabel(reason: string): string {
         LOCAL_RENDER_FAILED: "Local rendering failed. Check the input media and local tools.",
         LOCAL_RENDER_RETRIES_EXHAUSTED: "Local rendering stopped after two retries.",
         CAPTIONS_UNREADABLE: "The rendered captions aren’t readable. Try shorter narration.",
+        NARRATION_TOO_SHORT:
+          "Narration ends too early. Start a new Short with a fuller script or a slower narration pace.",
+        NARRATION_TOO_LONG:
+          "Narration does not fit. Start a new Short with a shorter script or a faster narration pace.",
+        NARRATION_INPUT_CHANGED:
+          "Saved narration does not match the pinned Short. Start a new Short.",
         NARRATION_PACE_UNSUPPORTED: "The saved narrator pace isn’t supported.",
         NARRATION_LANGUAGE_UNSUPPORTED: "The saved narration language isn’t supported.",
         BUDGET_CAP: "Budget cap reached. Review spend before resuming.",
