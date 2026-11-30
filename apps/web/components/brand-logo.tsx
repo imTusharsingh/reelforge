@@ -19,7 +19,7 @@ export function BrandLogo({ compact = false, className = "" }: BrandLogoProps): 
       />
       {!compact && (
         <span className="rf-brand__wordmark" aria-hidden="true">
-          Reel<span className="rf-brand__forge">Forge</span>
+          ReelForge
         </span>
       )}
     </span>

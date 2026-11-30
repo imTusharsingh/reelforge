@@ -15,9 +15,10 @@ it("resolves both saved choices before paint and rejects unknown palettes", () =
     );
     return dataset;
   };
-  expect(evaluate("light", "midnight", false)).toEqual({ theme: "light", palette: "midnight" });
-  expect(evaluate("system", "pine", false)).toEqual({ theme: "dark", palette: "pine" });
-  expect(evaluate(null, "wrong", true)).toEqual({ theme: "light", palette: "ember" });
+  expect(evaluate("light", "midnight", false)).toEqual({ theme: "light", palette: "studio" });
+  expect(evaluate("system", "pine", false)).toEqual({ theme: "dark", palette: "aperture" });
+  expect(evaluate("dark", "ember", true)).toEqual({ theme: "dark", palette: "film" });
+  expect(evaluate(null, "constructor", true)).toEqual({ theme: "light", palette: "studio" });
 });
 
 it("switches palettes separately from mode, follows system changes, and receives storage updates", async () => {
@@ -30,7 +31,7 @@ it("switches palettes separately from mode, follows system changes, and receives
   const root = createRoot(host);
   const { dataset } = document.documentElement;
   localStorage.setItem(themeKey, "system");
-  localStorage.setItem(paletteKey, "midnight");
+  localStorage.setItem(paletteKey, "studio");
   try {
     await act(async () =>
       root.render(
@@ -42,22 +43,22 @@ it("switches palettes separately from mode, follows system changes, and receives
         ),
       ),
     );
-    expect([dataset.theme, dataset.palette]).toEqual(["dark", "midnight"]);
-    const pine = host.querySelector<HTMLInputElement>('input[value="pine"]')!;
-    await act(async () => pine.click());
-    expect(localStorage.getItem(paletteKey)).toBe("pine");
-    expect([dataset.theme, dataset.palette]).toEqual(["dark", "pine"]);
+    expect([dataset.theme, dataset.palette]).toEqual(["dark", "studio"]);
+    const aperture = host.querySelector<HTMLInputElement>('input[value="aperture"]')!;
+    await act(async () => aperture.click());
+    expect(localStorage.getItem(paletteKey)).toBe("aperture");
+    expect([dataset.theme, dataset.palette]).toEqual(["dark", "aperture"]);
     Object.defineProperty(media, "matches", { value: true });
     await act(async () => {
       media.dispatchEvent(new Event("change"));
     });
-    expect([dataset.theme, dataset.palette]).toEqual(["light", "pine"]);
-    localStorage.setItem(paletteKey, "ember");
+    expect([dataset.theme, dataset.palette]).toEqual(["light", "aperture"]);
+    localStorage.setItem(paletteKey, "film");
     await act(async () => {
       window.dispatchEvent(new StorageEvent("storage", { key: paletteKey }));
     });
-    expect([dataset.theme, dataset.palette]).toEqual(["light", "ember"]);
-    expect(host.querySelector<HTMLInputElement>('input[value="ember"]')?.checked).toBe(true);
+    expect([dataset.theme, dataset.palette]).toEqual(["light", "film"]);
+    expect(host.querySelector<HTMLInputElement>('input[value="film"]')?.checked).toBe(true);
   } finally {
     await act(async () => root.unmount());
     host.remove();

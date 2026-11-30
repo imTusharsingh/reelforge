@@ -3,18 +3,31 @@ export const paletteKey = "reelforge.palette";
 export type ThemePreference = "system" | "light" | "dark";
 
 export const palettes = [
-  { id: "ember", label: "Ember", description: "ReelForge’s signature orange and charcoal." },
-  { id: "pine", label: "Pine", description: "Forest greens with soft sage surfaces." },
-  { id: "midnight", label: "Midnight", description: "Cool ink blue with a periwinkle accent." },
+  { id: "studio", label: "Studio", description: "Graphite surfaces and a cobalt accent." },
+  { id: "film", label: "Film", description: "Warm neutrals with ReelForge’s signal orange." },
+  {
+    id: "aperture",
+    label: "Aperture",
+    description: "Cool slate surfaces with a restrained teal accent.",
+  },
 ] as const;
 export type Palette = (typeof palettes)[number]["id"];
+export const defaultPalette: Palette = "studio";
+const paletteAliases: Record<string, Palette> = {
+  studio: "studio",
+  film: "film",
+  aperture: "aperture",
+  ember: "film",
+  pine: "aperture",
+  midnight: "studio",
+};
 
 export function parseTheme(value: string | null): ThemePreference {
   return value === "light" || value === "dark" ? value : "system";
 }
 
 export function parsePalette(value: string | null): Palette {
-  return palettes.find((option) => option.id === value)?.id ?? "ember";
+  return value && Object.hasOwn(paletteAliases, value) ? paletteAliases[value]! : defaultPalette;
 }
 
 // Apply both stored choices before first paint. System only controls the mode, not the palette.
@@ -25,7 +38,8 @@ export const themeBootScript = `(() => {
     palette = localStorage.getItem("${paletteKey}");
   } catch {}
   const data = document.documentElement.dataset;
+  const choices = ${JSON.stringify(paletteAliases)};
   data.theme = theme === "light" || theme === "dark"
     ? theme : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-  data.palette = ${JSON.stringify(palettes.map(({ id }) => id))}.includes(palette) ? palette : "ember";
+  data.palette = Object.hasOwn(choices, palette) ? choices[palette] : "${defaultPalette}";
 })();`;

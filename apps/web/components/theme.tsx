@@ -3,6 +3,7 @@
 import { useEffect, useState, type JSX } from "react";
 import { Card, SelectField } from "./ui/primitives";
 import {
+  defaultPalette,
   paletteKey,
   palettes,
   parsePalette,
@@ -13,7 +14,7 @@ import {
 } from "../lib/theme-preference";
 
 type Appearance = { mode: ThemePreference; palette: Palette };
-const defaults: Appearance = { mode: "system", palette: "ember" };
+const defaults: Appearance = { mode: "system", palette: defaultPalette };
 const systemLight = "(prefers-color-scheme: light)";
 const changed = "reelforge:theme";
 const ephemeral = new Map<string, string>();

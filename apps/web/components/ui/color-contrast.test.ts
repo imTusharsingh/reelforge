@@ -70,14 +70,18 @@ describe("Semantic contrast across studio palettes", () => {
         4.5,
       );
     }
-    for (const stop of ["wordmark-pine", "wordmark-ember", "wordmark-midnight"]) {
-      for (const surface of ["sidebar", "surface", "accent-dim"]) {
-        expect(
-          contrast(token(stop), token(surface)),
-          `${stop} on ${surface}`,
-        ).toBeGreaterThanOrEqual(4.5);
-      }
-    }
+  });
+
+  it("keeps the compact mark legible on its fixed housing", () => {
+    const svg = readFileSync(
+      new URL("../../public/brand/reelforge-mark.svg", import.meta.url),
+      "utf8",
+    );
+    const housing = svg.match(/id="housing"[^>]+fill="(#[\da-f]{6})"/iu)?.[1];
+    const glyph = svg.match(/id="glyph"[^>]+fill="(#[\da-f]{6})"/iu)?.[1];
+    const wedge = svg.match(/id="signal"[^>]+fill="(#[\da-f]{6})"/iu)?.[1];
+    expect(contrast(glyph!, housing!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(wedge!, housing!)).toBeGreaterThanOrEqual(3);
   });
 
   it("requires the stylesheet to use semantic foregrounds", () => {
