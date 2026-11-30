@@ -43,7 +43,8 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
     page.getByRole("button", { name: "Create channel and start first Short" }),
   ).toBeDisabled();
   await page.getByRole("button", { name: "Create channel", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Creator studio" })).toBeVisible();
+  await page.getByRole("button", { name: "Skip tour" }).click();
   await configureGemini(page);
   await page.goto("/");
   await page.getByRole("button", { name: "New Short", exact: true }).click();
@@ -52,7 +53,7 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   );
   await page.getByRole("button", { name: "Queue Short", exact: true }).click();
   const { id: runId } = (await (await queued).json()) as { id: string };
-  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Creator studio" })).toBeVisible();
   expect(runCalls).toBe(1);
   await page.goto(`/channels/${channelId}`);
   await page.getByRole("link", { name: "Open Channel Brief" }).click();
@@ -68,7 +69,9 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
 
 async function settings(page: Page): Promise<void> {
   await page.goto("/account");
-  await expect(page.getByRole("heading", { name: "Account", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Profile and security", exact: true }),
+  ).toBeVisible();
   await page.goto("/channels");
   await expect(page.getByRole("heading", { name: "Channels", exact: true })).toBeVisible();
   await page.goto("/settings");
@@ -83,9 +86,11 @@ async function configureGemini(page: Page): Promise<void> {
   const inertKey = "AIza" + "aB1".repeat(12);
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Provider keys" })).toBeVisible();
-  await page.getByLabel("New gemini API key").fill(inertKey);
-  await page.getByRole("button", { name: "Save gemini key" }).click();
-  await expect(page.getByLabel("New gemini API key")).toHaveValue("");
+  const gemini = page.getByRole("region", { name: "Google Gemini" });
+  const input = gemini.getByLabel("New Google Gemini API key");
+  await input.fill(inertKey);
+  await gemini.getByRole("button", { name: "Save key", exact: true }).click();
+  await expect(input).toHaveValue("");
   await expect(page.getByText("Configured", { exact: true })).toBeVisible();
   expect(await page.content()).not.toContain(inertKey);
 }
