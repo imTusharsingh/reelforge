@@ -5,13 +5,16 @@ import { useEffect, useState, type CSSProperties, type RefObject } from "react";
 type Size = { width: number; height: number };
 type Box = Size & { top: number; left: number };
 type Geometry = { spotlight: Box | null; viewport: Size; panelHeight: number };
+type Measurement = Geometry & { selector: string | null; anchor: string | null };
 const gap = 14;
 
 export function useTourSpotlight(
   selector: string | null,
   panel: RefObject<HTMLDivElement | null>,
-): Geometry {
-  const [geometry, setGeometry] = useState<Geometry>({
+): Geometry & { measured: boolean; anchor: string | null } {
+  const [geometry, setGeometry] = useState<Measurement>({
+    selector: null,
+    anchor: null,
     spotlight: null,
     viewport: { width: 0, height: 0 },
     panelHeight: 0,
@@ -23,7 +26,8 @@ export function useTourSpotlight(
     const measure = (): void => {
       const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight };
       const panelHeight = panel.current?.offsetHeight ?? 0;
-      const element = selector ? findAnchor(selector) : null;
+      const target = selector ? findAnchor(selector) : null;
+      const element = target?.element ?? null;
       if (element !== last) {
         if (last) resize.unobserve(last);
         if (element) {
@@ -37,11 +41,8 @@ export function useTourSpotlight(
         last = element;
       }
       const spotlight = element ? paddedBox(element.getBoundingClientRect(), viewport) : null;
-      setGeometry((current) =>
-        JSON.stringify(current) === JSON.stringify({ spotlight, viewport, panelHeight })
-          ? current
-          : { spotlight, viewport, panelHeight },
-      );
+      const next = { selector, anchor: target?.matched ?? null, spotlight, viewport, panelHeight };
+      setGeometry((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
     };
     const schedule = (): void => {
       cancelAnimationFrame(frame);
@@ -62,14 +63,17 @@ export function useTourSpotlight(
       window.removeEventListener("scroll", schedule, true);
     };
   }, [selector, panel]);
-  return geometry;
+  if (geometry.selector !== selector)
+    return { ...geometry, measured: false, spotlight: null, anchor: null };
+  return { ...geometry, measured: true };
 }
 
-function findAnchor(selector: string): Element | null {
+function findAnchor(selector: string): { element: Element; matched: string } | null {
   // Selector order is priority, not document order (e.g. a real control before a fallback heading).
   for (const candidate of selector.split(",")) {
-    const element = document.querySelector(candidate.trim());
-    if (element?.getClientRects().length) return element;
+    const matched = candidate.trim();
+    const element = document.querySelector(matched);
+    if (element?.getClientRects().length) return { element, matched };
   }
   return null;
 }

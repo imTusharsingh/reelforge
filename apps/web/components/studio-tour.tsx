@@ -138,24 +138,13 @@ function TourOverlay({
   const dialog = useRef<HTMLDialogElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const path = usePathname();
-  const router = useRouter();
   const ready = !step.path || path === step.path;
-  const { spotlight, viewport, panelHeight } = useTourSpotlight(ready ? step.anchors : null, panel);
+  const geometry = useTourSpotlight(ready ? step.anchors : null, panel);
+  const { spotlight, viewport, panelHeight } = geometry;
+  const { pacing, go } = useTourPacing({ path, ready, geometry, setIndex, close });
   useEffect(() => {
     if (dialog.current && !dialog.current.open) dialog.current.showModal();
   }, []);
-  const go = (next: number): void => {
-    if (next >= steps.length) {
-      close();
-      return;
-    }
-    const destination = steps[next]?.path;
-    if (destination && destination !== path) {
-      if (!requestNavigationIntent("route", destination)) return;
-      router.push(destination, { scroll: false });
-    }
-    setIndex(next);
-  };
   return (
     <dialog
       id={id}
@@ -177,22 +166,83 @@ function TourOverlay({
         ref={panel}
         style={placeTourCard(spotlight, viewport, panelHeight)}
       >
-        <TourCard id={id} index={index} editable={editable} visit={go} skip={close} />
+        <TourCard
+          id={id}
+          index={index}
+          editable={editable}
+          pacing={pacing}
+          ready={ready}
+          visit={go}
+          skip={close}
+        />
       </div>
     </dialog>
   );
+}
+
+function useTourPacing({
+  path,
+  ready,
+  geometry,
+  setIndex,
+  close,
+}: {
+  path: string | null;
+  ready: boolean;
+  geometry: Pick<ReturnType<typeof useTourSpotlight>, "anchor" | "measured">;
+  setIndex: (index: number) => void;
+  close: () => void;
+}): { pacing: boolean; go: (next: number) => void } {
+  const router = useRouter();
+  const locked = useRef(false);
+  const [pacing, setPacing] = useState(false);
+  const release = useCallback((): void => {
+    locked.current = false;
+    setPacing(false);
+  }, []);
+  const { anchor, measured } = geometry;
+  useEffect(() => {
+    if (!pacing || !ready || !measured) return;
+    // An async replacement of a fallback heading restarts the pause at the actual control.
+    const settle = window.setTimeout(release, anchor ? 550 : 1000);
+    return (): void => window.clearTimeout(settle);
+  }, [pacing, ready, measured, anchor, release]);
+  useEffect(() => {
+    if (!pacing) return;
+    const timeout = window.setTimeout(release, 6500);
+    return (): void => window.clearTimeout(timeout);
+  }, [pacing, release]);
+  const go = (next: number): void => {
+    if (locked.current) return;
+    if (next >= steps.length) {
+      close();
+      return;
+    }
+    const destination = steps[next]?.path;
+    if (destination && destination !== path && !requestNavigationIntent("route", destination))
+      return;
+    locked.current = true;
+    setPacing(true);
+    setIndex(next);
+    if (destination && destination !== path) router.push(destination, { scroll: false });
+  };
+  return { pacing, go };
 }
 
 function TourCard({
   id,
   index,
   editable,
+  pacing,
+  ready,
   visit,
   skip,
 }: {
   id: string;
   index: number;
   editable: boolean;
+  pacing: boolean;
+  ready: boolean;
   visit: (step: number) => void;
   skip: () => void;
 }): JSX.Element {
@@ -215,11 +265,18 @@ function TourCard({
             : step.copy}
         </p>
       </div>
+      {!ready && (
+        <p role="status" className="rf-muted">
+          {pacing
+            ? "Opening this section…"
+            : "This section hasn’t opened. You can continue or skip the tour."}
+        </p>
+      )}
       <div className="rf-actions">
-        <Button tone="secondary" disabled={index === 0} onClick={() => visit(index - 1)}>
+        <Button tone="secondary" disabled={index === 0 || pacing} onClick={() => visit(index - 1)}>
           Back
         </Button>
-        <Button onClick={() => visit(index + 1)}>
+        <Button disabled={pacing} onClick={() => visit(index + 1)}>
           {index === steps.length - 1 ? "Finish tour" : "Next"}
         </Button>
       </div>

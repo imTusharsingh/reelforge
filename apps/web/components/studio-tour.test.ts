@@ -15,6 +15,7 @@ vi.mock("next/navigation", () => ({
 
 let root: Root, host: HTMLDivElement;
 beforeEach(() => {
+  vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
     "ResizeObserver",
@@ -45,6 +46,7 @@ afterEach(async () => {
   Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function Studio({ empty }: { empty: boolean }): JSX.Element | null {
@@ -64,12 +66,20 @@ async function render(workspaceId: string, empty = false, editable = true): Prom
   );
 }
 
+function button(name: string): HTMLButtonElement {
+  return [...host.querySelectorAll("button")].find((item) => item.textContent?.trim() === name)!;
+}
 async function click(name: string): Promise<void> {
-  const button = [...host.querySelectorAll("button")].find(
-    (item) => item.textContent?.trim() === name,
-  )!;
-  expect(button.disabled).toBe(false);
-  await act(async () => button.click());
+  expect(button(name).disabled).toBe(false);
+  await act(async () => button(name).click());
+}
+async function advance(ms: number): Promise<void> {
+  await act(async () => vi.advanceTimersByTimeAsync(ms));
+}
+async function settle(): Promise<void> {
+  // Let the measurement frame render, then let its effect finish the cooldown.
+  await advance(32);
+  await advance(1000);
 }
 
 it("offers the overlay once for a new workspace and allows reopening after Skip", async () => {
@@ -91,7 +101,10 @@ it("offers the overlay once for a new workspace and allows reopening after Skip"
 it("starts after first setup even after a Short is queued, and follows the relevant routes", async () => {
   offerJourney("with-first-short");
   await render("with-first-short");
-  for (let index = 0; index < 5; index++) await click("Next");
+  for (let index = 0; index < 5; index++) {
+    await click("Next");
+    await settle();
+  }
   expect(navigation.push.mock.calls.map(([path]) => path)).toEqual([
     "/settings/channel",
     "/",
@@ -101,8 +114,47 @@ it("starts after first setup even after a Short is queued, and follows the relev
   expect(host.querySelector("h2")?.textContent).toBe("Check the publishing schedule");
   await click("Back");
   expect(navigation.path).toBe("/approvals");
+  await settle();
   await click("Next");
+  await settle();
   await click("Finish tour");
+  expect(host.querySelector("dialog")).toBeNull();
+});
+
+it("ignores rapid clicks and waits for the page before pacing the next step", async () => {
+  navigation.push.mockImplementation(() => undefined);
+  await render("slow-route", true);
+  await act(async () => {
+    const next = button("Next");
+    next.click();
+    next.click();
+  });
+  expect(navigation.push).toHaveBeenCalledExactlyOnceWith("/settings/channel", { scroll: false });
+  expect(button("Next").disabled).toBe(true);
+  expect(button("Back").disabled).toBe(true);
+  await advance(1800);
+  expect(host.textContent).toContain("Opening this section");
+  expect(button("Next").disabled).toBe(true);
+  navigation.path = "/settings/channel";
+  await render("slow-route", true);
+  await advance(32);
+  await advance(500);
+  expect(button("Next").disabled).toBe(true);
+  await advance(500);
+  expect(button("Next").disabled).toBe(false);
+  expect(host.querySelector("h2")?.textContent).toBe("Set up a Channel Brief");
+});
+
+it("keeps Skip available and unlocks a navigation that never lands", async () => {
+  navigation.push.mockImplementation(() => undefined);
+  await render("stuck-route", true);
+  await click("Next");
+  expect(button("Next").disabled).toBe(true);
+  expect(button("Skip tour").disabled).toBe(false);
+  await advance(6500);
+  expect(button("Next").disabled).toBe(false);
+  expect(host.textContent).toContain("This section hasn’t opened");
+  await click("Skip tour");
   expect(host.querySelector("dialog")).toBeNull();
 });
 
