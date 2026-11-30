@@ -555,6 +555,9 @@ ol {
 }
 .rf-step-log {
   max-height: 280px;
+  /* Keep native number markers within the scrollable box. */
+  padding-inline-start: 3.25rem;
+  padding-inline-end: var(--rf-space-2);
   overflow: auto;
   overflow-wrap: anywhere;
   color: var(--rf-muted);
