@@ -7,7 +7,7 @@ export function Tabs({
   current,
 }: {
   label: string;
-  items: { label: string; href: string }[];
+  items: { label: string; href: string; tourAnchor?: string }[];
   current: string;
 }): JSX.Element {
   return (
@@ -17,6 +17,7 @@ export function Tabs({
           key={item.href}
           className="rf-tab"
           href={item.href}
+          data-tour-anchor={item.tourAnchor}
           aria-current={item.href === current ? "page" : undefined}
         >
           {item.label}

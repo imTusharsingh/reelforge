@@ -19,7 +19,7 @@ import { requestNavigationIntent } from "./studio-navigation";
 import { readJourney, saveJourney } from "../lib/studio-journey";
 import { useTourSpotlight, placeTourCard } from "./tour-spotlight";
 
-type Step = { title: string; copy: string; anchors: string; path?: string };
+type Step = { title: string; copy: string; anchors: string; path?: string; readOnlyCopy?: string };
 const steps: readonly Step[] = [
   {
     title: "Start in a workspace",
@@ -27,15 +27,29 @@ const steps: readonly Step[] = [
     copy: "Your workspace holds channels, Shorts, budgets, and publishing connections. Use this switch to move between workspaces.",
   },
   {
-    title: "Set up a Channel Brief",
+    title: "Find Settings in the navigation",
+    path: "/",
+    anchors: 'aside [data-tour-anchor="settings-nav"], [data-tour-anchor="studio-menu"]',
+    copy: "Choose Settings in the sidebar. On a phone, open Menu and choose Settings. Next opens Settings.",
+  },
+  {
+    title: "Find the Channel Brief tab",
+    path: "/settings",
+    anchors: '[data-tour-anchor="channel-brief-tab"]',
+    copy: "Settings opens on Provider keys. Choose Channel Brief next to it. Next opens that tab.",
+  },
+  {
+    title: "Choose a channel",
     path: "/settings/channel",
     anchors: '#studio-channel, main a[href="/onboarding"], [data-tour-anchor="brief"]',
-    copy: "Pick a channel to set the audience, language, voice, length, and budget for its Shorts. If there’s no channel yet, start with Set up a channel.",
+    copy: "Use the Channel dropdown to pick a Brief. If there’s no channel yet, choose Set up a channel.",
   },
   {
     title: "Queue a new Short",
     path: "/",
     anchors: '[data-tour-anchor="create"], [data-tour-anchor="studio"]',
+    readOnlyCopy:
+      "This workspace is read-only for you. An editor or owner uses New Short to queue a run.",
     copy: "New Short lets you select a channel and check the saved Brief and hard cap before you queue. Queuing can use paid provider credits; the tour never queues anything.",
   },
   {
@@ -259,11 +273,7 @@ function TourCard({
       </div>
       <div aria-live="polite" aria-atomic="true">
         <h2 id={`${id}-heading`}>{step.title}</h2>
-        <p>
-          {!editable && index === 2
-            ? "This workspace is read-only for you. An editor or owner uses New Short to queue a run."
-            : step.copy}
-        </p>
+        <p>{editable ? step.copy : (step.readOnlyCopy ?? step.copy)}</p>
       </div>
       {!ready && (
         <p role="status" className="rf-muted">

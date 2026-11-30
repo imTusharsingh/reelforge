@@ -4,7 +4,7 @@ import { PageHeading } from "../../components/ui/page-heading";
 
 const settings = [
   { label: "Provider keys", href: "/settings" },
-  { label: "Channel Brief", href: "/settings/channel" },
+  { label: "Channel Brief", href: "/settings/channel", tourAnchor: "channel-brief-tab" },
   { label: "YouTube connection", href: "/publishing/accounts" },
   { label: "Account", href: "/account" },
 ];

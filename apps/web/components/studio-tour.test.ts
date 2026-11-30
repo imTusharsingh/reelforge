@@ -101,11 +101,23 @@ it("offers the overlay once for a new workspace and allows reopening after Skip"
 it("starts after first setup even after a Short is queued, and follows the relevant routes", async () => {
   offerJourney("with-first-short");
   await render("with-first-short");
-  for (let index = 0; index < 5; index++) {
+  for (const [path, title] of [
+    ["/", "Find Settings in the navigation"],
+    ["/settings", "Find the Channel Brief tab"],
+    ["/settings/channel", "Choose a channel"],
+    ["/", "Queue a new Short"],
+    ["/", "Follow the live run"],
+    ["/approvals", "Review and approve"],
+    ["/publishing", "Check the publishing schedule"],
+  ]) {
     await click("Next");
     await settle();
+    await advance(2000);
+    expect(navigation.path).toBe(path);
+    expect(host.querySelector("h2")?.textContent).toBe(title);
   }
   expect(navigation.push.mock.calls.map(([path]) => path)).toEqual([
+    "/settings",
     "/settings/channel",
     "/",
     "/approvals",
@@ -124,30 +136,34 @@ it("starts after first setup even after a Short is queued, and follows the relev
 it("ignores rapid clicks and waits for the page before pacing the next step", async () => {
   navigation.push.mockImplementation(() => undefined);
   await render("slow-route", true);
+  await click("Next");
+  await settle();
   await act(async () => {
     const next = button("Next");
     next.click();
     next.click();
   });
-  expect(navigation.push).toHaveBeenCalledExactlyOnceWith("/settings/channel", { scroll: false });
+  expect(navigation.push).toHaveBeenCalledExactlyOnceWith("/settings", { scroll: false });
   expect(button("Next").disabled).toBe(true);
   expect(button("Back").disabled).toBe(true);
   await advance(1800);
   expect(host.textContent).toContain("Opening this section");
   expect(button("Next").disabled).toBe(true);
-  navigation.path = "/settings/channel";
+  navigation.path = "/settings";
   await render("slow-route", true);
   await advance(32);
   await advance(500);
   expect(button("Next").disabled).toBe(true);
   await advance(500);
   expect(button("Next").disabled).toBe(false);
-  expect(host.querySelector("h2")?.textContent).toBe("Set up a Channel Brief");
+  expect(host.querySelector("h2")?.textContent).toBe("Find the Channel Brief tab");
 });
 
 it("keeps Skip available and unlocks a navigation that never lands", async () => {
   navigation.push.mockImplementation(() => undefined);
   await render("stuck-route", true);
+  await click("Next");
+  await settle();
   await click("Next");
   expect(button("Next").disabled).toBe(true);
   expect(button("Skip tour").disabled).toBe(false);
@@ -162,6 +178,8 @@ it("leaves unsaved work in place when a viewer declines a tour navigation", asyn
   await render("view-only", true, false);
   expect(host.querySelector("dialog")).toBeNull();
   await click("Tour");
+  await click("Next");
+  await settle();
   const discard = vi.fn();
   const unregister = registerDraft("fixture-draft", discard);
   vi.spyOn(window, "confirm").mockReturnValue(false);
@@ -169,7 +187,7 @@ it("leaves unsaved work in place when a viewer declines a tour navigation", asyn
     await click("Next");
     expect(navigation.push).not.toHaveBeenCalled();
     expect(discard).not.toHaveBeenCalled();
-    expect(host.querySelector("h2")?.textContent).toBe("Start in a workspace");
+    expect(host.querySelector("h2")?.textContent).toBe("Find Settings in the navigation");
   } finally {
     unregister();
   }

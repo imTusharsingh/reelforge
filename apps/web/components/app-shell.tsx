@@ -20,6 +20,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }): JSX.Element {
             <StudioLink
               className="rf-nav-item"
               href={href}
+              data-tour-anchor={href === "/settings" ? "settings-nav" : undefined}
               aria-current={active.section === href ? active.current : undefined}
               onNavigate={() => onNavigate?.()}
             >
@@ -86,6 +87,7 @@ export function AppShell({
           <Button
             ref={trigger}
             className="rf-menu-toggle"
+            data-tour-anchor="studio-menu"
             tone="ghost"
             aria-label="Menu"
             aria-haspopup="dialog"
