@@ -26,51 +26,34 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-type CurrencyTotals = { currency: string; reservedMinor: number; committedMinor: number };
-
+type Billing = { reservedMinor: number; committedMinor: number };
 function usageFetch(
-  currencies: CurrencyTotals[],
-): ReturnType<typeof vi.fn<() => Promise<Response>>> {
-  const data = detail();
-  data.remainingBudgetMinor = 31;
-  data.steps.push({
-    ...data.steps[0]!,
-    key: "quality:packaging",
-    output: {
-      result: {
-        packaging: {
-          title: "Why the Moon changes shape",
-          description: "A short astronomy lesson",
-          tags: ["space"],
-          coverFrameTimestampMs: 1000,
-          containsSyntheticMedia: true,
+  billing: Billing | null,
+): ReturnType<typeof vi.fn<(url: string) => Promise<Response>>> {
+  const channelId = detail().run.channelId;
+  const page = (id: string, title: string, index: number): Response =>
+    Response.json({
+      page: index,
+      pageSize: 1,
+      total: 2,
+      runs: [{ id, state: "AWAITING_APPROVAL", title, availableMinor: 31, billing }],
+    });
+  const fetcher = vi.fn(async (url: string): Promise<Response> => {
+    if (url.includes("/usage/budgets"))
+      return Response.json([
+        {
+          effectiveBriefCaps: [
+            { channelId, name: "Space", dailyLimitMinor: 400, monthlyLimitMinor: 3000 },
+          ],
         },
-      },
-    },
+      ]);
+    if (!url.includes("/usage/runs?")) throw new Error(`Unexpected per-run request: ${url}`);
+    return url.includes("page=2")
+      ? page(crypto.randomUUID(), "An older Short", 2)
+      : page(runId, "Why the Moon changes shape", 1);
   });
-  const bills = vi.fn(async (): Promise<Response> => Response.json({ totals: { currencies } }));
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string): Promise<Response> => {
-      if (url.includes("/usage/budgets"))
-        return Response.json([
-          {
-            effectiveBriefCaps: [
-              {
-                channelId: data.run.channelId,
-                name: "Space",
-                dailyLimitMinor: 400,
-                monthlyLimitMinor: 3000,
-              },
-            ],
-          },
-        ]);
-      if (url.includes("/run-experience?")) return Response.json([data.run]);
-      if (url.includes("/usage/runs/")) return bills();
-      return Response.json(data);
-    }),
-  );
-  return bills;
+  vi.stubGlobal("fetch", fetcher);
+  return fetcher;
 }
 
 function metrics(): Record<string, string> {
@@ -83,11 +66,15 @@ function metrics(): Record<string, string> {
 }
 
 it("shows a Short title, channel caps and the authoritative budget remaining beside billing", async () => {
-  usageFetch([{ currency: "USD", reservedMinor: 40, committedMinor: 315 }]);
+  const fetcher = usageFetch({ reservedMinor: 40, committedMinor: 315 });
   await act(async () => root.render(createElement(UsagePage)));
   expect(host.querySelector(`a[href="/runs/${runId}"]`)?.textContent).toBe(
     "Why the Moon changes shape",
   );
+  expect(fetcher.mock.calls.map(([url]) => url.replace(/workspaceId=.+$/u, ""))).toEqual([
+    `/api/v1/workspaces/${workspaceId}/usage/budgets?`,
+    `/api/v1/workspaces/${workspaceId}/usage/runs?page=1&`,
+  ]);
   expect(metrics()).toEqual({
     "Daily cap": "$4.00",
     "Monthly cap": "$30.00",
@@ -97,27 +84,29 @@ it("shows a Short title, channel caps and the authoritative budget remaining bes
   });
 });
 
-it.each([{ rows: [] }, { rows: [{ currency: "EUR", reservedMinor: 0, committedMinor: 100 }] }])(
-  "does not invent USD spend when the USD ledger is missing ($rows)",
-  async ({ rows }) => {
-    usageFetch(rows);
-    await act(async () => root.render(createElement(UsagePage)));
-    expect(host.textContent).toContain("Billing data unavailable.");
-    expect(metrics()).toMatchObject({ Available: "$0.31" });
-    expect(metrics()).not.toHaveProperty("Spent");
-    expect(metrics()).not.toHaveProperty("Held");
-  },
-);
-
-it("retries failed billing and shows actual zero when USD totals are present", async () => {
-  const bills = usageFetch([{ currency: "USD", reservedMinor: 0, committedMinor: 0 }]);
-  bills.mockResolvedValueOnce(new Response(null, { status: 503 }));
+it("does not invent USD spend when billing is unavailable", async () => {
+  usageFetch(null);
   await act(async () => root.render(createElement(UsagePage)));
+  expect(host.textContent).toContain("Billing data unavailable.");
+  expect(metrics()).toMatchObject({ Available: "$0.31" });
   expect(metrics()).not.toHaveProperty("Spent");
-  const button = [...host.querySelectorAll("button")].find(
-    (button) => button.textContent === "Retry billing",
-  )!;
-  await act(async () => button.click());
-  expect(bills).toHaveBeenCalledTimes(2);
+  expect(metrics()).not.toHaveProperty("Held");
+});
+
+it("requests only the selected page, retries failures and displays a recorded zero", async () => {
+  const fetcher = usageFetch({ reservedMinor: 0, committedMinor: 0 });
+  await act(async () => root.render(createElement(UsagePage)));
   expect(metrics()).toMatchObject({ Spent: "$0.00", Held: "$0.00" });
+  fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  const button = (name: string): HTMLButtonElement =>
+    [...host.querySelectorAll("button")].find((value) => value.textContent === name)!;
+  await act(async () => button("Older Shorts").click());
+  expect(host.textContent).toContain("Showing the last loaded page.");
+  expect(host.textContent).toContain("Why the Moon changes shape");
+  await act(async () => button("Retry").click());
+  expect(host.textContent).toContain("An older Short");
+  expect(host.textContent).not.toContain("Why the Moon changes shape");
+  expect(
+    fetcher.mock.calls.map(([url]) => url).filter((url) => url.includes("/usage/runs?")),
+  ).toHaveLength(3);
 });

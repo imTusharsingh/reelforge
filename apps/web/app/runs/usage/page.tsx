@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useState, type JSX } from "react";
-import type { RunSummary } from "../../../../../packages/contracts/src/run-experience";
 import { Alert, Badge, Button, Card } from "../../../components/ui/primitives";
 import { EmptyState, Skeleton } from "../../../components/ui/studio";
 import { useResource } from "../../../components/ui/use-resource";
@@ -9,10 +8,10 @@ import { PageHeading } from "../../../components/ui/page-heading";
 import { useActiveWorkspace } from "../../../components/studio-workspace-context";
 import { StudioLink } from "../../../components/studio-link";
 import { runClient } from "../../../features/timeline/client";
-import { runMetadata, stateLabel } from "../../../features/timeline/view-model";
-import { RunCost, UsageMetric } from "../../../features/timeline/run-cost";
+import { stateLabel } from "../../../features/timeline/view-model";
+import { RunUsageMetrics, UsageMetric } from "../../../features/timeline/run-cost";
 
-const pageSize = 8;
+import { loadRunUsagePage, type RunUsageRow } from "../../../features/timeline/usage-page-data";
 
 export default function UsagePage(): JSX.Element {
   const workspace = useActiveWorkspace();
@@ -20,19 +19,16 @@ export default function UsagePage(): JSX.Element {
 }
 
 function WorkspaceUsage({ workspaceId }: { workspaceId: string }): JSX.Element {
-  const load = useCallback(() => runClient.list(workspaceId), [workspaceId]);
-  const { data: runs, error, loading, retry } = useResource(load);
-  const [page, setPage] = useState(0);
-  const lastPage = Math.max(0, Math.ceil((runs?.length ?? 0) / pageSize) - 1);
-  const index = Math.min(lastPage, page);
-  const start = index * pageSize;
+  const [page, setPage] = useState(1);
+  const load = useCallback(() => loadRunUsagePage(workspaceId, page), [workspaceId, page]);
+  const { data, error, loading, retry } = useResource(load);
   return (
     <section className="rf-stack">
       <PageHeading label="01 / Production" title="Run usage">
         See what each Short has spent, what providers are holding, and what’s left to use.
       </PageHeading>
       <ChannelCaps workspaceId={workspaceId} />
-      <section className="rf-stack" aria-labelledby="short-usage">
+      <section className="rf-stack" aria-labelledby="short-usage" aria-busy={loading || undefined}>
         <h2 id="short-usage">Spend by Short</h2>
         <p>
           Spent and held come from provider billing. Available is what ReelForge can still use after
@@ -40,7 +36,9 @@ function WorkspaceUsage({ workspaceId }: { workspaceId: string }): JSX.Element {
         </p>
         {error && (
           <Alert tone="danger" title="Usage unavailable">
-            Run usage could not be loaded.
+            {data
+              ? "Couldn’t refresh Run usage. Showing the last loaded page."
+              : "Run usage could not be loaded."}
             <div className="rf-action-row">
               <Button tone="secondary" loading={loading} onClick={retry}>
                 Retry
@@ -48,34 +46,63 @@ function WorkspaceUsage({ workspaceId }: { workspaceId: string }): JSX.Element {
             </div>
           </Alert>
         )}
-        {!runs && !error && <Skeleton label="Loading run usage…" />}
-        {runs?.length === 0 && (
+        {!data && !error && <Skeleton label="Loading run usage…" />}
+        {data?.total === 0 && (
           <EmptyState title="No usage to show">
             <p>Recorded spend appears here after your first run.</p>
           </EmptyState>
         )}
-        {runs?.slice(start, start + pageSize).map((run) => (
-          <UsageRun key={run.id} run={run} workspaceId={workspaceId} />
+        {data?.runs.map((run) => (
+          <UsageRun key={run.id} run={run} />
         ))}
-        {runs && lastPage > 0 && (
-          <nav className="rf-cluster" aria-label="Run usage pages">
-            <Button tone="secondary" onClick={() => setPage(index - 1)} disabled={index === 0}>
-              Newer Shorts
-            </Button>
-            <span role="status">
-              {start + 1}–{Math.min(start + pageSize, runs.length)} of {runs.length}
-            </span>
-            <Button
-              tone="secondary"
-              onClick={() => setPage(index + 1)}
-              disabled={index === lastPage}
-            >
-              Older Shorts
-            </Button>
-          </nav>
+        {data && (
+          <UsagePager
+            page={data.page}
+            count={data.runs.length}
+            size={data.pageSize}
+            total={data.total}
+            loading={loading}
+            onChange={setPage}
+          />
         )}
       </section>
     </section>
+  );
+}
+
+function UsagePager({
+  page,
+  count,
+  size,
+  total,
+  loading,
+  onChange,
+}: {
+  page: number;
+  count: number;
+  size: number;
+  total: number;
+  loading: boolean;
+  onChange: (page: number) => void;
+}): JSX.Element | null {
+  if (total <= size) return null;
+  const start = (page - 1) * size;
+  return (
+    <nav className="rf-cluster" aria-label="Run usage pages">
+      <Button tone="secondary" onClick={() => onChange(page - 1)} disabled={loading || page === 1}>
+        Newer Shorts
+      </Button>
+      <span role="status">
+        {start + 1}–{start + count} of {total}
+      </span>
+      <Button
+        tone="secondary"
+        onClick={() => onChange(page + 1)}
+        disabled={loading || start + count >= total}
+      >
+        Older Shorts
+      </Button>
+    </nav>
   );
 }
 
@@ -118,32 +145,20 @@ function ChannelCaps({ workspaceId }: { workspaceId: string }): JSX.Element | nu
   );
 }
 
-function UsageRun({ run, workspaceId }: { run: RunSummary; workspaceId: string }): JSX.Element {
-  const load = useCallback(() => runClient.detail(workspaceId, run.id), [workspaceId, run.id]);
-  const { data, loading, error, retry } = useResource(load);
-  const title = data && runMetadata(data)?.title;
+function UsageRun({ run }: { run: RunUsageRow }): JSX.Element {
   return (
     <Card className="rf-stack">
       <header className="rf-toolbar">
         <div>
           <h3>
-            <StudioLink href={`/runs/${run.id}`}>
-              {title || (loading ? "Loading Short…" : "Untitled Short")}
-            </StudioLink>
+            <StudioLink href={`/runs/${run.id}`}>{run.title || "Untitled Short"}</StudioLink>
           </h3>
-          {!title && !loading && <small>Run {run.id.slice(0, 8)}</small>}
+          {!run.title && <small>Run {run.id.slice(0, 8)}</small>}
         </div>
         <Badge>{stateLabel(run.state)}</Badge>
       </header>
-      {error && (
-        <div className="rf-cluster" role="status">
-          Short details unavailable.
-          <Button tone="secondary" loading={loading} onClick={retry}>
-            Retry details
-          </Button>
-        </div>
-      )}
-      <RunCost workspaceId={workspaceId} id={run.id} availableMinor={data?.remainingBudgetMinor} />
+      {!run.billing && <p>Billing data unavailable.</p>}
+      <RunUsageMetrics billing={run.billing} availableMinor={run.availableMinor} />
     </Card>
   );
 }

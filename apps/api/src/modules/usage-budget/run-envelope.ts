@@ -17,7 +17,7 @@ import { z } from "zod";
 import type { Run, Scoped, Step } from "../runs/runs.types.js";
 
 const snapshotPolicy = z.object({ brief: z.object({ budgetPolicy: BudgetPolicySchema }) });
-export function pinnedBudget(run: Run): ChannelBrief["budgetPolicy"] {
+export function pinnedBudget(run: Pick<Run, "inputSnapshot">): ChannelBrief["budgetPolicy"] {
   const { budgetPolicy } = snapshotPolicy.parse(run.inputSnapshot).brief;
   const hardCapMinor = Math.min(800, budgetPolicy.hardCapMinor);
   return {
@@ -48,7 +48,12 @@ export async function assertPaidRunLimits(
   return cumulative;
 }
 
-export function claimedRunCost(steps: Step[]): number {
+export function claimedRunCost(
+  steps: readonly Pick<
+    Step,
+    "state" | "costMinor" | "key" | "output" | "error" | "providerId" | "providerJobId"
+  >[],
+): number {
   return steps.reduce((total, claim) => {
     if (claim.state === "CANCELLED") return total;
     const retained = claim.state === "SUCCEEDED" ? readReceiptBudget(claim.output)?.bufferMinor : 0;

@@ -30,6 +30,7 @@ import {
   periodForLocalDate,
   type PeriodBounds,
 } from "./usage-budget.time.js";
+import { readRunUsagePage, type RunUsagePage } from "./run-usage-page.js";
 import { UsageTotals, type UsageTotalsView } from "./usage-budget.totals.js";
 import {
   BudgetExhaustedError,
@@ -890,6 +891,10 @@ export class UsageBudgetService {
       reservations: reservations as ReservationRecord[],
       renderJobs,
     });
+  }
+
+  public async listRunUsage(context: WorkspaceContext, page: number): Promise<RunUsagePage> {
+    return readRunUsagePage(this.db, context.workspaceId, this.clock(), page);
   }
 
   /** Per-job (M16 workflow run) cost breakdown. */

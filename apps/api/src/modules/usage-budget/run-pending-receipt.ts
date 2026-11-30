@@ -84,7 +84,9 @@ const pendingPrice = z
   })
   .strict();
 
-export function pendingCorrection(step: Step): VideoReceipt | null {
+export function pendingCorrection(
+  step: Pick<Step, "key" | "state" | "output" | "error" | "providerId" | "providerJobId">,
+): VideoReceipt | null {
   const marker = terminalBilledShot(step)
     ? z.object({ pendingRefusalBill: z.unknown().optional() }).parse(step.output ?? {})
         .pendingRefusalBill

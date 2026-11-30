@@ -175,7 +175,7 @@ export function correctionPayload(step: Step, receipt: VideoReceipt, refusedBill
   };
 }
 
-export function terminalBilledShot(step: Step): boolean {
+export function terminalBilledShot(step: Pick<Step, "key" | "state" | "error">): boolean {
   return (
     step.key.startsWith("shot-") &&
     ["SKIPPED", "FAILED"].includes(step.state) &&

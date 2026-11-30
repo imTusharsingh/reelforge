@@ -12,12 +12,10 @@ export function RunCost({
   workspaceId,
   id,
   revision,
-  availableMinor,
 }: {
   workspaceId: string;
   id: string;
   revision?: object;
-  availableMinor?: number | undefined;
 }): JSX.Element {
   const load = useCallback(
     async () => ({
@@ -46,18 +44,29 @@ export function RunCost({
           </div>
         )
       )}
-      {(cost || availableMinor !== undefined) && (
-        <dl className="rf-usage-metrics">
-          {cost && (
-            <>
-              <UsageMetric label="Spent" value={cost.committedMinor} />
-              <UsageMetric label="Held" value={cost.reservedMinor} />
-            </>
-          )}
-          {availableMinor !== undefined && <UsageMetric label="Available" value={availableMinor} />}
-        </dl>
-      )}
+      <RunUsageMetrics billing={cost ?? null} availableMinor={null} />
     </div>
+  );
+}
+
+export function RunUsageMetrics({
+  billing,
+  availableMinor,
+}: {
+  billing: Totals | null;
+  availableMinor: number | null;
+}): JSX.Element | null {
+  if (!billing && availableMinor === null) return null;
+  return (
+    <dl className="rf-usage-metrics">
+      {billing && (
+        <>
+          <UsageMetric label="Spent" value={billing.committedMinor} />
+          <UsageMetric label="Held" value={billing.reservedMinor} />
+        </>
+      )}
+      {availableMinor !== null && <UsageMetric label="Available" value={availableMinor} />}
+    </dl>
   );
 }
 

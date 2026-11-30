@@ -21,7 +21,8 @@ it("explains incompatible currency without formatting it as a dollar cap", async
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string): Promise<Response> => {
-      if (!url.includes("/usage/budgets?")) return Response.json([]);
+      if (!url.includes("/usage/budgets?"))
+        return Response.json({ page: 1, pageSize: 8, total: 0, runs: [] });
       const euro = {
         channelId: euroChannelId,
         name: "Euro channel",
