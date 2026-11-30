@@ -7,16 +7,10 @@ import { BrandLogo } from "./brand-logo";
 import { Button } from "./ui/primitives";
 import { Modal } from "./ui/studio";
 import { Icon } from "./ui/icon";
-import { studioDestinations } from "./pipeline-navigation";
+import { studioDestinations, studioNavigationState } from "./pipeline-navigation";
 
 function Navigation({ onNavigate }: { onNavigate?: () => void }): JSX.Element {
-  const route = usePathname() ?? "/";
-  const pathname =
-    route === "/account" || route === "/publishing/accounts" || route.startsWith("/channels/")
-      ? "/settings"
-      : route === "/runs" || route.startsWith("/runs/")
-        ? "/"
-        : route;
+  const active = studioNavigationState(usePathname() ?? "/");
   return (
     <nav aria-label="Studio navigation">
       <ul className="rf-nav-list">
@@ -25,11 +19,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }): JSX.Element {
             <StudioLink
               className="rf-nav-item"
               href={href}
-              aria-current={
-                pathname === href || (href !== "/" && pathname.startsWith(href + "/"))
-                  ? "page"
-                  : undefined
-              }
+              aria-current={active.section === href ? active.current : undefined}
               onNavigate={() => onNavigate?.()}
             >
               <span className="rf-nav-icon" aria-hidden="true">

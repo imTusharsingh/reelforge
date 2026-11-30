@@ -1,5 +1,5 @@
 "use client";
-import { useState, type JSX } from "react";
+import { useId, useState, type JSX } from "react";
 import {
   humanGatesPass,
   type RunDetailView,
@@ -59,7 +59,9 @@ function ApprovalDecision({
   const { state, pauseReason, approvedShortsAtStart } = detail.run;
   const rejected = saved === "REJECT" || pauseReason === "HUMAN_REJECTED";
   const pending = state === "AWAITING_APPROVAL" && !rejected && !saved;
-  const blocked = pending && editable ? approvalBlock(detail) : null;
+  const blocked = editable
+    ? approvalBlock(detail)
+    : "You’re viewing this workspace in read-only mode. A workspace editor or owner must approve or reject this Short.";
   return (
     <div className="rf-stack rf-review-decision">
       <p className="rf-eyebrow">Review decision</p>
@@ -74,16 +76,7 @@ function ApprovalDecision({
       </h2>
       <CriticSummary detail={detail} compact />
       {pending ? (
-        editable ? (
-          <>
-            <DecisionActions busy={busy} canApprove={blocked === null} decide={decide} />
-            {blocked && <p className="rf-muted">{blocked}</p>}
-          </>
-        ) : (
-          <p className="rf-muted">
-            You can review this Short. A workspace editor or owner must approve or reject it.
-          </p>
-        )
+        <DecisionActions blocked={blocked} editable={editable} busy={busy} decide={decide} />
       ) : (
         !saved &&
         !rejected && (
@@ -157,21 +150,40 @@ function DecisionFeedback({
 
 function DecisionActions({
   busy,
-  canApprove,
+  blocked,
+  editable,
   decide,
 }: {
   busy: boolean;
-  canApprove: boolean;
+  blocked: string | null;
+  editable: boolean;
   decide: ReturnType<typeof useDecision>["decide"];
 }): JSX.Element {
+  const reasonId = useId();
   return (
-    <div className="rf-actions">
-      <Button disabled={busy || !canApprove} onClick={() => void decide("APPROVE")}>
-        Approve Short
-      </Button>
-      <Button tone="danger" disabled={busy} onClick={() => void decide("REJECT")}>
-        Reject Short
-      </Button>
+    <div className="rf-stack">
+      <div className="rf-actions">
+        <Button
+          disabled={busy || blocked !== null}
+          aria-describedby={blocked ? reasonId : undefined}
+          onClick={() => void decide("APPROVE")}
+        >
+          Approve Short
+        </Button>
+        <Button
+          tone="danger"
+          disabled={busy || !editable}
+          aria-describedby={!editable ? reasonId : undefined}
+          onClick={() => void decide("REJECT")}
+        >
+          Reject Short
+        </Button>
+      </div>
+      {blocked && (
+        <p id={reasonId} className="rf-muted">
+          {blocked}
+        </p>
+      )}
     </div>
   );
 }

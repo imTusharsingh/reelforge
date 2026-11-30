@@ -133,6 +133,11 @@ function RunContent({
           void action(`reshoot/${ordinal}?sourceStepId=${encodeURIComponent(sourceStepId)}`);
         }
       : undefined;
+  const operatorControls = editable &&
+    (!["LEARNING", "FAILED", "CANCELED"].includes(detail.run.state) ||
+      detail.steps.some((step) => step.confirmTerminalText)) && (
+      <RunOperatorControls detail={detail} controls={controls} />
+    );
   return (
     <section className="rf-stack">
       <RunHeading detail={detail} review={review} />
@@ -145,11 +150,7 @@ function RunContent({
           approve={() => void action("approve")}
         />
       )}
-      {editable &&
-        (!["LEARNING", "FAILED", "CANCELED"].includes(detail.run.state) ||
-          detail.steps.some((step) => step.confirmTerminalText)) && (
-          <RunOperatorControls detail={detail} controls={controls} />
-        )}
+      {!review && operatorControls}
       {review ? (
         <ApprovalPanel
           detail={detail}
@@ -166,6 +167,7 @@ function RunContent({
           refresh={refresh}
         />
       )}
+      {review && operatorControls}
       <Storyboard detail={detail} onRedo={redo} busy={busy} />
     </section>
   );

@@ -102,7 +102,7 @@ describe("mobile approval UI on fake transport", () => {
       "/api/v1/runs/cover",
     );
   });
-  it("blocks missing gate approval, permits rejection, and hides viewer actions", async () => {
+  it("blocks missing gate approval and explains disabled viewer actions", async () => {
     const data = detail();
     data.steps = [];
     await act(async () =>
@@ -132,8 +132,14 @@ describe("mobile approval UI on fake transport", () => {
         }),
       ),
     );
-    expect(host.querySelector("button")).toBeNull();
-    expect(host.textContent).toContain("A workspace editor or owner must approve or reject it.");
+    const actions = [...host.querySelectorAll(".rf-review .rf-actions button")];
+    expect(actions.map((button) => button.textContent)).toEqual(["Approve Short", "Reject Short"]);
+    expect(actions.every((button) => button instanceof HTMLButtonElement && button.disabled)).toBe(
+      true,
+    );
+    expect(host.textContent).toContain(
+      "A workspace editor or owner must approve or reject this Short.",
+    );
   });
   it.each([
     {

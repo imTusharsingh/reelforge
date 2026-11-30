@@ -90,6 +90,7 @@ export function RunNextStep({
         : "A workspace editor needs to approve this stage.",
     ];
 
+  const waitingForDecision = state === "AWAITING_APPROVAL" && pauseReason !== "HUMAN_REJECTED";
   const canWatch = Boolean(finalMedia(detail).video);
   return (
     <Card className="rf-stack rf-run-next" aria-label="Next step">
@@ -103,9 +104,9 @@ export function RunNextStep({
           <Button loading={busy} onClick={approve}>
             Approve stage
           </Button>
-        ) : canWatch ? (
+        ) : waitingForDecision || canWatch ? (
           <StudioLink className="rf-button rf-button--primary" href={`/runs/${id}/review`}>
-            {state === "AWAITING_APPROVAL" ? "Watch and review" : "Watch Short"}
+            {waitingForDecision ? (editable ? "Review & approve" : "Open review") : "Watch Short"}
           </StudioLink>
         ) : null}
       </div>
