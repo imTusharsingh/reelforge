@@ -1,3 +1,4 @@
+import { DirectorShotsSchema, materializeDirectorShots } from "./director-shots.js";
 import { validatePlanningShots } from "./planning-validation.js";
 import { screenPlanningContent as screen, validatePlanningAccess } from "./planning-guardrails.js";
 import { Inject, Injectable } from "@nestjs/common";
@@ -93,24 +94,22 @@ export class DirectorService implements Director {
     screen(request, JSON.stringify(script));
     const prompt = await this.prompts.capture(context, request.brief.channelId, "director");
     let usedPrompt = prompt.receipt;
-    const shots = PlanningShotsSchema.parse(
-      await this.text.generate({
-        workspaceId: context.workspaceId,
-        runId: request.runId,
-        idempotencyKey: `${request.runId}:director`,
-        modelId: planningModels.text,
-        schema: PlanningShotsSchema,
-        validateOutput: (value): void => {
-          validatePlanningShots(value, request, script);
-        },
-        promptVersion: prompt.receipt,
-        onPromptUsed: (receipt) => {
-          usedPrompt = receipt;
-        },
-        prompt: `${prompt.prompt}\n${JSON.stringify({ request, script })}`,
-      }),
-    );
-    validatePlanningShots(shots, request, script);
-    return { shots, prompt: usedPrompt };
+    const owner = { runId: request.runId, workspaceId: request.brief.workspaceId };
+    const validate = (output: unknown, version = prompt.receipt.version): ShotSpec[] =>
+      validatePlanningShots(materializeDirectorShots(output, owner, version), request, script);
+    const output = await this.text.generate({
+      workspaceId: context.workspaceId,
+      runId: request.runId,
+      idempotencyKey: `${request.runId}:director`,
+      modelId: planningModels.text,
+      schema: prompt.receipt.version === 2 ? PlanningShotsSchema : DirectorShotsSchema,
+      validateOutput: validate,
+      promptVersion: prompt.receipt,
+      onPromptUsed: (receipt) => {
+        usedPrompt = receipt;
+      },
+      prompt: `${prompt.prompt}\n${JSON.stringify({ request, script })}`,
+    });
+    return { shots: validate(output, usedPrompt.version), prompt: usedPrompt };
   }
 }

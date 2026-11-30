@@ -28,6 +28,10 @@ describe("V8 V3 HTTP and SSE clients on fakes", () => {
     source.emit("billing_reconciled", 4);
     source.emit("billing_reconciled", 4);
     expect(update).toHaveBeenCalledTimes(4);
+    source.emit("text_attempt_folded", 5);
+    source.emit("planning_invalid", 6);
+    expect(update).toHaveBeenCalledTimes(6);
+    expect(pauseLabel("PROVIDER_INVALID_OUTPUT")).not.toContain("PROVIDER_INVALID_OUTPUT");
     source.onerror?.();
     expect(connection).toHaveBeenCalledWith("Reconnecting…");
     close();

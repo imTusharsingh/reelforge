@@ -52,6 +52,9 @@ export function pauseLabel(reason: string): string {
         NARRATION_PACE_UNSUPPORTED: "The saved narrator pace isn’t supported.",
         NARRATION_LANGUAGE_UNSUPPORTED: "The saved narration language isn’t supported.",
         BUDGET_CAP: "Budget cap reached. Review spend before resuming.",
+        PROVIDER_INVALID: "A provider returned an invalid result. Check Run usage for any charges.",
+        PROVIDER_INVALID_OUTPUT:
+          "A provider returned a result ReelForge couldn’t use. Check Run usage for any charges.",
         PROVIDER_INVALID_AUDIO:
           "The provider returned unusable audio. Open the failed audio step for its media type and byte size.",
         PROVIDER_REFUSED: "Provider refused this content. Review the prompt.",

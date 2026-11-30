@@ -40,7 +40,7 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
       const t = await fixture.tenant("L2", 30, narrator, false);
       const script = scriptFixture();
       const shots = shotsFixture({ ...planningFixture(), runId: t.run.id, brief: t.brief }).map(
-        (shot) => ({ ...shot, workspaceId: t.context.workspaceId, durationSeconds: 5 }),
+        (shot) => ({ ...shot, id: "not-a-uuid", workspaceId: "untrusted", durationSeconds: 5 }),
       );
       const native = fakeMediaPorts(
         t.context.workspaceId,
@@ -80,13 +80,25 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
         ),
         "fixture-text",
       );
-      const { planning } = bindMedia(t, native);
+      const { access, planning } = bindMedia(t, native);
+      const prompts = access.modules.get(PlanningPromptService, { strict: false });
+      const capture = prompts.capture.bind(prompts);
+      vi.spyOn(prompts, "capture").mockImplementation(async (...args) => {
+        const captured = await capture(...args);
+        return captured.receipt.role === "director"
+          ? { ...captured, receipt: { ...captured.receipt, version: 3 } }
+          : captured;
+      });
       await t.engine.process(t.runs.job(t.context, t.run.id));
       const run = await t.store.get(t.context, t.run.id);
       expect(run.state).toBe("SCRIPTING");
       const result = await planning.plan(t.context, run, t.brief);
       expect(result.script).toEqual(script);
       expect(result.manifest.shots).toHaveLength(6);
+      expect(new Set(result.manifest.shots.map((shot) => shot.id)).size).toBe(6);
+      expect(
+        result.manifest.shots.map(({ workspaceId, runId }) => ({ workspaceId, runId })),
+      ).toEqual(Array(6).fill({ workspaceId: t.context.workspaceId, runId: run.id }));
 
       for (const [index, role] of roles.entries()) {
         const key = `media:text:${role}`;

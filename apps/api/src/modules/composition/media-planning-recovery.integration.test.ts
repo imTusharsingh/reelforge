@@ -1,3 +1,4 @@
+import { PlanningPromptService } from "../config/planning-prompt.service.js";
 import { report } from "../autonomy/autonomy.fixture.js";
 import { CriticStep } from "../quality/critic.step.js";
 import type { RunCritic } from "../quality/run-critic.js";
@@ -271,33 +272,29 @@ describe.skipIf(
       const t = await fixture.tenant("L2", 30, narrator, false);
       const invalid = { ...scriptFixture(), wordCount: 1 };
       const native = offline(t, [invalid, invalid]);
-      const { accounts } = bindMedia(t, native);
+      const { access, accounts } = bindMedia(t, native);
       const submit = vi.spyOn(native.text, "complete");
       const job = t.runs.job(t.context, t.run.id);
       await t.engine.process(job);
       if (kind === "saved") {
         const run = await t.store.get(t.context, t.run.id);
+        const { prompt, receipt: promptVersion } = await access.modules
+          .get(PlanningPromptService, { strict: false })
+          .capture(t.context, run.channelId, "scriptwriter");
         const step = await accounts.begin(
           t.context,
           run,
           "media:text:scriptwriter",
-          {},
+          { prompt, promptVersion },
           17,
           "fixture-TEXT",
           true,
         );
+        const spec = { prompt, jsonSchema: {}, parse: (value: unknown): unknown => value };
         const result = await accounts.dispatchTextAttempt(t.context, step, (sent) =>
-          native.text.completePaid!(
-            {
-              prompt: "write",
-              jsonSchema: {},
-              parse: (value) => value,
-            },
-            step.idempotencyKey,
-            sent,
-          ),
+          native.text.completePaid!(spec, step.idempotencyKey, sent),
         );
-        await accounts.complete(t.context, step, result);
+        await accounts.complete(t.context, step, { ...result, promptVersion });
       }
       await expect(t.engine.process(job)).rejects.toThrow("Incorrect script word count");
       await expect(t.engine.process(job)).resolves.toBeNull();

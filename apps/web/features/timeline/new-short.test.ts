@@ -14,7 +14,13 @@ vi.mock("../../components/studio-link", () => ({
 }));
 
 const runB = "66666666-6666-4666-8666-666666666666";
-const newerBrief = { ...brief, id: "77777777-7777-4777-8777-777777777777", version: 2 };
+const newerBrief = {
+  ...brief,
+  targetDurationSeconds: 30,
+  budgetPolicy: { ...brief.budgetPolicy, targetMinor: 350, hardCapMinor: 400 },
+  id: "77777777-7777-4777-8777-777777777777",
+  version: 2,
+};
 type Attempt = { workspaceId: string; channelBriefId: string; idempotencyKey: string };
 let host: HTMLDivElement;
 let root: Root;
@@ -108,6 +114,7 @@ it("queues a second Short against the latest brief after reopening a confirmed s
   f.setNewerBrief();
   await click("New Short");
   expect(host.querySelector(`a[href="/runs/${runId}"]`)).toBeNull();
+  expect(host.textContent).toContain("30-second Short · $4.00 hard cap per Short");
   await click("Queue Short");
   expect(host.querySelector(`a[href="/runs/${runB}"]`)).not.toBeNull();
   expect(f.attempts.map(({ channelBriefId }) => channelBriefId)).toEqual([brief.id, newerBrief.id]);
@@ -167,6 +174,7 @@ it("loads a corrected brief after a definitive unsupported-language rejection", 
   await click("Queue Short");
   expect(host.textContent).toContain("narration language isn’t supported");
   f.setNewerBrief();
+  await click("Reload Brief");
   await click("Queue Short");
   expect(host.querySelector(`a[href="/runs/${runId}"]`)).not.toBeNull();
   expect(f.attempts.map(({ channelBriefId }) => channelBriefId)).toEqual([brief.id, newerBrief.id]);

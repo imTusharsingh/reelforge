@@ -90,6 +90,8 @@ const eventTypes = [
   "step_started",
   "step_completed",
   "step_failed",
+  "planning_invalid",
+  "text_attempt_folded",
   "shot_refused",
   "assembly_input_failed",
   "assembly_local_failure",

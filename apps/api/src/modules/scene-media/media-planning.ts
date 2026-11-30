@@ -1,3 +1,4 @@
+import { materializeDirectorShots } from "../script/director-shots.js";
 import { pendingTextReask } from "../usage-budget/text-reask.js";
 import type { PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
 import {
@@ -263,7 +264,14 @@ export class MediaPlanning {
     const result = pending
       ? replayPlanningText(step)
       : await dispatchPlanningText(this.ports, this.accounts, context, step, input);
-    await this.validateAcceptedPlan(context, run, step, input, result.output);
+    await this.validateAcceptedPlan(
+      context,
+      run,
+      step,
+      input,
+      result.output,
+      key === "media:text:director" ? savedPlanningSpec(step).promptVersion.version : 3,
+    );
     return this.saveTextReceipt(context, step, input, result);
   }
 
@@ -305,8 +313,11 @@ export class MediaPlanning {
     try {
       const schema =
         version === 2 && step.key === scriptwriterKey ? StoredPlanningScriptSchema : input.schema;
-      input.validateOutput?.(schema.parse(output), version);
-      this.validatePlan(run, input.promptVersion.role, output);
+      input.validateOutput?.(
+        step.key === "media:text:director" ? output : schema.parse(output),
+        version,
+      );
+      this.validatePlan(run, input.promptVersion.role, output, version);
     } catch (error) {
       // A legacy receipt can be recovered or rejected, but it lacks proof of a journaled completion.
       const writer =
@@ -324,9 +335,13 @@ export class MediaPlanning {
       throw error;
     }
   }
-  private validatePlan(run: Run, role: string, output: unknown): void {
+  private validatePlan(run: Run, role: string, output: unknown, version: 2 | 3): void {
     if (role === "director") {
-      const shots = z.array(ShotSpecSchema).parse(output);
+      const shots = materializeDirectorShots(
+        output,
+        { workspaceId: run.workspaceId, runId: run.id },
+        version,
+      );
       if (shots.some((shot) => !Number.isInteger(shot.durationSeconds)))
         throw new Error("Omni requires integer-second shots");
       runEstimate(shots, false, pinnedBudget(run).hardCapMinor);
