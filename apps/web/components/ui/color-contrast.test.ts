@@ -70,6 +70,14 @@ describe("Semantic contrast across studio palettes", () => {
         4.5,
       );
     }
+    for (const stop of ["wordmark-pine", "wordmark-ember", "wordmark-midnight"]) {
+      for (const surface of ["sidebar", "surface", "accent-dim"]) {
+        expect(
+          contrast(token(stop), token(surface)),
+          `${stop} on ${surface}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 
   it("requires the stylesheet to use semantic foregrounds", () => {

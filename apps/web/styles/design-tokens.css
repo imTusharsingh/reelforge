@@ -9,6 +9,9 @@
   --rf-border: #2a3542;
   --rf-input-border: #5d6d82;
   --rf-accent: #ff9c73;
+  --rf-wordmark-pine: #a3e4ac;
+  --rf-wordmark-ember: #ff9c73;
+  --rf-wordmark-midnight: #adbaff;
   --rf-accent-dim: #34231d;
   --rf-data: #accdff;
   --rf-shadow: 0 14px 38px #03070b35;
@@ -43,6 +46,9 @@
   --rf-border: #dbcec3;
   --rf-input-border: #8b7568;
   --rf-accent: #9d381f;
+  --rf-wordmark-pine: #245d3b;
+  --rf-wordmark-ember: #9d381f;
+  --rf-wordmark-midnight: #3d4e9c;
   --rf-accent-dim: #f8e6dc;
   --rf-data: #24558a;
   --rf-shadow: 0 14px 38px #21342520;
