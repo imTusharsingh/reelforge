@@ -178,6 +178,14 @@ function useDecision(
   return { busy, error, saved, decide };
 }
 
+// Already-saved reports may still contain the original, unrounded numeric summary.
+function formatCriticSummary(summary: string): string {
+  const scores = /^Critic score (\d+(?:\.\d+)?)\/10; novelty (\d+(?:\.\d+)?)\/10$/u.exec(summary);
+  if (!scores) return summary;
+  const [, score, novelty] = scores;
+  return `Critic score ${Number(Number(score).toFixed(1))}/10; novelty ${Number(Number(novelty).toFixed(1))}/10`;
+}
+
 export function CriticSummary({ detail }: { detail: RunDetailView }): JSX.Element {
   const report = latestCritic(detail);
   if (
@@ -193,7 +201,7 @@ export function CriticSummary({ detail }: { detail: RunDetailView }): JSX.Elemen
       <Badge tone={report.recommendation === "APPROVE" ? "success" : "warning"}>
         {report.recommendation === "APPROVE" ? "Recommend approval" : "Recommend rejection"}
       </Badge>
-      <p>{report.summary}</p>
+      <p>{formatCriticSummary(report.summary)}</p>
       <ul className="rf-verdicts">
         {Object.entries(report.gates).map(([gate, pass]) => (
           <li key={gate}>

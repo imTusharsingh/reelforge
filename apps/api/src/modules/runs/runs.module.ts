@@ -42,10 +42,8 @@ export class RunsModule {
   public constructor(private readonly runs: RunsService) {}
   public onModuleInit(): void {
     const url = process.env.REDIS_URL?.trim();
-    if (url) {
-      this.runs.queue = new RunsQueue(url);
-      this.runs.events = new RunsEvents(this.runs.store, url);
-    }
+    if (url) this.runs.queue = new RunsQueue(url);
+    this.runs.events = new RunsEvents(this.runs.store, url);
   }
   public async onModuleDestroy(): Promise<void> {
     await Promise.all([this.runs.queue?.close(), this.runs.events?.close()]);

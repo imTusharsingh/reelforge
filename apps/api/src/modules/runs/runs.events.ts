@@ -9,7 +9,7 @@ const subscribeRetryMs = 2_000;
 
 /** Postgres is the replay log. Redis is a wake-up signal, never the ordering authority. */
 export class RunsEvents {
-  private readonly publisher: Redis;
+  private readonly publisher?: Redis;
   private subscriber?: Redis;
   private readonly listeners = new Map<string, Set<() => void>>();
 
@@ -52,6 +52,10 @@ export class RunsEvents {
   }
 
   private watch(channel: string, drain: () => void): () => void {
+    if (!this.publisher) {
+      drain();
+      return (): void => {};
+    }
     if (!this.subscriber) {
       this.subscriber = this.publisher.duplicate();
       this.subscriber.on("error", () => undefined);
@@ -83,15 +87,17 @@ export class RunsEvents {
   }
   public constructor(
     private readonly store: RunsStore,
-    redisUrl: string,
+    redisUrl?: string,
   ) {
-    this.publisher = new Redis(redisUrl, { maxRetriesPerRequest: 1 });
-    this.publisher.on("error", () => undefined);
+    if (redisUrl) {
+      this.publisher = new Redis(redisUrl, { maxRetriesPerRequest: 1 });
+      this.publisher.on("error", () => undefined);
+    }
   }
   public async publish(event: Event): Promise<void> {
     // A missed wake-up cannot lose a committed event: subscribers also drain periodically.
     await this.publisher
-      .publish(`runs:${event.workspaceId}:${event.runId}`, JSON.stringify(this.contract(event)))
+      ?.publish(`runs:${event.workspaceId}:${event.runId}`, JSON.stringify(this.contract(event)))
       .catch(() => undefined);
   }
   public stream(context: Context, runId: string, after: number): Observable<MessageEvent> {
@@ -160,6 +166,6 @@ export class RunsEvents {
     this.subscribing.clear();
     this.subscribed.clear();
     this.subscriber?.disconnect();
-    this.publisher.disconnect();
+    this.publisher?.disconnect();
   }
 }

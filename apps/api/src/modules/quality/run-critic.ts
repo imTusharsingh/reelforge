@@ -250,7 +250,7 @@ export class RunCritic {
         summary:
           "localFailures" in details
             ? `Local review failed: ${details.localFailures.join("; ")}`
-            : `Critic score ${details.score}/10; novelty ${result.noveltyScore}/10`,
+            : `Critic score ${Number(details.score.toFixed(1))}/10; novelty ${Number(result.noveltyScore.toFixed(1))}/10`,
         gates,
       },
       packaging: result.packaging,
