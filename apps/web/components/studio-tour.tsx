@@ -18,6 +18,7 @@ import { Icon } from "./ui/icon";
 import { requestNavigationIntent } from "./studio-navigation";
 import { readJourney, saveJourney } from "../lib/studio-journey";
 import { useTourSpotlight, placeTourCard } from "./tour-spotlight";
+import { TourFinish } from "./tour-finish";
 
 type Step = { title: string; copy: string; anchors: string; path?: string; readOnlyCopy?: string };
 const steps: readonly Step[] = [
@@ -98,15 +99,17 @@ export function StudioTourProvider({
   useEffect(() => {
     if (readJourney(workspaceId) === "offered") offer();
   }, [workspaceId, offer]);
-  const close = (): void => {
+  const close = (restoreFocus = true): void => {
     saveJourney(workspaceId, "dismissed");
     setRunning(false);
-    requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+    if (restoreFocus) requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
   };
   return (
     <TourContext.Provider value={{ id, trigger, offer, start: () => setRunning(true) }}>
       {children}
-      {running && <TourOverlay id={id} editable={editable} close={close} />}
+      {running && (
+        <TourOverlay id={id} workspaceId={workspaceId} editable={editable} close={close} />
+      )}
     </TourContext.Provider>
   );
 }
@@ -140,12 +143,14 @@ export function useStudioTourOffer(eligible: boolean): void {
 
 function TourOverlay({
   id,
+  workspaceId,
   editable,
   close,
 }: {
   id: string;
+  workspaceId: string;
   editable: boolean;
-  close: () => void;
+  close: (restoreFocus?: boolean) => void;
 }): JSX.Element {
   const [index, setIndex] = useState(0);
   const step = steps[index]!;
@@ -187,7 +192,8 @@ function TourOverlay({
           pacing={pacing}
           ready={ready}
           visit={go}
-          skip={close}
+          workspaceId={workspaceId}
+          close={close}
         />
       </div>
     </dialog>
@@ -243,23 +249,21 @@ function useTourPacing({
   return { pacing, go };
 }
 
-function TourCard({
-  id,
-  index,
-  editable,
-  pacing,
-  ready,
-  visit,
-  skip,
-}: {
-  id: string;
+type TourControls = {
+  workspaceId: string;
   index: number;
   editable: boolean;
   pacing: boolean;
-  ready: boolean;
   visit: (step: number) => void;
-  skip: () => void;
-}): JSX.Element {
+  close: (restoreFocus?: boolean) => void;
+};
+
+function TourCard({
+  id,
+  ready,
+  ...controls
+}: TourControls & { id: string; ready: boolean }): JSX.Element {
+  const { index, editable, pacing, close } = controls;
   const step = steps[index]!;
   return (
     <>
@@ -267,7 +271,7 @@ function TourCard({
         <p className="rf-eyebrow">
           Studio tour · {index + 1} of {steps.length}
         </p>
-        <Button tone="ghost" onClick={skip}>
+        <Button tone="ghost" onClick={() => close()}>
           Skip tour
         </Button>
       </div>
@@ -282,12 +286,40 @@ function TourCard({
             : "This section hasn’t opened. You can continue or skip the tour."}
         </p>
       )}
+      <TourFooter {...controls} />
+    </>
+  );
+}
+
+function TourFooter({
+  workspaceId,
+  index,
+  editable,
+  pacing,
+  visit,
+  close,
+}: TourControls): JSX.Element {
+  const finish = index === steps.length - 1;
+  return (
+    <>
+      {finish && (
+        <TourFinish
+          workspaceId={workspaceId}
+          editable={editable}
+          enabled={!pacing}
+          onNavigate={() => close(false)}
+        />
+      )}
       <div className="rf-actions">
         <Button tone="secondary" disabled={index === 0 || pacing} onClick={() => visit(index - 1)}>
           Back
         </Button>
-        <Button disabled={pacing} onClick={() => visit(index + 1)}>
-          {index === steps.length - 1 ? "Finish tour" : "Next"}
+        <Button
+          tone={finish ? "secondary" : "primary"}
+          disabled={pacing}
+          onClick={() => visit(index + 1)}
+        >
+          {finish ? "Finish tour" : "Next"}
         </Button>
       </div>
     </>

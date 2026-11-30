@@ -102,6 +102,31 @@ describe("mobile approval UI on fake transport", () => {
       "/api/v1/runs/cover",
     );
   });
+  it("keeps Review help collapsed until opened and available to reopen", async () => {
+    await act(async () =>
+      root.render(
+        createElement(ApprovalPanel, {
+          detail: detail(),
+          workspaceId,
+          editable: false,
+          refresh: vi.fn(),
+        }),
+      ),
+    );
+    const help = host.querySelector<HTMLDetailsElement>(".rf-review-policy")!;
+    const toggle = help.querySelector("summary")!;
+    expect(toggle.textContent).toBe("How reviewing works");
+    expect(help.open).toBe(false);
+    await act(async () => toggle.click());
+    expect(help.open).toBe(true);
+    expect(help.textContent).toContain("Viewers can watch and read the checks");
+    expect(help.textContent).toContain("policy, rights, technical, budget, and permission");
+    expect(help.textContent).toContain("does not publish the Short immediately");
+    await act(async () => toggle.click());
+    expect(help.open).toBe(false);
+    await act(async () => toggle.click());
+    expect(help.open).toBe(true);
+  });
   it("blocks missing gate approval and explains disabled viewer actions", async () => {
     const data = detail();
     data.steps = [];

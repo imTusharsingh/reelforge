@@ -99,6 +99,8 @@ it("offers the overlay once for a new workspace and allows reopening after Skip"
 });
 
 it("starts after first setup even after a Short is queued, and follows the relevant routes", async () => {
+  const fetcher = vi.fn().mockImplementation(async () => Response.json([]));
+  vi.stubGlobal("fetch", fetcher);
   offerJourney("with-first-short");
   await render("with-first-short");
   for (const [path, title] of [
@@ -124,7 +126,10 @@ it("starts after first setup even after a Short is queued, and follows the relev
     "/publishing",
   ]);
   expect(host.querySelector("h2")?.textContent).toBe("Check the publishing schedule");
+  expect(host.querySelector("dialog a")?.getAttribute("href")).toBe("/onboarding");
+  expect(fetcher).toHaveBeenCalledOnce();
   await click("Back");
+  expect(host.querySelector("dialog a")).toBeNull();
   expect(navigation.path).toBe("/approvals");
   await settle();
   await click("Next");

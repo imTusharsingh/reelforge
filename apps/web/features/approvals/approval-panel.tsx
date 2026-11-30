@@ -88,16 +88,33 @@ function ApprovalDecision({
         rejected={saved === "REJECT" && pauseReason !== "HUMAN_REJECTED"}
         error={error}
       />
-      {pending && approvedShortsAtStart < 10 && (
-        <details className="rf-review-policy">
-          <summary>Why is approval required?</summary>
-          <p>
-            The first 10 Shorts require human approval before publishing. This channel had{" "}
-            {approvedShortsAtStart} approved Shorts when the run started.
-          </p>
-        </details>
-      )}
+      <ReviewHelp
+        firstTen={pending && approvedShortsAtStart < 10}
+        approved={approvedShortsAtStart}
+      />
     </div>
+  );
+}
+
+function ReviewHelp({ firstTen, approved }: { firstTen: boolean; approved: number }): JSX.Element {
+  return (
+    <details className="rf-review-policy">
+      <summary>How reviewing works</summary>
+      <p>Editors and owners can approve or reject. Viewers can watch and read the checks.</p>
+      <p>
+        Approval requires the policy, rights, technical, budget, and permission checks to pass. The
+        Critic’s score and recommendation are advisory for human review.
+      </p>
+      <p>
+        Approval makes the Short eligible for scheduling. It does not publish the Short immediately.
+      </p>
+      {firstTen && (
+        <p>
+          The first 10 Shorts require human approval before publishing. This channel had {approved}{" "}
+          approved Shorts when the run started.
+        </p>
+      )}
+    </details>
   );
 }
 
