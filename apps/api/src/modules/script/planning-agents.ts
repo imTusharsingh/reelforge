@@ -1,11 +1,10 @@
-import { DirectorShotsSchema, materializeDirectorShots } from "./director-shots.js";
+import { directorShotSchema, materializeDirectorShots } from "./director-shots.js";
 import { validatePlanningShots } from "./planning-validation.js";
 import { screenPlanningContent as screen, validatePlanningAccess } from "./planning-guardrails.js";
 import { Inject, Injectable } from "@nestjs/common";
 import {
   PlanningRequestSchema,
   PlanningScriptSchema,
-  PlanningShotsSchema,
   narrationWordLimit,
   validatePlanningScript,
   type PlanningRequest,
@@ -102,7 +101,7 @@ export class DirectorService implements Director {
       runId: request.runId,
       idempotencyKey: `${request.runId}:director`,
       modelId: planningModels.text,
-      schema: prompt.receipt.version === 2 ? PlanningShotsSchema : DirectorShotsSchema,
+      schema: directorShotSchema(prompt.receipt.version),
       validateOutput: validate,
       promptVersion: prompt.receipt,
       onPromptUsed: (receipt) => {

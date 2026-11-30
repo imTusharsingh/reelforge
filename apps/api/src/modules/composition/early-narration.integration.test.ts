@@ -8,7 +8,11 @@ import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
 import { submissionHold } from "../runs/run-outcomes.js";
 import { scriptFixture } from "../script/planning.fixture.js";
 import { bindMedia } from "./media-bindings.fixture.js";
-import { fakeMediaPorts, seedPlayableShotReceipts } from "./media-recovery.fixture.js";
+import {
+  fakeMediaPorts,
+  seedPlayableShotReceipts,
+  fixtureWordAligner,
+} from "./media-recovery.fixture.js";
 
 const fixture = runsFixture();
 const database = Boolean(process.env.DATABASE_URL);
@@ -257,5 +261,25 @@ it.skipIf(!database)(
         },
       }),
     ).toBe(0);
+  },
+);
+
+it.skipIf(!database || !ffmpeg)(
+  "rejects spoken words in the small audio padding tolerance",
+  async () => {
+    const { t, run, job, native, bindings } = await atShotPlanning(30.1);
+    bindings();
+    const word = { text: "fixture", start: 29.7, end: 30.05 };
+    const align = vi.spyOn(fixtureWordAligner, "alignMeasured").mockResolvedValueOnce({
+      words: [word],
+      highlights: [word],
+    });
+    await t.engine.process(job);
+    expect(align).toHaveBeenCalledOnce();
+    expect(await t.store.get(t.context, run.id)).toMatchObject({
+      state: "FAILED",
+      pauseReason: "NARRATION_TOO_LONG",
+    });
+    expect(native.submitted).toHaveLength(0);
   },
 );

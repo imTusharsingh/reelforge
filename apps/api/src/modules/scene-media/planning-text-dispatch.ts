@@ -1,5 +1,6 @@
 import { ProviderFailure } from "@reelforge/ai-providers";
 import { z } from "zod";
+import { directorShotSchema } from "../script/director-shots.js";
 import type { TextPort } from "../reference-library/planning.ports.js";
 import { planningPromptReceiptSchema } from "../script/planning.service.js";
 import type { Context, Step } from "../runs/runs.types.js";
@@ -53,10 +54,14 @@ export async function dispatchPlanningText(
     : null;
   const transport = native?.text.completePaid?.bind(native.text);
   const writer = input.promptVersion.role === "scriptwriter";
+  const schema =
+    input.promptVersion.role === "director"
+      ? directorShotSchema(input.promptVersion.version)
+      : input.schema;
   const spec = {
     prompt: input.prompt,
-    jsonSchema: z.toJSONSchema(input.schema),
-    parse: (value: unknown): unknown => (writer ? value : input.schema.parse(value)),
+    jsonSchema: z.toJSONSchema(schema),
+    parse: (value: unknown): unknown => (writer ? value : schema.parse(value)),
   };
   return accounts.dispatchTextAttempt(context, step, async (sent) => {
     if (!transport) throw new ProviderFailure("NOT_CONFIGURED", false);

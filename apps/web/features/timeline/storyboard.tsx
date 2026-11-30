@@ -75,7 +75,7 @@ function ShotCard({
   return (
     <Card className="rf-shot">
       <ShotPreview
-        key={clip?.url}
+        key={clip?.url.split("?")[0]}
         src={clip?.url}
         poster={poster?.url}
         label={shot.success ? `Shot ${shot.data.ordinal + 1}` : step.key}
@@ -116,7 +116,8 @@ function ShotPreview({
   select: (visible: boolean) => void;
 }): JSX.Element {
   const [failed, setFailed] = useState(false);
-  const playing = Boolean(src && visible && !failed);
+  const [playback, setPlayback] = useState<string>();
+  const playing = Boolean(src && visible && playback && !failed);
   return (
     <>
       {src && (
@@ -131,6 +132,7 @@ function ShotPreview({
           }
           onClick={() => {
             setFailed(false);
+            setPlayback(playing ? undefined : src);
             select(!playing);
           }}
         >
@@ -140,7 +142,7 @@ function ShotPreview({
       {playing ? (
         <div className="rf-frame">
           <video
-            src={src}
+            src={playback}
             poster={poster}
             aria-label={`${label} preview`}
             controls

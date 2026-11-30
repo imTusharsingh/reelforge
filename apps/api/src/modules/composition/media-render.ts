@@ -87,11 +87,13 @@ export class MediaRenderer {
       // No trim here: measuring the capped render would hide speech that doesn't fit.
       const path = await this.prepareNarration(input, root);
       const duration = await this.narrationDuration(path);
-      if (duration > seconds + 0.15)
+      const tooLong = (): never => {
         throw new LocalAssemblyFailure(
           "NARRATION_TOO_LONG",
-          `Paced narration runs ${duration.toFixed(1)}s in a ${seconds.toFixed(1)}s Short.`,
+          `Paced narration runs ${duration.toFixed(2)}s in a ${seconds.toFixed(2)}s Short.`,
         );
+      };
+      if (duration > seconds + 0.15) tooLong();
       const { words } = await this.aligner.alignMeasured(
         path,
         input.transcript,
@@ -99,6 +101,7 @@ export class MediaRenderer {
         root,
         duration,
       );
+      if ((words.at(-1)?.end ?? 0) > seconds) tooLong();
       const mismatch = narrationPacingFailure(format, seconds, words);
       if (mismatch) throw new LocalAssemblyFailure("NARRATION_TOO_SHORT", mismatch);
     } finally {

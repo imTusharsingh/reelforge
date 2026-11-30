@@ -1,3 +1,5 @@
+import { DirectorShotsSchema } from "../script/director-shots.js";
+import { dispatchPlanningText } from "../scene-media/planning-text-dispatch.js";
 import { GeminiText, Interactions, ProviderHttp } from "@reelforge/ai-providers";
 import { MediaReceiptSchema, words } from "@reelforge/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -142,6 +144,46 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
       }
     },
   );
+
+  it("uses the pinned v2 director schema even when the current caller requests drafts", async () => {
+    const t = await fixture.tenant("L2", 30, narrator, false);
+    await t.engine.process(t.runs.job(t.context, t.run.id));
+    const run = await t.store.get(t.context, t.run.id);
+    const shots = shotsFixture({ ...planningFixture(), runId: run.id, brief: t.brief });
+    const native = fakeMediaPorts(
+      run.workspaceId,
+      t.storage,
+      { image, audio: Buffer.alloc(0), clip: Buffer.alloc(0) },
+      [shots],
+    );
+    const { access, accounts, ports } = bindMedia(t, native);
+    const prompts = access.modules.get(PlanningPromptService, { strict: false });
+    const { receipt } = await prompts.capture(t.context, run.channelId, "director");
+    const promptVersion = { ...receipt, version: 2 as const };
+    const step = await accounts.begin(
+      t.context,
+      run,
+      "media:text:director",
+      {
+        promptVersion,
+        prompt: "pinned director prompt",
+      },
+      17,
+      "fixture-text",
+      true,
+    );
+    const result = await dispatchPlanningText(ports, accounts, t.context, step, {
+      workspaceId: run.workspaceId,
+      runId: run.id,
+      idempotencyKey: step.idempotencyKey,
+      modelId: "fixture-text",
+      schema: DirectorShotsSchema,
+      prompt: "pinned director prompt",
+      promptVersion,
+    });
+    expect(result.output).toEqual(shots);
+    expect(result.dispatchKey).toBe(step.idempotencyKey);
+  });
 
   it("replays the v2 writer and director before shot persistence with their exact narration", async () => {
     vi.stubEnv("GEMINI_TEXT_MODEL", "fixture-text");

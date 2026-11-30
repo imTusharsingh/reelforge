@@ -14,6 +14,10 @@ const fields = z.object(ShotSpecSchema.shape).omit({
 // The provider describes the scenes. It cannot assign persistence identity.
 export const DirectorShotsSchema = z.array(fields).min(1);
 
+export function directorShotSchema(version: 2 | 3): z.ZodType {
+  return version === 2 ? PlanningShotsSchema : DirectorShotsSchema;
+}
+
 function shotId(runId: string, ordinal: number): string {
   const hash = createHash("sha256").update(`reelforge:shot:v1:${runId}:${ordinal}`).digest();
   hash[6] = (hash[6]! & 0x0f) | 0x80; // RFC 9562 application-defined UUID v8.
