@@ -28,6 +28,13 @@ export class PublishingAutomation {
     @Optional() private readonly native?: VideoRunPublishingSource,
   ) {}
   public async prepare(context: Context, id: string, now = new Date()): Promise<AutoSlot> {
+    return (await this.prepareSlot(context, id, now)).slot;
+  }
+  private async prepareSlot(
+    context: Context,
+    id: string,
+    now = new Date(),
+  ): Promise<{ slot: AutoSlot; nativeRevision?: number }> {
     this.editor(context);
     const run = await this.runs.get(context, id);
     await this.approval(context, run);
@@ -47,14 +54,14 @@ export class PublishingAutomation {
       const pinned = VideoRunPublishingPackageSchema.safeParse(slot.package);
       if (!pinned.success || pinned.data.videoChecksumSha256 !== packaged.videoChecksumSha256)
         throw new ConflictException("The approved video differs from its reserved slot");
-      return slot;
+      return { slot, nativeRevision: run.revision };
     }
     const output = step.output;
     const packaged = PublishingPackageSchema.parse(
       output && typeof output === "object" && !Array.isArray(output) ? output.result : null,
     );
     const slot = await this.slots.reserve(context, run, packaged, now);
-    if (slot.scheduledPostId) return slot;
+    if (slot.scheduledPostId) return { slot };
     const post = await this.publishing.createScheduledPost(
       context,
       this.postInput(run, slot, PublishingPackageSchema.parse(slot.package)),
@@ -63,7 +70,7 @@ export class PublishingAutomation {
       where: { workspaceId: context.workspaceId, id: slot.id, scheduledPostId: null },
       data: { scheduledPostId: post.id },
     });
-    return { ...slot, scheduledPostId: post.id };
+    return { slot: { ...slot, scheduledPostId: post.id } };
   }
   private postInput(run: Run, slot: AutoSlot, packaged: PublishingPackage): unknown {
     const disclosureText = "This Short contains AI-generated video and audio.";
@@ -113,14 +120,15 @@ export class PublishingAutomation {
     this.editor(context);
     let slot: AutoSlot | null = null;
     try {
-      slot = await this.prepare(context, id);
-      if (VideoRunPublishingPackageSchema.safeParse(slot.package).success) {
+      const prepared = await this.prepareSlot(context, id);
+      slot = prepared.slot;
+      if (prepared.nativeRevision !== undefined) {
         if (
           process.env.PUBLISH_DRY_RUN?.trim().toLowerCase() === "true" &&
           !slot.scheduledPostId &&
           ["QUEUED", "WAITING"].includes(slot.status)
         )
-          await this.recordDryRun(context, id, slot.id);
+          await this.recordDryRun(context, id, slot.id, prepared.nativeRevision);
         return;
       }
       if (
@@ -156,9 +164,18 @@ export class PublishingAutomation {
       await this.failure(context, id, slot, error);
     }
   }
-  private async recordDryRun(context: Context, id: string, slotId: string): Promise<void> {
+  private async recordDryRun(
+    context: Context,
+    id: string,
+    slotId: string,
+    revision?: number,
+  ): Promise<void> {
     await this.runs.mutate(context, id, "publish_dry_run", async (db, current, tx) => {
-      if (current.state !== "SCHEDULED" || current.pauseReason)
+      if (
+        current.state !== "SCHEDULED" ||
+        current.pauseReason ||
+        (revision !== undefined && current.revision !== revision)
+      )
         throw new ConflictException("Run changed before dry-run completion");
       await db.videoRun.updateMany({
         where: { id },

@@ -119,7 +119,9 @@ function PackagedMetadata({ slot }: { slot: AutoSlotView }): JSX.Element {
       <p>
         {slot.status === "DRY_RUN"
           ? "Simulated only. Nothing was uploaded or published."
-          : "AI disclosure: always on · Private until the scheduled slot."}
+          : "source" in slot.package
+            ? "Dry-run slot. This Short will not be uploaded or published."
+            : "AI disclosure: always on · Private until the scheduled slot."}
       </p>
       {slot.scheduledPostId && (
         <StudioLink href={`/publishing/posts/${slot.scheduledPostId}`}>

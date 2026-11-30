@@ -15,6 +15,7 @@ afterEach(() => vi.unstubAllEnvs());
 async function savedRun(): Promise<{
   t: Tenant;
   service: PublishingAutomation;
+  slots: AutomationSlots;
   final: Artifact;
   publishNow: ReturnType<typeof vi.fn>;
   createScheduledPost: ReturnType<typeof vi.fn>;
@@ -131,16 +132,17 @@ async function savedRun(): Promise<{
   });
   const publishNow = vi.fn();
   const createScheduledPost = vi.fn();
+  const slots = new AutomationSlots(db);
   const service = new PublishingAutomation(
     db,
     t.store,
-    new AutomationSlots(db),
+    slots,
     { publishNow, createScheduledPost } as unknown as PublishingService,
     new VideoRunPublishingSource(t.store, t.storage, {
       check: async (): Promise<typeof NOT_STOPPED> => NOT_STOPPED,
     }),
   );
-  return { t, service, final, publishNow, createScheduledPost };
+  return { t, service, slots, final, publishNow, createScheduledPost };
 }
 
 it.skipIf(!process.env.DATABASE_URL)(
@@ -187,5 +189,35 @@ it.skipIf(!process.env.DATABASE_URL)(
     await expect(service.prepare(context, run.id)).rejects.toThrow();
     expect(await db.v9PublishSlot.count({ where: { runId: run.id } })).toBe(0);
     expect(publishNow).not.toHaveBeenCalled();
+  },
+);
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "does not simulate a revision that changed after its slot was reserved",
+  async () => {
+    const { t, service, slots, publishNow } = await savedRun();
+    const { run, context, db } = t;
+    await t.control.approve(context, run.id);
+    vi.stubEnv("PUBLISH_DRY_RUN", "true");
+    const reserve = slots.reserve.bind(slots);
+    const spy = vi.spyOn(slots, "reserve").mockImplementationOnce(async (...args) => {
+      const slot = await reserve(...args);
+      await t.store.mutate(context, run.id, "fixture_changed", async () => ({
+        value: null,
+        payload: {},
+      }));
+      return slot;
+    });
+
+    await service.dispatch(context, run.id);
+    expect(spy).toHaveBeenCalledOnce();
+    expect(await t.store.get(context, run.id)).toMatchObject({ state: "SCHEDULED" });
+    expect(await db.runEvent.count({ where: { runId: run.id, type: "publish_dry_run" } })).toBe(0);
+    expect(publishNow).not.toHaveBeenCalled();
+
+    await service.dispatch(context, run.id);
+    expect(await db.v9PublishSlot.findMany({ where: { runId: run.id } })).toMatchObject([
+      { status: "DRY_RUN" },
+    ]);
   },
 );
