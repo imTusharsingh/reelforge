@@ -252,12 +252,7 @@ export class RunsService {
       ),
       artifactUrls: steps.map((step) => ({
         stepId: step.id,
-        artifacts: this.artifacts.views(
-          context,
-          id,
-          step.id,
-          this.artifacts.descriptors(step.output),
-        ),
+        artifacts: this.artifacts.views(context, id, step.id, this.artifacts.forStep(step)),
       })),
     };
   }

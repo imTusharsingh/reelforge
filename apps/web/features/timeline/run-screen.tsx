@@ -11,6 +11,8 @@ import { AutonomyPanel } from "./autonomy-panel";
 import { ProgressStream } from "./progress-stream";
 import { Storyboard } from "./storyboard";
 import { useRun } from "./use-run";
+import { RunNextStep } from "./run-next-step";
+import { StudioLink } from "../../components/studio-link";
 import { RunCost } from "./run-cost";
 import { runRequest } from "./client";
 import { PageHeading } from "../../components/ui/page-heading";
@@ -135,6 +137,14 @@ function RunContent({
     <section className="rf-stack">
       <RunHeading detail={detail} review={review} />
       <RunFeedback paused={runPauseLabel(detail)} error={error} retry={refresh} />
+      {!review && (
+        <RunNextStep
+          detail={detail}
+          editable={editable}
+          busy={busy}
+          approve={() => void action("approve")}
+        />
+      )}
       {editable &&
         (!["LEARNING", "FAILED", "CANCELED"].includes(detail.run.state) ||
           detail.steps.some((step) => step.confirmTerminalText)) && (
@@ -153,9 +163,7 @@ function RunContent({
           connection={connection}
           workspaceId={workspaceId}
           editable={editable}
-          busy={busy}
           refresh={refresh}
-          approve={() => void action("approve")}
         />
       )}
       <Storyboard detail={detail} onRedo={redo} busy={busy} />
@@ -289,7 +297,7 @@ function RunHeading({ detail, review }: { detail: TimelineDetail; review: boolea
           </Badge>
         }
       >
-        {review ? title : "Follow progress and inspect the artifacts from this run."}
+        {review ? title : "See how your Short is coming together."}
       </PageHeading>
       <Tabs
         label="Run views"
@@ -308,31 +316,19 @@ function LiveRun({
   connection,
   workspaceId,
   editable,
-  busy,
   refresh,
-  approve,
 }: {
   detail: TimelineDetail;
   connection: string;
   workspaceId: string;
   editable: boolean;
-  busy: boolean;
   refresh: () => void;
-  approve: () => void;
 }): JSX.Element {
-  const waiting =
-    detail.run.effectiveAutonomy === "L1" &&
-    detail.steps.some((step) => step.state === "WAITING_APPROVAL");
   return (
     <div className="rf-columns">
       <ProgressStream detail={detail} connection={connection} />
       <div className="rf-stack">
         <RunBudget detail={detail} workspaceId={workspaceId} />
-        {waiting && editable && (
-          <Button loading={busy} onClick={approve}>
-            Approve stage
-          </Button>
-        )}
         <Card>
           <h2>Critic verdict</h2>
           <CriticSummary detail={detail} />
@@ -354,23 +350,31 @@ function RunBudget({
   detail,
   workspaceId,
 }: Pick<RunContentProps, "detail" | "workspaceId">): JSX.Element {
+  const [showProvider, setShowProvider] = useState(false);
   return (
-    <Card>
+    <Card className="rf-stack">
       <h2>Run budget</h2>
-      <RunCost workspaceId={workspaceId} id={detail.run.id} revision={detail} />
-      {detail.remainingBudgetMinor !== undefined && (
-        <p>{dollars(detail.remainingBudgetMinor)} remaining</p>
-      )}
-      <a href="/runs/usage">Run usage</a>
       {detail.envelope ? (
         <Budget envelope={detail.envelope} />
       ) : (
         <p>
-          The budget envelope is set after shot planning.
+          ReelForge sets aside the budget after shot planning.
           {detail.pinnedHardCapMinor !== undefined &&
-            ` Pinned cap ${dollars(detail.pinnedHardCapMinor)}.`}
+            ` The cap is ${dollars(detail.pinnedHardCapMinor)}.`}
         </p>
       )}
+      {detail.remainingBudgetMinor !== undefined && (
+        <p>
+          <strong>{dollars(detail.remainingBudgetMinor)} remaining</strong> after any holds and
+          reshoot budget.
+        </p>
+      )}
+      <details onToggle={(event) => setShowProvider(event.currentTarget.open)}>
+        <summary>Provider billing details</summary>
+        {showProvider && <RunCost workspaceId={workspaceId} id={detail.run.id} revision={detail} />}
+        <p>Reserved is held for a call. Committed is spend already recorded.</p>
+        <StudioLink href="/runs/usage">Run usage</StudioLink>
+      </details>
     </Card>
   );
 }

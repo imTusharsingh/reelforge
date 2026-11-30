@@ -6,18 +6,13 @@ import { Alert, Button, Card } from "../../../components/ui/primitives";
 import { EmptyState, Skeleton } from "../../../components/ui/studio";
 import { useResource } from "../../../components/ui/use-resource";
 import { PageHeading } from "../../../components/ui/page-heading";
-import { AuthWorkspace } from "../../../components/auth-workspace";
 import { useActiveWorkspace } from "../../../components/studio-workspace-context";
 import { runClient } from "../../../features/timeline/client";
 import { dollars } from "../../../features/timeline/view-model";
 import { RunCost } from "../../../features/timeline/run-cost";
 
 export default function UsagePage(): JSX.Element {
-  return (
-    <AuthWorkspace>
-      <ActiveUsage />
-    </AuthWorkspace>
-  );
+  return <ActiveUsage />;
 }
 
 function ActiveUsage(): JSX.Element {

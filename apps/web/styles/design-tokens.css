@@ -30,3 +30,24 @@
   --rf-type-sm: 0.875rem;
   --rf-type-title: clamp(2.1rem, 4.4vw, 3.35rem);
 }
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --rf-bg: #f4f7f3;
+  --rf-sidebar: #ffffff;
+  --rf-surface: #ffffff;
+  --rf-raised: #edf2ed;
+  --rf-text: #18251d;
+  --rf-muted: #465a50;
+  --rf-border: #cbd7cf;
+  --rf-input-border: #74877c;
+  --rf-accent: #245e26;
+  --rf-accent-dim: #e0efdf;
+  --rf-data: #24558a;
+  --rf-shadow: 0 14px 38px #21342520;
+  --rf-accent-hover: #1b4920;
+  --rf-on-accent: #fff;
+  --rf-on-accent-hover: #fff;
+  --rf-danger: #9e251d;
+  --rf-warning: #784500;
+}

@@ -119,7 +119,7 @@ export class RunsArtifacts {
       throw new ForbiddenException("Invalid artifact signature");
     await this.store.get(context, runId);
     const step = await this.deliveryStep(context, runId, stepId, checksum);
-    const artifacts = this.descriptors(step?.output);
+    const artifacts = this.forStep(step);
     const artifact = artifacts.find((item) => item.checksumSha256 === checksum);
     if (!artifact || (artifact.expiresAt && Date.parse(artifact.expiresAt) < Date.now()))
       throw new NotFoundException("Artifact unavailable");
@@ -228,6 +228,22 @@ export class RunsArtifacts {
       runId,
     );
   }
+  public forStep(step: Pick<Step, "key" | "state" | "output"> | null): Artifact[] {
+    const artifacts = this.descriptors(step?.output);
+    if (
+      !step ||
+      artifacts.length ||
+      step.state !== "SUCCEEDED" ||
+      !/^media:keyframe:\d+:v\d+$/.test(step.key)
+    )
+      return artifacts;
+    const saved = z
+      .object({ result: z.object({ artifact: ArtifactSchema }) })
+      .safeParse(step.output);
+    const poster = saved.data?.result.artifact;
+    return poster?.kind === "keyframes" && poster.contentType.startsWith("image/") ? [poster] : [];
+  }
+
   public descriptors(output: unknown): Artifact[] {
     const parsed = z
       .object({ storageArtifacts: z.array(ArtifactSchema) })

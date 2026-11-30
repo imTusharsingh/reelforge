@@ -264,6 +264,32 @@ ol {
   color: var(--rf-text);
   background: var(--rf-bg);
 }
+.rf-select {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.rf-select > select {
+  appearance: none;
+  padding-inline-end: 2.5rem;
+}
+.rf-select > .rf-icon {
+  position: absolute;
+  inset-inline-end: 0.75rem;
+  inset-block-start: 50%;
+  width: 1rem;
+  height: 1rem;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .rf-select > select {
+    appearance: auto;
+  }
+  .rf-select > .rf-icon {
+    display: none;
+  }
+}
 .rf-textarea {
   min-height: 96px;
 }
@@ -624,7 +650,7 @@ meter {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
   gap: var(--rf-space-4);
 }
-#studio-channel {
+.rf-select:has(> #studio-channel) {
   max-width: 28rem;
 }
 
@@ -1434,4 +1460,77 @@ td {
   .rf-run-status-space {
     block-size: 8rem;
   }
+}
+
+.rf-run-next {
+  border-color: var(--rf-input-border);
+}
+.rf-run-next h2,
+.rf-run-next p {
+  margin-block: 0;
+}
+.rf-run-next p {
+  margin-top: var(--rf-space-1);
+}
+.rf-run-phases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rf-space-2);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  .rf-select > select,
+  .rf-select > select::picker(select) {
+    appearance: base-select;
+  }
+  .rf-select > select::picker-icon {
+    display: none;
+  }
+  .rf-select > select::picker(select) {
+    margin-block: 5px;
+    padding: 4px;
+    border: 1px solid var(--rf-input-border);
+    border-radius: var(--rf-radius-sm);
+    background: var(--rf-surface);
+    color: var(--rf-text);
+    box-shadow: var(--rf-shadow);
+  }
+  .rf-select option {
+    color: var(--rf-text);
+    background: var(--rf-surface);
+    border-radius: 6px;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .rf-select option:is(:hover, :focus-visible, :checked) {
+    background: var(--rf-accent-dim);
+    color: var(--rf-text);
+  }
+}
+@media (forced-colors: active) {
+  .rf-select > select,
+  .rf-select > select::picker(select) {
+    appearance: auto;
+  }
+  .rf-select > select::picker-icon {
+    display: initial;
+  }
+}
+:root[data-theme="light"] .rf-page-heading--hero,
+:root[data-theme="light"] .rf-auth-page--split > .rf-auth-stage {
+  background: linear-gradient(145deg, #edf7e9, #e2efe6);
+  border-color: var(--rf-border);
+}
+:root[data-theme="light"] .rf-page-heading--hero .rf-heading-copy > p:not(.rf-eyebrow),
+:root[data-theme="light"] .rf-auth-stage-copy > p:last-child,
+:root[data-theme="light"] .rf-auth-art > span {
+  color: var(--rf-muted);
+}
+:root[data-theme="light"] .rf-hero-art span,
+:root[data-theme="light"] .rf-auth-art-frame {
+  background: linear-gradient(145deg, #cee7cd, #acc9b9);
+  border-color: var(--rf-input-border);
 }

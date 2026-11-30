@@ -111,9 +111,12 @@ export function SelectField({ id, label, children, ...props }: SelectFieldProps)
   return (
     <div className="rf-field">
       <label htmlFor={id}>{label}</label>
-      <select {...props} id={id} className="rf-input">
-        {children}
-      </select>
+      <span className="rf-select">
+        <select {...props} id={id} className="rf-input">
+          {children}
+        </select>
+        <Icon name="chevron-down" />
+      </span>
     </div>
   );
 }

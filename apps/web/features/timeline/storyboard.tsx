@@ -39,7 +39,7 @@ export function Storyboard({
           <ShotCard
             key={step.id}
             step={step}
-            media={detail.artifactUrls.find((entry) => entry.stepId === step.id)?.artifacts ?? []}
+            media={shotMedia(detail, step)}
             remaining={detail.remainingReshoots[step.key] ?? 0}
             onRedo={onRedo}
             busy={busy}
@@ -50,6 +50,27 @@ export function Storyboard({
       </div>
     </section>
   );
+}
+
+function shotMedia(
+  detail: TimelineDetail,
+  step: TimelineDetail["steps"][number],
+): TimelineDetail["artifactUrls"][number]["artifacts"] {
+  const direct = detail.artifactUrls.find((entry) => entry.stepId === step.id)?.artifacts ?? [];
+  if (direct.some((item) => item.contentType.startsWith("image/"))) return direct;
+  const shot = ShotSpecSchema.safeParse(step.input);
+  if (!shot.success) return direct;
+  const key = `media:keyframe:${shot.data.ordinal}:v${shot.data.version}`;
+  const keyframe = detail.steps
+    .filter((item) => item.key === key && item.state === "SUCCEEDED")
+    .reduce<typeof step | undefined>(
+      (last, item) => (!last || last.attempt < item.attempt ? item : last),
+      undefined,
+    );
+  const poster = detail.artifactUrls
+    .find((entry) => entry.stepId === keyframe?.id)
+    ?.artifacts.find((item) => item.contentType.startsWith("image/"));
+  return poster ? [...direct, poster] : direct;
 }
 
 function ShotCard({

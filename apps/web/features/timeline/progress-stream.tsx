@@ -15,7 +15,7 @@ export function ProgressStream({
   return (
     <Card>
       <div className="rf-toolbar">
-        <h2>Run timeline</h2>
+        <h2>Production progress</h2>
         <span role="status">
           <Badge tone={connection === "Live" ? "success" : "neutral"}>{connection}</Badge>
         </span>
@@ -47,8 +47,8 @@ export function ProgressStream({
           })}
       </ol>
       {detail.steps.length > 0 && (
-        <details open>
-          <summary>Step attempts</summary>
+        <details>
+          <summary>Technical details: step attempts</summary>
           <ol className="rf-step-log">
             {detail.steps.map((step) => (
               <li key={step.id}>

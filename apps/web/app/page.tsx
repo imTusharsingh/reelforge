@@ -1,11 +1,6 @@
 import type { JSX } from "react";
-import { AuthWorkspace } from "../components/auth-workspace";
 import { RunList } from "../features/timeline/run-list";
 
 export default function HomePage(): JSX.Element {
-  return (
-    <AuthWorkspace>
-      <RunList />
-    </AuthWorkspace>
-  );
+  return <RunList />;
 }

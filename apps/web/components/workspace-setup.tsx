@@ -23,14 +23,16 @@ export function WorkspaceSetup({
     <main className="rf-onboarding">
       <Panel>
         <h1>Choose your workspace</h1>
-        {workspaces.map((workspace) => (
-          <Button key={workspace.id} onClick={() => onSelected(workspace)}>
-            {workspace.name}
+        <div className="rf-actions">
+          {workspaces.map((workspace) => (
+            <Button key={workspace.id} onClick={() => onSelected(workspace)}>
+              {workspace.name}
+            </Button>
+          ))}
+          <Button tone="secondary" onClick={() => setCreating(true)}>
+            Set up a new channel
           </Button>
-        ))}
-        <Button tone="secondary" onClick={() => setCreating(true)}>
-          Set up a new channel
-        </Button>
+        </div>
       </Panel>
     </main>
   );
