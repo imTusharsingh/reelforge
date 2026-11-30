@@ -1,6 +1,6 @@
+import { claimMediaDelivery } from "../asset/delivery-admission.js";
 import { sendLargeLegacyArtifact } from "./legacy-artifact.js";
 import {
-  claimMediaDelivery,
   defaultContentFilename,
   sendMediaContent,
   singleHeaderValue,
@@ -225,7 +225,7 @@ export class RunsController {
       rangeHeader: singleHeaderValue(request.headers.range),
       ifRangeHeader: singleHeaderValue(request.headers["if-range"]),
     };
-    const release = claimMediaDelivery(response);
+    const release = await claimMediaDelivery(response);
     response.once("close", cancel);
     if (response.destroyed) cancel();
     try {

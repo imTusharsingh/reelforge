@@ -1,3 +1,4 @@
+import { claimMediaDelivery } from "./delivery-admission.js";
 import {
   BadRequestException,
   Body,
@@ -19,7 +20,6 @@ import {
   parseDownloadQuery,
   parsePositiveInteger,
   sendMediaContent,
-  claimMediaDelivery,
   singleHeaderValue,
 } from "./content-delivery.js";
 import {
@@ -156,7 +156,7 @@ export class AssetController {
       rangeHeader: singleHeaderValue(request.headers.range),
       ifRangeHeader: singleHeaderValue(request.headers["if-range"]),
     };
-    const release = claimMediaDelivery(response);
+    const release = await claimMediaDelivery(response);
     try {
       const content = await this.assets.getContent(
         context,
@@ -165,11 +165,11 @@ export class AssetController {
         options,
       );
       sendMediaContent(response, content, options);
-      if (response.destroyed) release();
-      else response.once("close", release);
     } catch (error) {
       release();
       throw error;
+    } finally {
+      if (response.destroyed) release();
     }
   }
 }

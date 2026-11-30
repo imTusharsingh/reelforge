@@ -335,20 +335,3 @@ export function sendMediaContent(
   response.setHeader("Content-Length", String(content.byteSize));
   response.end(content.body);
 }
-
-let activeDeliveries = 0;
-export function claimMediaDelivery(response: Response): () => void {
-  if (activeDeliveries >= 4)
-    throw new ServiceUnavailableException("Media delivery is busy. Retry shortly.");
-  activeDeliveries++;
-  let released = false;
-  const release = (): void => {
-    if (released) return;
-    released = true;
-    activeDeliveries--;
-    response.off("finish", release);
-    response.off("close", release);
-  };
-  response.once("finish", release);
-  return release;
-}
