@@ -21,7 +21,7 @@ import {
   dollars,
   runMetadata,
   runPauseLabel,
-  stateLabel,
+  runStateLabel,
 } from "./view-model";
 import { ApprovalPanel, CriticSummary } from "../approvals/approval-panel";
 
@@ -295,7 +295,7 @@ function RunHeading({ detail, review }: { detail: TimelineDetail; review: boolea
               ? "Dry run"
               : detail.run.pauseReason?.startsWith("RECONCILE_REQUIRED")
                 ? "Awaiting reconciliation"
-                : stateLabel(detail.run.state)}
+                : runStateLabel(detail.run)}
           </Badge>
         }
       >

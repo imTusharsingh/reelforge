@@ -69,27 +69,7 @@ export function RunNextStep({
     !halted &&
     effectiveAutonomy === "L1" &&
     detail.steps.some((step) => step.key === state && step.state === "WAITING_APPROVAL");
-  let [title, description]: [string, string] = [...status[state]];
-  if (pauseReason === "PUBLISH_DRY_RUN")
-    [title, description] = [
-      "Publishing was simulated",
-      "Nothing was posted to a connected account.",
-    ];
-  else if (pauseReason === "HUMAN_REJECTED")
-    [title, description] = ["Short rejected", "This Short won’t be published."];
-  else if (halted && !["FAILED", "CANCELED", "PAUSED_BUDGET"].includes(state))
-    [title, description] = [
-      "Run paused",
-      "Read the notice on this page to see what needs attention.",
-    ];
-  else if (waiting)
-    [title, description] = [
-      "Ready for stage approval",
-      editable
-        ? "Approve this stage when you’re ready to continue."
-        : "A workspace editor needs to approve this stage.",
-    ];
-
+  const [title, description] = nextStepCopy(detail, editable, halted, waiting);
   const waitingForDecision = state === "AWAITING_APPROVAL" && pauseReason !== "HUMAN_REJECTED";
   const canWatch = Boolean(finalMedia(detail).video);
   return (
@@ -112,6 +92,36 @@ export function RunNextStep({
       </div>
     </Card>
   );
+}
+
+function nextStepCopy(
+  detail: TimelineDetail,
+  editable: boolean,
+  halted: boolean,
+  waiting: boolean,
+): readonly [string, string] {
+  const { state, pauseReason } = detail.run;
+  const initial: readonly [string, string] =
+    state === "SCHEDULED" && detail.run.publishingSlotReserved === false
+      ? [
+          "Approved, awaiting a slot",
+          "A publishing time has not been reserved. Check Publishing for the schedule.",
+        ]
+      : status[state];
+  if (pauseReason === "PUBLISH_DRY_RUN")
+    return ["Publishing was simulated", "Nothing was posted to a connected account."];
+  if (pauseReason === "HUMAN_REJECTED") return ["Short rejected", "This Short won’t be published."];
+  if (halted && !["FAILED", "CANCELED", "PAUSED_BUDGET"].includes(state))
+    return ["Run paused", "Read the notice on this page to see what needs attention."];
+  if (waiting)
+    return [
+      "Ready for stage approval",
+      editable
+        ? "Approve this stage when you’re ready to continue."
+        : "A workspace editor needs to approve this stage.",
+    ];
+
+  return initial;
 }
 
 function RunPhases({ detail }: { detail: TimelineDetail }): JSX.Element {

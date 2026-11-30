@@ -1,0 +1,191 @@
+import "reflect-metadata";
+import { randomUUID } from "node:crypto";
+import { afterEach, expect, it, vi } from "vitest";
+import { NOT_STOPPED } from "../admin/emergency-stop.types.js";
+import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
+import { AutomationSlots } from "./automation-slots.js";
+import { PublishingAutomation } from "./automation.service.js";
+import type { PublishingService } from "./publishing.service.js";
+import type { Artifact } from "../runs/runs.types.js";
+import { VideoRunPublishingSource } from "./video-run-publishing-source.js";
+
+const fixture = runsFixture();
+afterEach(() => vi.unstubAllEnvs());
+
+async function savedRun(): Promise<{
+  t: Tenant;
+  service: PublishingAutomation;
+  final: Artifact;
+  publishNow: ReturnType<typeof vi.fn>;
+  createScheduledPost: ReturnType<typeof vi.fn>;
+}> {
+  const t = await fixture.tenant();
+  const { run, context, db, artifacts } = t;
+  const { id: runId, workspaceId, channelId, channelBriefId, channelBriefVersion } = run;
+  const final = await artifacts.put(context, "final", Buffer.from("fixture video"), "video/mp4");
+  const manifest = await artifacts.put(
+    context,
+    "manifest",
+    Buffer.from(
+      JSON.stringify({
+        schemaVersion: "1.0",
+        workspaceId,
+        runId,
+        briefId: channelBriefId,
+        briefVersion: channelBriefVersion,
+        durationSeconds: 30,
+        width: 1080,
+        height: 1920,
+        fps: 24,
+        videoCodec: "h264",
+        narrationLanguage: "English",
+        totalCostMinor: 20,
+        videoChecksumSha256: final.checksumSha256,
+        words: [{ text: "hello", start: 0, end: 1 }],
+        promptVersions: [{ fixture: true }],
+        receipts: [
+          {
+            key: "shot-0",
+            providerId: "gemini",
+            providerJobId: "fixture",
+            modelId: "fixture",
+            promptVersion: "1",
+            seconds: 5,
+            costMinor: 20,
+            objectKey: final.objectKey,
+            checksumSha256: final.checksumSha256,
+            mimeType: "video/mp4",
+          },
+        ],
+      }),
+    ),
+    "application/json",
+  );
+  await db.videoRunStep.createMany({
+    data: [
+      { key: "local:assembly", output: { storageArtifacts: [final, manifest] } },
+      {
+        key: "CRITIC",
+        output: {
+          result: {
+            recommendation: "REJECT",
+            summary: "Low score only",
+            gates: {
+              score: false,
+              policy: true,
+              rights: true,
+              technical: true,
+              budget: true,
+              permission: true,
+            },
+          },
+        },
+      },
+      {
+        key: "quality:packaging",
+        output: {
+          result: {
+            packaging: {
+              title: "Verified native Short",
+              description: "Fixture description",
+              tags: ["fixture"],
+              coverFrameTimestampMs: 1000,
+              containsSyntheticMedia: true,
+            },
+          },
+        },
+      },
+    ].map((step) => ({
+      ...step,
+      workspaceId,
+      runId,
+      state: "SUCCEEDED",
+      idempotencyKey: randomUUID(),
+      input: {},
+    })),
+  });
+  await db.budgetEnvelope.create({
+    data: {
+      workspaceId,
+      runId,
+      targetMinor: 600,
+      hardCapMinor: 800,
+      baseEstimateMinor: 100,
+      reshootReserveMinor: 0,
+      spentMinor: 20,
+      reservedMinor: 0,
+      route: "PRIMARY",
+    },
+  });
+  await db.videoRun.update({ where: { id: runId }, data: { state: "AWAITING_APPROVAL" } });
+  await db.socialAccount.create({
+    data: {
+      workspaceId,
+      channelId,
+      platform: "YOUTUBE",
+      remoteAccountId: randomUUID(),
+      displayName: "Test",
+      status: "CONNECTED",
+      health: "HEALTHY",
+    },
+  });
+  const publishNow = vi.fn();
+  const createScheduledPost = vi.fn();
+  const service = new PublishingAutomation(
+    db,
+    t.store,
+    new AutomationSlots(db),
+    { publishNow, createScheduledPost } as unknown as PublishingService,
+    new VideoRunPublishingSource(t.store, t.storage, {
+      check: async (): Promise<typeof NOT_STOPPED> => NOT_STOPPED,
+    }),
+  );
+  return { t, service, final, publishNow, createScheduledPost };
+}
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "hands an approved native render to one dry-run slot without a legacy post or upload",
+  async () => {
+    const { t, service, final, publishNow, createScheduledPost } = await savedRun();
+    const { run, context, db } = t;
+    vi.stubEnv("PUBLISH_DRY_RUN", "true");
+    await expect(service.prepare(context, run.id)).rejects.toThrow("approval");
+    await t.control.approve(context, run.id);
+    vi.stubEnv("PUBLISH_DRY_RUN", "false");
+    await expect(service.prepare(context, run.id)).rejects.toMatchObject({
+      response: { code: "VIDEO_RUN_LIVE_PUBLISHING_UNAVAILABLE" },
+    });
+    expect(await db.v9PublishSlot.count({ where: { runId: run.id } })).toBe(0);
+    vi.stubEnv("PUBLISH_DRY_RUN", "true");
+    await expect(service.prepare(context, run.id)).resolves.toMatchObject({ status: "QUEUED" });
+    await Promise.all([service.dispatch(context, run.id), service.dispatch(context, run.id)]);
+    expect(await db.v9PublishSlot.findMany({ where: { runId: run.id } })).toMatchObject([
+      {
+        status: "DRY_RUN",
+        scheduledPostId: null,
+        package: { source: "video_run", videoChecksumSha256: final.checksumSha256 },
+      },
+    ]);
+    expect(await t.store.get(context, run.id)).toMatchObject({
+      state: "PUBLISHED",
+      pauseReason: "PUBLISH_DRY_RUN",
+    });
+    expect(await db.runEvent.count({ where: { runId: run.id, type: "publish_dry_run" } })).toBe(1);
+    expect(publishNow).not.toHaveBeenCalled();
+    expect(createScheduledPost).not.toHaveBeenCalled();
+  },
+);
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "does not schedule when the saved MP4 is no longer the approved one",
+  async () => {
+    const { t, service, final, publishNow } = await savedRun();
+    const { run, context, db, storage } = t;
+    await t.control.approve(context, run.id);
+    vi.stubEnv("PUBLISH_DRY_RUN", "true");
+    await storage.deleteObject({ workspaceId: context.workspaceId, objectKey: final.objectKey });
+    await expect(service.prepare(context, run.id)).rejects.toThrow();
+    expect(await db.v9PublishSlot.count({ where: { runId: run.id } })).toBe(0);
+    expect(publishNow).not.toHaveBeenCalled();
+  },
+);

@@ -19,7 +19,7 @@ import {
   needsAttention,
   pauseLabel,
   runMetadata,
-  stateLabel,
+  runStateLabel,
 } from "./view-model";
 
 export function RunList({ inbox = false }: { inbox?: boolean }): JSX.Element {
@@ -270,7 +270,7 @@ function RunTile({
           <strong data-tour-anchor={inbox ? "review-item" : undefined}>{title}</strong>
           <span className="rf-cluster">
             <Badge tone={runBadgeTone(run)}>
-              {run.pauseReason === "PUBLISH_DRY_RUN" ? "Dry run" : stateLabel(run.state)}
+              {run.pauseReason === "PUBLISH_DRY_RUN" ? "Dry run" : runStateLabel(run)}
             </Badge>
             <span>
               {detail?.envelope

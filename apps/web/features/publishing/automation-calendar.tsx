@@ -41,7 +41,11 @@ function Schedule({ workspaceId }: { workspaceId: string }): JSX.Element {
       {!slots && !error && <Skeleton label="Loading publishing schedule…" />}
       {slots?.length === 0 && (
         <EmptyState title="No automatic publishing slots yet">
-          <p>Approved Shorts appear here when a publishing slot is reserved.</p>
+          <p>
+            Approval alone does not reserve a time. Check the YouTube connection, saved cadence, and
+            publishing settings.
+          </p>
+          <StudioLink href="/publishing/accounts">Check YouTube connection</StudioLink>
           <StudioLink href="/approvals">Open review queue</StudioLink>
         </EmptyState>
       )}

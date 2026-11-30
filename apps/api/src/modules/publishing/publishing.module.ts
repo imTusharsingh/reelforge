@@ -1,3 +1,4 @@
+import { VideoRunPublishingSource } from "./video-run-publishing-source.js";
 import { AutomationPolicy } from "./automation-policy.js";
 import { AutomationSlots } from "./automation-slots.js";
 import { PublishingAutomation } from "./automation.service.js";
@@ -33,6 +34,7 @@ import { PublishingSessionVault } from "./publishing-session-vault.js";
     PublishingService,
     RunsStore,
     AutomationSlots,
+    VideoRunPublishingSource,
     PublishingAutomation,
     AutomationPolicy,
     { provide: "V9_PUBLISHING", useExisting: PublishingAutomation },

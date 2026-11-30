@@ -116,7 +116,11 @@ function PackagedMetadata({ slot }: { slot: AutoSlotView }): JSX.Element {
         value={slot.package.description}
       />
       <p>Tags: {slot.package.tags.join(", ")}</p>
-      <p>AI disclosure: always on · Private until the scheduled slot.</p>
+      <p>
+        {slot.status === "DRY_RUN"
+          ? "Simulated only. Nothing was uploaded or published."
+          : "AI disclosure: always on · Private until the scheduled slot."}
+      </p>
       {slot.scheduledPostId && (
         <StudioLink href={`/publishing/posts/${slot.scheduledPostId}`}>
           Open saved post and reconciliation
