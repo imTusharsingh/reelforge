@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, type JSX } from "react";
+import { useCallback, useMemo, useState, type JSX } from "react";
 import { Alert, Badge, Button, Card } from "../../../components/ui/primitives";
 import { EmptyState, Skeleton } from "../../../components/ui/studio";
 import { useResource } from "../../../components/ui/use-resource";
@@ -11,7 +11,7 @@ import { runClient } from "../../../features/timeline/client";
 import { stateLabel } from "../../../features/timeline/view-model";
 import { RunUsageMetrics, UsageMetric } from "../../../features/timeline/run-cost";
 
-import { loadRunUsagePage, type RunUsageRow } from "../../../features/timeline/usage-page-data";
+import { runUsageLoader, type RunUsageRow } from "../../../features/timeline/usage-page-data";
 
 export default function UsagePage(): JSX.Element {
   const workspace = useActiveWorkspace();
@@ -20,7 +20,7 @@ export default function UsagePage(): JSX.Element {
 
 function WorkspaceUsage({ workspaceId }: { workspaceId: string }): JSX.Element {
   const [page, setPage] = useState(1);
-  const load = useCallback(() => loadRunUsagePage(workspaceId, page), [workspaceId, page]);
+  const load = useMemo(() => runUsageLoader(workspaceId, page), [workspaceId, page]);
   const { data, error, loading, retry } = useResource(load);
   return (
     <section className="rf-stack">

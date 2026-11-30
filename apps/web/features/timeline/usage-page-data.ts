@@ -43,7 +43,7 @@ function row(value: unknown): RunUsageRow {
   };
 }
 
-export async function loadRunUsagePage(workspaceId: string, page: number): Promise<UsagePage> {
+async function loadRunUsagePage(workspaceId: string, page: number): Promise<UsagePage> {
   const data = record(
     await runRequest(`workspaces/${workspaceId}/usage/runs?page=${page}`, workspaceId),
   );
@@ -54,4 +54,13 @@ export async function loadRunUsagePage(workspaceId: string, page: number): Promi
     total: integer(data.total),
     runs: data.runs.map(row),
   };
+}
+
+// Share only in-flight reads for the same mounted workspace/page, including an effect replay.
+export function runUsageLoader(workspaceId: string, page: number): () => Promise<UsagePage> {
+  let pending: Promise<UsagePage> | undefined;
+  return () =>
+    (pending ??= loadRunUsagePage(workspaceId, page).finally(() => {
+      pending = undefined;
+    }));
 }

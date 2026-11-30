@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, StrictMode, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import UsagePage from "../../app/runs/usage/page";
@@ -109,4 +109,11 @@ it("requests only the selected page, retries failures and displays a recorded ze
   expect(
     fetcher.mock.calls.map(([url]) => url).filter((url) => url.includes("/usage/runs?")),
   ).toHaveLength(3);
+});
+
+it("shares the in-flight page request when React replays effects", async () => {
+  const fetcher = usageFetch(null);
+  await act(async () => root.render(createElement(StrictMode, null, createElement(UsagePage))));
+  expect(host.textContent).toContain("Why the Moon changes shape");
+  expect(fetcher.mock.calls.filter(([url]) => url.includes("/usage/runs?"))).toHaveLength(1);
 });
