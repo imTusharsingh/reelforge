@@ -63,21 +63,10 @@ export class RunCritic {
     await this.verifyRights(context, evidence);
     const history = await this.history(context, run);
     const redo: string[] = [];
-    const reedit = { requested: false };
-    const result = await this.review(
-      context,
-      run,
-      brief,
-      attempt,
-      evidence,
-      budget,
-      history,
-      redo,
-      reedit,
-    );
+    const result = await this.review(context, run, brief, attempt, evidence, budget, history, redo);
     const currentBudget = await db.budgetEnvelope.findFirstOrThrow({ where: { runId: run.id } });
     return {
-      ...this.report(result, currentBudget, redo, reedit.requested),
+      ...this.report(result, currentBudget, redo),
       novelty: { title: evidence.plan.script.hook, angle: evidence.plan.script.payoff },
     };
   }
@@ -167,7 +156,6 @@ export class RunCritic {
     budget: Budget,
     history: { title: string; angle: string }[],
     redo: string[],
-    reedit: { requested: boolean },
   ): Promise<Review> {
     const remainingCents = Math.max(
       0,
@@ -178,6 +166,7 @@ export class RunCritic {
     return this.quality.reviewRun(
       {
         clips: evidence.clips,
+        ...(evidence.pacingFailure && { pacingFailure: evidence.pacingFailure }),
         brief: {
           requiredTerms: [],
           bannedTerms: [...brief.guardrails.bannedTopics, ...brief.guardrails.topicsToAvoid],
@@ -193,9 +182,6 @@ export class RunCritic {
           remainingCents,
           reshoot: async (id) => {
             redo.push(id);
-          },
-          reedit: async () => {
-            reedit.requested = true;
           },
         },
         package: this.packageInput(brief, evidence),
@@ -232,7 +218,6 @@ export class RunCritic {
     result: Review,
     budget: Budget,
     redo: string[],
-    reedit: boolean,
   ): {
     criticPassed: boolean;
     report: {
@@ -242,13 +227,16 @@ export class RunCritic {
     };
     packaging: Review["packaging"];
     details: Review["details"];
-    redo: { shots: string[]; reedit: boolean };
+    redo: { shots: string[] };
   } {
+    const { details } = result;
+    const rubric = details.rubric;
     const gates = {
-      policy: result.details.rubric.policy >= 5 && result.details.rubric.briefFit >= 5,
+      policy: rubric !== null && rubric.policy >= 5 && rubric.briefFit >= 5,
       rights: true,
       technical:
-        result.details.rubric.captionSync >= 5 &&
+        rubric !== null &&
+        rubric.captionSync >= 5 &&
         result.details.hardGates.every((gate) => gate.passed),
       budget: envelopeRoom(budget, 0),
       permission: true,
@@ -259,12 +247,15 @@ export class RunCritic {
       criticPassed,
       report: {
         recommendation: criticPassed ? "APPROVE" : "REJECT",
-        summary: `Critic score ${result.details.score}/10; novelty ${result.noveltyScore}/10`,
+        summary:
+          "localFailures" in details
+            ? `Local review failed: ${details.localFailures.join("; ")}`
+            : `Critic score ${details.score}/10; novelty ${result.noveltyScore}/10`,
         gates,
       },
       packaging: result.packaging,
       details: result.details,
-      redo: { shots: redo, reedit },
+      redo: { shots: redo },
     };
   }
 }

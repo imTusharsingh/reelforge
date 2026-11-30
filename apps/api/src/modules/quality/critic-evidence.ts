@@ -1,5 +1,10 @@
 import { Injectable } from "@nestjs/common";
-import { AlignedWordSchema, AssemblyManifestSchema, type ChannelBrief } from "@reelforge/contracts";
+import {
+  AlignedWordSchema,
+  AssemblyManifestSchema,
+  type AlignedWord,
+  type ChannelBrief,
+} from "@reelforge/contracts";
 import { z } from "zod";
 import type { Context, Run } from "../runs/runs.types.js";
 import { MediaAssembly } from "../composition/media-assembly.js";
@@ -27,6 +32,7 @@ export class CriticEvidence {
     clips: CriticClip[];
     final: Buffer;
     plan: Plan;
+    pacingFailure?: string;
   }> {
     const artifacts = await this.assembly.artifacts(context, run);
     const final = artifacts.find(
@@ -67,7 +73,13 @@ export class CriticEvidence {
       throw new Error("Alignment manifest mismatch");
     // V5 burns the captions in and currently persists only word alignment.
     const drift = captionsBytes ? captionDriftMs(words, captionsBytes.toString("utf8")) : null;
-    return { clips: await this.clips(context, manifest, plan, drift), final: finalBytes, plan };
+    const pacingFailure = narrationPacingFailure(brief.formatKey, manifest.durationSeconds, words);
+    return {
+      clips: await this.clips(context, manifest, plan, drift),
+      final: finalBytes,
+      plan,
+      ...(pacingFailure && { pacingFailure }),
+    };
   }
   private async clips(
     context: Context,
@@ -91,4 +103,17 @@ export class CriticEvidence {
       }),
     );
   }
+}
+
+// A standard explainer aims for 1–2 seconds of outro. Allow up to four seconds
+// before rejecting to leave room for natural pauses and alignment uncertainty.
+export function narrationPacingFailure(
+  format: ChannelBrief["formatKey"],
+  duration: number,
+  words: readonly AlignedWord[],
+): string | undefined {
+  if (format !== "explainer") return;
+  const end = words.at(-1)?.end;
+  if (end !== undefined && duration - end > 4)
+    return `Narration ends at ${end.toFixed(1)}s in a ${duration.toFixed(1)}s Short. Shorten the outro or revise the narration before review.`;
 }

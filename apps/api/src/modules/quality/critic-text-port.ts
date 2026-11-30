@@ -46,14 +46,14 @@ type CriticDependencies = {
   attempt: number;
 };
 
-async function drainEarlierReviews(
+export async function drainCriticReviews(
   { access, accounts, context, run }: CriticDependencies,
-  key: string,
+  exceptKey?: string,
 ): Promise<void> {
   const steps = await access.runs.store.scoped(context).videoRunStep.findMany({
     where: {
       runId: run.id,
-      key: { startsWith: "media:text:critic:", not: key },
+      key: { startsWith: "media:text:critic:", ...(exceptKey && { not: exceptKey }) },
       state: { in: ["RUNNING", "WAITING_EXTERNAL"] },
     },
   });
@@ -78,7 +78,7 @@ export function criticTextPort(deps: CriticDependencies): TextPort {
       const key = `media:text:critic:${attempt}`;
       const fingerprint = inputFingerprint(spec);
       const db = access.runs.store.scoped(context);
-      if (attempt > 1) await drainEarlierReviews(deps, key);
+      if (attempt > 1) await drainCriticReviews(deps, key);
       const previous = await db.videoRunStep.findFirst({
         where: { runId: run.id, key },
         orderBy: { attempt: "desc" },

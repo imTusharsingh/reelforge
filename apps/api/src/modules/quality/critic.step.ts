@@ -93,9 +93,9 @@ export class CriticStep implements StepHandler {
     db: ReturnType<RunsService["store"]["scoped"]>,
     attempts: Step[],
     requests: Awaited<ReturnType<typeof shotReshoots>>,
-    redo: { shots: string[]; reedit: boolean },
+    redo: { shots: string[] },
   ): Promise<void> {
-    if (!redo.shots.length && !redo.reedit) return;
+    if (!redo.shots.length) return;
     const budget = await db.budgetEnvelope.findFirstOrThrow({ where: { runId: run.id } });
     const control = this.modules.get(RunsControl, { strict: false });
     for (const shot of redo.shots) {
@@ -112,14 +112,6 @@ export class CriticStep implements StepHandler {
         continue;
       await control.reshoot(context, run.id, ordinal, previous.id);
       throw new ConflictException("Critic deferred while V3 processes the reshoot");
-    }
-    if (
-      redo.reedit &&
-      !attempts.some((item) => item.key === "REEDIT") &&
-      envelopeRoom(budget, criticReservationCents())
-    ) {
-      await control.reedit(context, run.id);
-      throw new ConflictException("Critic deferred while V3 processes the re-edit");
     }
   }
 
