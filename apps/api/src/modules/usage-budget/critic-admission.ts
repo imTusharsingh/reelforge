@@ -5,7 +5,7 @@ import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import type { Run, Scoped, Step, Transaction } from "../runs/runs.types.js";
 import { readAdmissions, canRollback } from "./run-admission-state.js";
 
-export const criticPrefix = "media:text:critic:";
+const criticPrefix = "media:text:critic:";
 
 /** Only gate new paid work; accepted critic receipts may still be collected and settled. */
 export function assertCriticAdmissionOpen(run: Run, key: string): void {

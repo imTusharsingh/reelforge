@@ -4,12 +4,12 @@ import { extractLegacyObservations } from "./legacy-text-import-observations.js"
 import { ADMISSION_ORDERING } from "./run-admission-state.js";
 import { legacyObject } from "./legacy-text-import-fields.js";
 
-export const legacyPrepared = "VIDEO_RUN_TEXT_PREPARED";
-export const legacyProtocol = "sync-text-advisory-v2";
+const legacyPrepared = "VIDEO_RUN_TEXT_PREPARED";
+const legacyProtocol = "sync-text-advisory-v2";
 const liveMarkers = new Set(["VIDEO_RUN_DISPATCHING", "VIDEO_RUN_OUTCOME_UNKNOWN"]);
 const maxMinor = 2_147_483_647n;
 
-export type LegacyTextEvent = {
+type LegacyTextEvent = {
   kind: string;
   eventKey: string;
   nonce: string | null;

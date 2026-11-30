@@ -4,9 +4,7 @@ import { transitionLocked } from "./runs.store.js";
 import { audioOwnerHold, setSubmissionHold } from "./run-audio.js";
 import { terminalRenderFailure } from "./run-render-stage.js";
 import { MissingVideoPricing } from "../scene-media/media-prices.js";
-import { releaseSteps } from "./run-close-steps.js";
 import { correctionHold, pendingCorrectionWhere } from "../usage-budget/run-pending-receipt.js";
-import { criticPrefix } from "../usage-budget/critic-admission.js";
 import { QualityRubricSchema, type ShotSpec } from "@reelforge/contracts";
 import {
   canRollback,
@@ -307,25 +305,6 @@ export async function failSettledGeneration(
   });
   return state;
 }
-/** A terminal critic may race a legacy replacement. Fence every unsubmitted child under the run lock. */
-async function closeUnsubmittedShots(db: Scoped, tx: Transaction, run: Run): Promise<void> {
-  const steps = await db.videoRunStep.findMany({
-    where: { ...unsettledShots(run.id), providerJobId: null },
-  });
-  const claims = await readAdmissions(db, tx, run.workspaceId, steps);
-  const safe = claims.filter(
-    (claim) => canRollback(claim) || claim.evidence === "released-nondispatch",
-  );
-  await releaseSteps(
-    run.workspaceId,
-    db,
-    tx,
-    run.id,
-    safe.map(({ step }) => step),
-    "CRITIC_REJECTED",
-  );
-}
-
 export const referenceMediaPrefix = "media:reference:";
 
 /** A failed run may settle admitted receipts, but must not start another provider job. */
@@ -363,68 +342,4 @@ export async function collectibleFailedSteps(
         (step.state === "RUNNING" ? !!jobIdFromAdmission(claim) : !!step.providerJobId),
     )
     .map(({ step }) => step);
-}
-
-export async function failRunIfSettled(
-  db: Scoped,
-  tx: Transaction,
-  run: Run,
-  step: Step,
-  error: { code: string; message: string },
-): Promise<void> {
-  if (step.key.startsWith(criticPrefix) && run.state !== "CANCELED")
-    await closeUnsubmittedShots(db, tx, run);
-  const pauseReason = await clearResolvedSubmissionHold(db, tx, run, step.id);
-  if (step.key.startsWith("shot-")) {
-    await failSettledGeneration(db, { ...run, pauseReason });
-  } else if (step.key.startsWith(criticPrefix) && run.state !== "CANCELED") {
-    const openShot = await db.videoRunStep.findFirst({
-      where: {
-        runId: run.id,
-        key: { startsWith: "shot-" },
-        state: { in: ["RUNNING", "WAITING_EXTERNAL"] },
-      },
-    });
-    if (openShot || ["GENERATING", "PAUSED_BUDGET"].includes(run.state)) {
-      // Older workers could dispatch a critic after a reshoot was accepted.
-      await db.videoRunStep.updateMany({
-        where: { runId: run.id, key: "CRITIC", state: "RUNNING" },
-        data: { state: "FAILED", finishedAt: new Date(), error },
-      });
-      if (run.state === "CRITIC")
-        await db.videoRun.updateMany({ where: { id: run.id }, data: { state: "GENERATING" } });
-      await failSettledGeneration(db, {
-        ...run,
-        state: run.state === "CRITIC" ? "GENERATING" : run.state,
-        pauseReason,
-      });
-      return;
-    }
-    await failTextStage(db, run, error);
-  } else if (step.key.startsWith("media:text:") && run.state !== "CANCELED") {
-    await failTextStage(db, run, error);
-  }
-}
-
-async function failTextStage(
-  db: Scoped,
-  run: Run,
-  error: { code: string; message: string },
-): Promise<void> {
-  await db.videoRunStep.updateMany({
-    where: {
-      runId: run.id,
-      key: { in: [run.state, PLANNING_MANIFEST_KEY] },
-      state: "RUNNING",
-    },
-    data: { state: "FAILED", finishedAt: new Date(), error },
-  });
-  await db.videoRun.updateMany({
-    where: { id: run.id },
-    data: {
-      state: "FAILED",
-      pauseReason: error.code,
-      ...(run.effectiveAutonomy === "L3" ? { effectiveAutonomy: "L2" } : {}),
-    },
-  });
 }

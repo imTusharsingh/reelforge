@@ -5,7 +5,15 @@
       "entry": ["scripts/*.mjs", "e2e/**/*.ts", "*.config.{ts,js,mjs}"],
       "project": ["scripts/*.mjs", "e2e/**/*.ts", "*.config.{ts,js,mjs}"]
     },
-    "apps/api": { "entry": ["src/main.ts", "src/**/*.test.ts"], "project": ["src/**/*.ts"] },
+    "apps/api": {
+      "entry": [
+        "src/main.ts",
+        "src/modules/usage-budget/legacy-text-import.cli.ts",
+        "src/modules/usage-budget/text-attempt-ops.cli.ts",
+        "src/**/*.test.ts"
+      ],
+      "project": ["src/**/*.ts"]
+    },
     "apps/worker": { "entry": ["src/main.ts", "src/**/*.test.ts"], "project": ["src/**/*.ts"] },
     "apps/web": {
       "entry": [

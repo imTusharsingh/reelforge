@@ -68,7 +68,7 @@ export async function rollbackAdmission(
   if (result.value) throw new SubmissionOutcomeUnknown(result.value);
 }
 
-export async function releaseAdmission(
+async function releaseAdmission(
   db: Scoped,
   tx: Transaction,
   usage: Pick<UsageBudgetService, "release">,

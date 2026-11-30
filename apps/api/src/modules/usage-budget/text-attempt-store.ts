@@ -46,7 +46,7 @@ export type TextEvidenceKind =
   | "QUARANTINED"
   | "CREDIT";
 
-export type TextAttemptPhase =
+type TextAttemptPhase =
   | "PREPARED"
   | "ARMED"
   | "SENT"

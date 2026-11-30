@@ -14,7 +14,7 @@ const legacyTarget = liveTarget.extend({
   armNonce: z.templateLiteral(["legacy:", z.uuid()]),
   incarnation: z.literal(drainedLegacyIncarnation),
 });
-export const textAttemptOpsTarget = z.union([liveTarget, legacyTarget]);
+const textAttemptOpsTarget = z.union([liveTarget, legacyTarget]);
 export type TextAttemptOpsTarget = z.infer<typeof textAttemptOpsTarget>;
 
 const audit = {
