@@ -5,18 +5,18 @@ import { Alert, Badge, Button } from "../../components/ui/primitives";
 import { Modal } from "../../components/ui/studio";
 import { ensureCsrfToken } from "../../lib/csrf";
 import type { SetupPorts } from "./client";
+import styles from "./provider-settings.module.css";
 
 const providers = {
   gemini: {
     name: "Google Gemini",
     route: "Primary provider",
-    detail: "ReelForge uses Gemini for planning and as the first choice for video.",
+    detail: "Required for Shorts. Runs planning, images, primary video, narration, and music.",
   },
   xai: {
     name: "xAI",
     route: "Video fallback",
-    detail:
-      "ReelForge can use xAI when the primary video route is unavailable and the run permits a fallback.",
+    detail: "Optional. Grok can generate video when Gemini is unavailable and fallback is allowed.",
   },
 } as const;
 
@@ -92,11 +92,8 @@ export function ProviderKeyForm(props: KeyFormProps): JSX.Element {
   const state = useKeyForm({ ...props, configured: saved });
   const info = providers[provider];
   return (
-    <section
-      className="rf-panel rf-stack rf-provider-card"
-      aria-labelledby={`provider-${provider}`}
-    >
-      <header className="rf-toolbar">
+    <section className={styles.keyCard} aria-labelledby={`provider-${provider}`}>
+      <header className={styles.cardHeader}>
         <div>
           <p className="rf-eyebrow">{info.route}</p>
           <h3 id={`provider-${provider}`}>{info.name}</h3>
@@ -113,7 +110,7 @@ export function ProviderKeyForm(props: KeyFormProps): JSX.Element {
           </Badge>
         </div>
       </header>
-      <p>{info.detail}</p>
+      <p className={styles.description}>{info.detail}</p>
       {unreadable && (
         <Alert tone="warning" title="ReelForge can’t decrypt this key">
           Restore the original workspace key vault configuration or save a replacement for new work.
@@ -153,6 +150,7 @@ function EditableKey({
             className="rf-input"
             type={visible ? "text" : "password"}
             autoComplete="off"
+            aria-describedby={configured ? `key-${provider}-hint` : undefined}
             autoCapitalize="off"
             spellCheck={false}
             placeholder={configured ? "••••••••••••  Saved key" : "Paste API key"}
@@ -161,11 +159,11 @@ function EditableKey({
           />
         </div>
         {configured && (
-          <p className="rf-field-hint">
-            Paste a new key to replace the saved one. Show key only reveals what you type.
+          <p className="rf-field-hint" id={`key-${provider}-hint`}>
+            Show key only reveals what you type, never the saved key.
           </p>
         )}
-        <div className="rf-actions">
+        <div className={styles.actions}>
           <Button
             type="button"
             tone="secondary"

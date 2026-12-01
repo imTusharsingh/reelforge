@@ -4,6 +4,7 @@ import { Alert, Button, Panel, SelectField, StateMessage } from "../../component
 import { useResource } from "../../components/ui/use-resource";
 import { ensureCsrfToken } from "../../lib/csrf";
 import { BriefClient } from "./client";
+import styles from "./provider-settings.module.css";
 import {
   matchesModels,
   modelPurposes,
@@ -32,11 +33,14 @@ export function ProviderModelSettings({
   const { data, loading, error, retry } = useResource(load);
   return (
     <Panel aria-labelledby="provider-models-heading">
-      <h2 id="provider-models-heading">Provider models</h2>
-      <p>
-        Choose which models this workspace uses for new runs. Queued and in-progress runs keep their
-        original models. Only validated models appear here; some tasks currently have just one
-        option.
+      <header className={styles.header}>
+        <div>
+          <h2 id="provider-models-heading">Provider models</h2>
+          <p>Choose models for new runs. Queued and in-progress runs keep their original models.</p>
+        </div>
+      </header>
+      <p className="rf-field-hint">
+        Only validated models are listed. Some tasks have just one option.
       </p>
       {!editable && <p className="rf-muted">Only workspace owners can change these models.</p>}
       {loading && <StateMessage kind="loading" description="Loading provider models…" />}
@@ -163,13 +167,13 @@ function ModelForm({
     return (
       <div className="rf-form">
         {warning}
-        {fields}
+        <div className={styles.modelGrid}>{fields}</div>
       </div>
     );
   return (
     <form className="rf-form" onSubmit={state.save}>
       {warning}
-      {fields}
+      <div className={styles.modelGrid}>{fields}</div>
       <ModelActions state={state} />
     </form>
   );
