@@ -5,10 +5,16 @@ import { useActiveWorkspace } from "../../components/studio-workspace-context";
 import { useNotify } from "../../components/ui/notifications";
 import { Alert, Badge, Button, Field, Panel, SelectField } from "../../components/ui/primitives";
 import { isEditableRole, type PlatformAvailability } from "./model";
-import { YouTubeAccountCard } from "./youtube-account-card";
+import {
+  AccountRefreshNotice,
+  YouTubeAccountCard,
+  type AccountAction,
+} from "./youtube-account-card";
 import styles from "./youtube-connection.module.css";
 import { usePublishingClient } from "./session";
 import { useAccountLists } from "./use-account-lists";
+
+type ActiveAction = "connect" | "reconcile" | "retry-list" | `${AccountAction}:${string}`;
 
 export function Accounts(): JSX.Element {
   const workspace = useActiveWorkspace();
@@ -20,7 +26,8 @@ export function Accounts(): JSX.Element {
   const platform = available.find((item) => item.platform === "YOUTUBE");
   const [remoteAccountId, setRemoteAccountId] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [active, setActive] = useState<ActiveAction | null>(null);
+  const busy = active !== null;
   const { state: initialLoad, retry: retryInitialLoad } = useInitialAccountLoad(load);
   const [notice, setNotice] = useState("");
   const [refreshNotice, setRefreshNotice] = useState("");
@@ -29,7 +36,7 @@ export function Accounts(): JSX.Element {
   const locked = busy || pending.length > 0;
   const reconcile = async (): Promise<void> => {
     if (busy) return;
-    setBusy(true);
+    setActive("reconcile");
     setError("");
     try {
       replaceAccounts(await api.reconcileAccounts());
@@ -37,7 +44,7 @@ export function Accounts(): JSX.Element {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to refresh accounts.");
     } finally {
-      setBusy(false);
+      setActive(null);
     }
   };
   const acknowledge = (): void => {
@@ -53,12 +60,13 @@ export function Accounts(): JSX.Element {
   useConnectFeedback(notify, setNotice);
 
   const act = async <T,>(
+    action: ActiveAction,
     operation: () => Promise<T>,
     success: string,
     onCompleted?: (result: T) => void,
   ): Promise<void> => {
     if (!editable || locked) return;
-    setBusy(true);
+    setActive(action);
     setError("");
     setNotice("");
     setRefreshNotice("");
@@ -81,14 +89,14 @@ export function Accounts(): JSX.Element {
       onCompleted?.(result);
       await refreshLists(success);
     } finally {
-      setBusy(false);
+      setActive(null);
     }
   };
 
   const refreshLists = async (completed: string, retry = false): Promise<void> => {
     if (retry) {
       if (busy) return;
-      setBusy(true);
+      setActive("retry-list");
     }
     try {
       await load();
@@ -97,7 +105,7 @@ export function Accounts(): JSX.Element {
     } catch {
       setRefreshNotice(completed);
     } finally {
-      if (retry) setBusy(false);
+      if (retry) setActive(null);
     }
   };
 
@@ -105,13 +113,14 @@ export function Accounts(): JSX.Element {
     targetChannel: string,
     targetPlatform: string,
     accountId: string,
+    action: ActiveAction = "connect",
   ): Promise<void> => {
     if (!editable || locked || !targetChannel || !accountId) return;
     if (!available.some((item) => item.platform === targetPlatform && item.connectable)) {
       setError("Connection is unavailable for this platform.");
       return;
     }
-    setBusy(true);
+    setActive(action);
     setError("");
     setNotice("");
     try {
@@ -121,7 +130,7 @@ export function Accounts(): JSX.Element {
       setError(cause instanceof Error ? cause.message : "Connection failed.");
       setPending(api.pendingAccountScopes());
       setInspected(false);
-      setBusy(false);
+      setActive(null);
     }
   };
 
@@ -136,6 +145,7 @@ export function Accounts(): JSX.Element {
         <AccountRefreshNotice
           completed={refreshNotice}
           busy={busy}
+          refreshing={active === "retry-list"}
           retry={() => void refreshLists(refreshNotice, true)}
         />
       )}
@@ -148,7 +158,12 @@ export function Accounts(): JSX.Element {
         <Alert tone="warning" title="Previous account action may still be pending">
           Refresh and inspect the saved account status before another action.
           <div className="rf-action-row">
-            <Button disabled={busy} onClick={() => void reconcile()}>
+            <Button
+              disabled={busy}
+              loading={active === "reconcile"}
+              loadingLabel="Refreshing accounts…"
+              onClick={() => void reconcile()}
+            >
               Refresh accounts
             </Button>
             <Button disabled={busy || !inspected} onClick={acknowledge}>
@@ -184,15 +199,31 @@ export function Accounts(): JSX.Element {
                 {...(editable && {
                   actions: {
                     locked,
+                    isPending: (action: AccountAction): boolean =>
+                      active === `${action}:${account.id}`,
                     canReconnect: Boolean(platform?.connectable),
                     check: () =>
-                      void act(() => api.checkAccountHealth(account.id), "Connection checked."),
+                      void act(
+                        `check:${account.id}`,
+                        () => api.checkAccountHealth(account.id),
+                        "Connection checked.",
+                      ),
                     refresh: () =>
-                      void act(() => api.refreshAccount(account.id), "Channel details refreshed."),
+                      void act(
+                        `refresh:${account.id}`,
+                        () => api.refreshAccount(account.id),
+                        "Channel details refreshed.",
+                      ),
                     reconnect: () =>
-                      void connect(account.channelId, account.platform, account.remoteAccountId),
+                      void connect(
+                        account.channelId,
+                        account.platform,
+                        account.remoteAccountId,
+                        `reconnect:${account.id}`,
+                      ),
                     disconnect: () =>
                       void act(
+                        `disconnect:${account.id}`,
                         () => api.revokeAccount(account.id),
                         "Account disconnected.",
                         hideRevoked,
@@ -248,7 +279,8 @@ export function Accounts(): JSX.Element {
                 <Button
                   type="submit"
                   disabled={locked || !channel || !remoteAccountId.trim() || !platform?.connectable}
-                  loading={busy}
+                  loading={active === "connect"}
+                  loadingLabel="Opening YouTube…"
                 >
                   Continue to YouTube
                 </Button>
@@ -357,25 +389,4 @@ function useConnectFeedback(
     else if (params.has("connected"))
       notify({ tone: "success", title: "YouTube account connected." });
   }, [notify, setNotice]);
-}
-
-function AccountRefreshNotice({
-  completed,
-  busy,
-  retry,
-}: {
-  completed: string;
-  busy: boolean;
-  retry: () => void;
-}): JSX.Element {
-  return (
-    <Alert tone="warning" title={completed}>
-      Account lists could not be refreshed. Retry the refresh without repeating the action.
-      <div className="rf-action-row">
-        <Button tone="secondary" disabled={busy} onClick={retry}>
-          Retry list refresh
-        </Button>
-      </div>
-    </Alert>
-  );
 }

@@ -2,12 +2,15 @@
 
 import { useRef, type JSX, type RefObject } from "react";
 import { Icon } from "../../components/ui/icon";
-import { Badge, Button } from "../../components/ui/primitives";
+import { Alert, Badge, Button } from "../../components/ui/primitives";
 import { Modal } from "../../components/ui/studio";
 import type { SocialAccount } from "./model";
 import styles from "./youtube-connection.module.css";
 
+export type AccountAction = "check" | "refresh" | "reconnect" | "disconnect";
+
 type AccountActions = {
+  isPending: (action: AccountAction) => boolean;
   locked: boolean;
   canReconnect: boolean;
   check: () => void;
@@ -86,16 +89,30 @@ function ConnectionActions({
 }): JSX.Element {
   return (
     <div className="rf-action-row">
-      {reconnectFirst ? (
-        <Button disabled={actions.locked || !actions.canReconnect} onClick={actions.reconnect}>
-          Reconnect YouTube
-        </Button>
-      ) : (
-        <Button tone="secondary" disabled={actions.locked} onClick={actions.check}>
-          Check connection
-        </Button>
-      )}
+      <ConnectionButton actions={actions} reconnect={reconnectFirst} primary />
     </div>
+  );
+}
+
+function ConnectionButton({
+  actions,
+  reconnect,
+  primary = false,
+}: {
+  actions: AccountActions;
+  reconnect: boolean;
+  primary?: boolean;
+}): JSX.Element {
+  return (
+    <Button
+      tone={reconnect && primary ? "primary" : "secondary"}
+      disabled={actions.locked || (reconnect && !actions.canReconnect)}
+      loading={actions.isPending(reconnect ? "reconnect" : "check")}
+      loadingLabel={reconnect ? "Opening YouTube…" : "Checking connection…"}
+      onClick={reconnect ? actions.reconnect : actions.check}
+    >
+      {reconnect ? "Reconnect YouTube" : "Check connection"}
+    </Button>
   );
 }
 
@@ -118,25 +135,21 @@ function ConnectionDetails({
         </p>
         {actions && (
           <div className="rf-action-row">
-            <Button tone="secondary" disabled={actions.locked} onClick={actions.refresh}>
+            <Button
+              tone="secondary"
+              disabled={actions.locked}
+              loading={actions.isPending("refresh")}
+              loadingLabel="Refreshing channel details…"
+              onClick={actions.refresh}
+            >
               Refresh channel details
             </Button>
-            {reconnectFirst ? (
-              <Button tone="secondary" disabled={actions.locked} onClick={actions.check}>
-                Check connection
-              </Button>
-            ) : (
-              <Button
-                tone="secondary"
-                disabled={actions.locked || !actions.canReconnect}
-                onClick={actions.reconnect}
-              >
-                Reconnect YouTube
-              </Button>
-            )}
+            <ConnectionButton actions={actions} reconnect={!reconnectFirst} />
             <Button
               tone="danger"
               disabled={actions.locked}
+              loading={actions.isPending("disconnect")}
+              loadingLabel="Disconnecting…"
               onClick={() => dialog.current?.showModal()}
             >
               Disconnect
@@ -183,5 +196,34 @@ function DisconnectConfirmation({
         </Button>
       </div>
     </Modal>
+  );
+}
+
+export function AccountRefreshNotice({
+  completed,
+  busy,
+  refreshing,
+  retry,
+}: {
+  completed: string;
+  busy: boolean;
+  refreshing: boolean;
+  retry: () => void;
+}): JSX.Element {
+  return (
+    <Alert tone="warning" title={completed}>
+      Account lists could not be refreshed. Retry the refresh without repeating the action.
+      <div className="rf-action-row">
+        <Button
+          tone="secondary"
+          disabled={busy}
+          loading={refreshing}
+          loadingLabel="Refreshing account lists…"
+          onClick={retry}
+        >
+          Retry list refresh
+        </Button>
+      </div>
+    </Alert>
   );
 }

@@ -265,3 +265,47 @@ it("makes an expired OAuth return actionable without printing its raw code", asy
     window.history.replaceState(null, "", previous);
   }
 });
+
+it.each([
+  ["Check connection", "health", "Checking connection…"],
+  ["Refresh channel details", "refresh", "Refreshing channel details…"],
+])("shows progress only on the clicked card action: %s", async (label, operation, progress) => {
+  const request = Promise.withResolvers<Response>();
+  const second = {
+    ...accounts[0]!,
+    id: "20000000-0000-4000-8000-000000000099",
+    remoteAccountId: "second-fixture-account",
+    displayName: "Second channel",
+  };
+  const fetcher = vi.fn(async (url: string): Promise<Response> => {
+    if (url.endsWith(`/social-accounts/${accountId}/${operation}`)) return request.promise;
+    if (url.endsWith("/social-accounts")) return Response.json([...accounts, second]);
+    if (url.endsWith("/publishing/platforms"))
+      return Response.json([
+        { platform: "YOUTUBE", connectable: true, publishable: false, reasonCode: null },
+      ]);
+    return Response.json([]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  await mount();
+  await click(label);
+  const busy = host.querySelectorAll('button[aria-busy="true"]');
+  expect(busy).toHaveLength(1);
+  expect(busy[0]?.textContent).toBe(progress);
+  expect(busy[0]?.closest("li")?.querySelector("h3")?.textContent).toBe("Fixture YouTube");
+  const continueButton = host.querySelector<HTMLButtonElement>(
+    "#youtube-connect-title ~ form button",
+  );
+  expect(continueButton?.textContent).toBe("Continue to YouTube");
+  const other = Array.from(host.querySelectorAll("li button")).find(
+    (button) =>
+      button.textContent === label && button.closest("li")?.textContent?.includes("Second channel"),
+  ) as HTMLButtonElement;
+  expect(other.disabled).toBe(true);
+  await act(async () => other.click());
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith(`/${operation}`))).toHaveLength(1);
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith("/connect"))).toBe(false);
+  await act(async () => request.resolve(Response.json({})));
+  expect(host.querySelector('button[aria-busy="true"]')).toBeNull();
+  expect(other.disabled).toBe(false);
+});
