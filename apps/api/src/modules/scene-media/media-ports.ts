@@ -5,6 +5,7 @@ import type { ShotSpec } from "@reelforge/contracts";
 import { ProvidersRuntime } from "../openai/providers.runtime.js";
 import { AssetService } from "../asset/asset.service.js";
 import { ReferenceLibraryService } from "../reference-library/reference-library.service.js";
+import { runProviderModels } from "../openai/run-provider-models.js";
 import { runProviderKeyPins } from "../openai/provider-key-version.js";
 import type { Context, Run, Step } from "../runs/runs.types.js";
 import { MediaAccess } from "./media-access.js";
@@ -90,6 +91,7 @@ export class MediaPorts {
       context,
       references,
       runProviderKeyPins(run.inputSnapshot),
+      runProviderModels(run.inputSnapshot),
     );
     if (!videoShot) ports.assertKey("gemini");
     return ports;

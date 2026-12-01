@@ -21,6 +21,10 @@ pnpm db:validate
 
 For migration validation against local PostgreSQL, set `DATABASE_URL` to a disposable local database and run `pnpm db:migrate:deploy`. Never point this command at production. Set `NEXT_TELEMETRY_DISABLED=1` when running the web build locally. Do not call AI or social providers from CI, startup, health checks, seeds, migrations, or ordinary tests.
 
+## Retiring tests
+
+Remove tests that only exercise code or configuration that no supported path uses anymore. Keep tests for behavior the current app still promises, such as rejecting unauthorized access, avoiding duplicate charges after a retry, and resuming previously saved runs. Before deleting a fallback or compatibility test, check whether a current route, worker, or supported upgrade can still reach it.
+
 ## Pre-commit hook
 
 A Husky pre-commit hook runs Oxlint `--fix` and Oxfmt on staged files only, via lint-staged. Auto-fixable issues are applied and re-staged; unfixable Oxlint errors fail the commit. The hook does not run typecheck or tests. CI (`pnpm lint` and `pnpm format:check`) remains the real gate, because the hook can be skipped with `--no-verify`. If lint-staged is not installed in the current worktree, the hook prints a warning and allows the commit.
@@ -35,7 +39,8 @@ The modes use PostgreSQL alone, PostgreSQL with Redis, and PostgreSQL with FFmpe
 Each job publishes the output of all three attempts.
 
 Set `REELFORGE_API_ORIGIN` to the API's explicit HTTP(S) origin for a production
-web build. The manual text smoke also requires an explicit `OPENAI_TEXT_MODEL`.
+web build. OpenAI text configuration is retired. Use the supported Gemini
+text configuration for any separately authorized live smoke; ordinary checks stay offline.
 Account email prefers Resend when both `RESEND_API_KEY` and `ACCOUNT_EMAIL_FROM`
 are usable. Set the sender to a single email address or a `Name <email>` value.
 The Resend test sender delivers only to the verified owner mailbox until you

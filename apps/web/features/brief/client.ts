@@ -10,6 +10,7 @@ import {
   type BriefInput,
 } from "../../../../packages/contracts/src/channel-brief";
 import { withCsrf } from "../../lib/csrf";
+import { parseWorkspaceModels, type ModelSelection, type WorkspaceModels } from "./provider-models";
 
 type Transport = typeof fetch;
 export class UnsupportedNarrationLanguageError extends Error {
@@ -164,6 +165,16 @@ export class BriefClient implements SetupPorts {
   public async saveKey(provider: "gemini" | "xai", key: string): Promise<void> {
     if (!key.trim()) throw new Error("Enter a provider key.");
     await this.response(`${this.root()}/providers/${provider}/key`, "PUT", { key });
+  }
+  public async models(): Promise<WorkspaceModels> {
+    return parseWorkspaceModels(await this.json(`${this.root()}/providers/models`));
+  }
+  public async saveModels(selected: ModelSelection): Promise<WorkspaceModels> {
+    const settings = parseWorkspaceModels(
+      await this.json(`${this.root()}/providers/models`, "PUT", selected),
+    );
+    if (settings.needsRepair) throw new Error("Model choices were not saved.");
+    return settings;
   }
   public async capabilities(): Promise<ProviderCapability[]> {
     const data = await this.json(`${this.root()}/providers/health`);

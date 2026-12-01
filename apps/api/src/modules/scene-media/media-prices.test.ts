@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reservationCents, secondsCost } from "@reelforge/ai-providers";
+import { defaultProviderModels, reservationCents, secondsCost } from "@reelforge/ai-providers";
 import {
   clipMoney,
   imageSurcharge,
@@ -7,6 +7,20 @@ import {
   plannedRunOverheadCents,
 } from "./media-prices.js";
 describe("V5 prices use the landed V2 catalog and image-count estimator", () => {
+  it("takes model identifiers from the selected catalog, with shipped defaults for unpinned quotes", () => {
+    expect(mediaCatalog().map(({ modelId }) => modelId)).toEqual([
+      defaultProviderModels.video,
+      defaultProviderModels.image,
+      defaultProviderModels.text,
+      defaultProviderModels.tts,
+      defaultProviderModels.music,
+      defaultProviderModels.xaiVideo,
+    ]);
+    const fixture = { ...defaultProviderModels, xaiVideo: "test-fallback" };
+    expect(mediaCatalog(undefined, fixture).find((row) => row.providerId === "xai")).toMatchObject({
+      modelId: "test-fallback",
+    });
+  });
   it("uses current catalog rates and one reservation rounding per paid clip", () => {
     const primary = mediaCatalog().find(
       (row) => row.kind === "VIDEO" && row.providerId === "gemini",

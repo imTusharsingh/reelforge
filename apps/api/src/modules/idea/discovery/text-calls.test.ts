@@ -36,7 +36,15 @@ describe("V10 paid grounded text boundary", () => {
   it("reserves budget and creates durable ledger intent before fake dispatch", async () => {
     vi.stubEnv("DISCOVERY_TEXT_ESTIMATE_USD", "0.02");
     const { calls, db, budget, text } = fixture();
-    expect(await calls.complete(context, channelId, text as never, spec, "tick")).toEqual(["idea"]);
+    expect(
+      await calls.complete(
+        context,
+        channelId,
+        { port: text as never, model: "workspace-text" },
+        spec,
+        "tick",
+      ),
+    ).toEqual(["idea"]);
     expect(budget.reservePaidCall.mock.invocationCallOrder[0]).toBeLessThan(
       db.providerRequest.create.mock.invocationCallOrder[0]!,
     );
@@ -44,6 +52,9 @@ describe("V10 paid grounded text boundary", () => {
       text.complete.mock.invocationCallOrder[0]!,
     );
     expect(text.complete).toHaveBeenCalledWith(spec, "m08:tick");
+    expect(db.providerRequest.create.mock.calls[0]?.[0].data).toMatchObject({
+      capabilityId: "workspace-text",
+    });
     expect(budget.finishPaidCall).toHaveBeenCalledWith(null, {
       dispatched: true,
       actualCost: null,
@@ -56,24 +67,42 @@ describe("V10 paid grounded text boundary", () => {
   it("fails closed without a valid estimate or when reservation/ledger fails", async () => {
     const { calls, db, budget, text } = fixture();
     vi.stubEnv("DISCOVERY_TEXT_ESTIMATE_USD", "");
-    await expect(calls.complete(context, channelId, text as never, spec, "key")).rejects.toThrow(
-      "must be configured",
-    );
+    await expect(
+      calls.complete(
+        context,
+        channelId,
+        { port: text as never, model: "workspace-text" },
+        spec,
+        "key",
+      ),
+    ).rejects.toThrow("must be configured");
     expect(text.complete).not.toHaveBeenCalled();
     vi.stubEnv("DISCOVERY_TEXT_ESTIMATE_USD", "0.02");
     db.providerRequest.create.mockRejectedValue(new Error("duplicate intent"));
-    await expect(calls.complete(context, channelId, text as never, spec, "key")).rejects.toThrow(
-      "duplicate intent",
-    );
+    await expect(
+      calls.complete(
+        context,
+        channelId,
+        { port: text as never, model: "workspace-text" },
+        spec,
+        "key",
+      ),
+    ).rejects.toThrow("duplicate intent");
     expect(text.complete).not.toHaveBeenCalled();
     expect(budget.finishPaidCall).toHaveBeenCalledWith(null, {
       dispatched: false,
       actualCost: null,
     });
     budget.reservePaidCall.mockRejectedValue(new Error("budget exhausted"));
-    await expect(calls.complete(context, channelId, text as never, spec, "key")).rejects.toThrow(
-      "budget exhausted",
-    );
+    await expect(
+      calls.complete(
+        context,
+        channelId,
+        { port: text as never, model: "workspace-text" },
+        spec,
+        "key",
+      ),
+    ).rejects.toThrow("budget exhausted");
   });
   it.each([
     { error: new ProviderFailure("REFUSAL", true), dispatched: true, message: "Provider refusal" },
@@ -99,9 +128,15 @@ describe("V10 paid grounded text boundary", () => {
       vi.stubEnv("DISCOVERY_TEXT_ESTIMATE_USD", "0.02");
       const { calls, db, budget, text } = fixture();
       text.complete.mockRejectedValue(error);
-      await expect(calls.complete(context, channelId, text as never, spec, "tick")).rejects.toBe(
-        error,
-      );
+      await expect(
+        calls.complete(
+          context,
+          channelId,
+          { port: text as never, model: "workspace-text" },
+          spec,
+          "tick",
+        ),
+      ).rejects.toBe(error);
       const actualCost = dispatched ? null : 0;
       expect(budget.finishPaidCall).toHaveBeenCalledWith(null, { dispatched, actualCost });
       expect(db.providerRequest.update.mock.calls[0]?.[0].data).toMatchObject({

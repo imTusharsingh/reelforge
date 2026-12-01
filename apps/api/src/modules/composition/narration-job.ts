@@ -1,3 +1,4 @@
+import { runProviderModels } from "../openai/run-provider-models.js";
 import type { MediaJobs } from "../scene-media/media-jobs.js";
 import type { MediaPorts } from "../scene-media/media-ports.js";
 import { audioCosts } from "../scene-media/media-prices.js";
@@ -20,7 +21,7 @@ export function submitNarration(
     tts,
     { text, voice, ...(fullAudio && { fullAudio }) },
     audioCosts(seconds).narration,
-    process.env.GEMINI_TTS_MODEL ?? "",
+    runProviderModels(run.inputSnapshot).tts,
     "channel-narrator:v1",
     seconds,
   );

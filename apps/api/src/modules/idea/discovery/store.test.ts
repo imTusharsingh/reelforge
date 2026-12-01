@@ -123,15 +123,17 @@ describe("V10 tenant-scoped discovery persistence", () => {
       id: "88888888-8888-4888-8888-888888888888",
       topic: "Why stars glow",
     };
-    await store.finish(context, briefFixture(), "day", [ranked(), second], now);
+    await store.finish(context, briefFixture(), "day", [ranked(), second], now, "frozen-model");
     expect(ideas.map((row) => row.status)).toEqual(["APPROVED", "DRAFT"]);
     expect(snapshots).toHaveLength(1);
+    expect(ideas.map((row) => row.modelVersion)).toEqual(["frozen-model", "frozen-model"]);
+    expect(snapshots[0]?.modelVersion).toBe("frozen-model");
     expect(snapshots[0]?.references).toEqual(candidateFixture().sources.map((s) => s.url));
     expect(records.find((row) => row.kind === "TICK")?.document).toEqual({
       status: "SUCCEEDED",
       count: 2,
     });
-    await store.finish(context, briefFixture(), "later", [ranked()], now);
+    await store.finish(context, briefFixture(), "later", [ranked()], now, "different-model");
     expect(ideas).toHaveLength(2);
     await store.history(context, channelId);
   });
@@ -139,7 +141,7 @@ describe("V10 tenant-scoped discovery persistence", () => {
     const { store, ideas, snapshots } = fakeStore(),
       brief = briefFixture();
     brief.requestedAutonomy = "L1";
-    await store.finish(context, brief, "day", [ranked()], now);
+    await store.finish(context, brief, "day", [ranked()], now, "different-model");
     expect(ideas[0]?.status).toBe("DRAFT");
     expect(snapshots).toHaveLength(0);
   });

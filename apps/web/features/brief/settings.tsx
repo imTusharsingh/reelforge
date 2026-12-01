@@ -5,6 +5,7 @@ import { useActiveWorkspace } from "../../components/studio-workspace-context";
 import { BriefClient } from "./client";
 import { useGenerationKeys } from "../../components/studio-resources";
 import { ProviderKeyForm } from "./provider-key-form";
+import { ProviderModelSettings } from "./provider-model-settings";
 import { StudioLink } from "../../components/studio-link";
 import { Skeleton } from "../../components/ui/studio";
 import type { ProviderCapability } from "../../../../packages/contracts/src/foundations";
@@ -15,11 +16,10 @@ const memberHint = "Only workspace owners can add or replace provider keys.";
 export function ProviderSettings(): JSX.Element {
   const workspace = useActiveWorkspace();
   return (
-    <WorkspaceProviderKeys
-      key={`${workspace.id}:${workspace.role}`}
-      workspaceId={workspace.id}
-      editable={workspace.role === "OWNER"}
-    />
+    <div className="rf-stack" key={`${workspace.id}:${workspace.role}`}>
+      <WorkspaceProviderKeys workspaceId={workspace.id} editable={workspace.role === "OWNER"} />
+      <ProviderModelSettings workspaceId={workspace.id} editable={workspace.role === "OWNER"} />
+    </div>
   );
 }
 export function WorkspaceProviderKeys({

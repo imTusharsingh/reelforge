@@ -16,9 +16,11 @@ const { RunsStore } = await import(new URL("runs.store.js", runs).href);
 const { RunsArtifacts } = await import(new URL("runs.artifacts.js", runs).href);
 assert.ok(Reflect.getMetadata("imports", AppModule)?.length, "Nest module metadata missing");
 const { ProviderKeys } = await import(new URL("modules/openai/provider-keys.js", api).href);
+const { WorkspaceModels } = await import(new URL("modules/openai/workspace-models.js", api).href);
 const runDependencies = Reflect.getMetadata("design:paramtypes", RunsService);
-assert.equal(runDependencies?.length, 3, "Unexpected RunsService constructor metadata");
+assert.equal(runDependencies?.length, 4, "Unexpected RunsService constructor metadata");
 assert.deepEqual(runDependencies.slice(0, 2), [RunsStore, RunsArtifacts]);
+assert.equal(runDependencies[3], WorkspaceModels);
 const explicitDependencies = Reflect.getMetadata(SELF_DECLARED_DEPS_METADATA, RunsService);
 assert.equal(
   explicitDependencies?.find((dependency) => dependency.index === 2)?.param,

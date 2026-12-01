@@ -1,4 +1,3 @@
-import type { TextPort } from "@reelforge/ai-providers";
 import { z } from "zod";
 import { Injectable } from "@nestjs/common";
 import {
@@ -10,7 +9,7 @@ import { ProvidersRuntime } from "../../openai/providers.runtime.js";
 import type { WorkspaceContext } from "../../identity/identity.types.js";
 import { DiscoveryQuotaService } from "./quota.js";
 import { DiscoveryYouTube } from "./youtube.js";
-import { DiscoveryTextCalls } from "./text-calls.js";
+import { DiscoveryTextCalls, type DiscoveryText } from "./text-calls.js";
 import type { DiscoverySource } from "./types.js";
 
 @Injectable()
@@ -21,10 +20,10 @@ export class DiscoveryScout {
     private readonly youtube: DiscoveryYouTube,
     private readonly calls: DiscoveryTextCalls,
   ) {}
-  public async textPort(context: WorkspaceContext): Promise<TextPort> {
+  public async prepareText(context: WorkspaceContext): Promise<DiscoveryText> {
     const ports = await this.runtime.ports(context, { resolve: async (): Promise<[]> => [] });
     ports.assertKey("gemini");
-    return ports.text;
+    return { port: ports.text, model: ports.textModel };
   }
   public async discover(
     context: WorkspaceContext,
@@ -33,9 +32,8 @@ export class DiscoveryScout {
     analytics: readonly DiscoverySource[],
     key: string,
     now: Date,
-    prepared?: TextPort,
+    text: DiscoveryText,
   ): Promise<DiscoveryCandidate[]> {
-    const text = prepared ?? (await this.textPort(context));
     const youtube = await this.youtube.sources(context.workspaceId, brief.niche, now);
     if (!(await this.quota.reserve(context.workspaceId, "grounding", now))) return [];
     const prompt = JSON.stringify({

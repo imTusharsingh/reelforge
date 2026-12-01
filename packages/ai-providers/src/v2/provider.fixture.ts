@@ -26,7 +26,7 @@ export const shot: ShotSpec = {
   fps: 24,
   seed: null,
 };
-export const models = {
+const models = {
   video: "video-config",
   image: "image-config",
   text: "text-config",

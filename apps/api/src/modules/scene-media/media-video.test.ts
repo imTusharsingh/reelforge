@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ProviderFailure,
   capabilityCatalog,
+  defaultProviderModels,
   secondsCost,
   type VideoGenPort,
 } from "@reelforge/ai-providers";
 import { planningFixture, shotsFixture } from "../script/planning.fixture.js";
 import type { MediaJobs } from "./media-jobs.js";
-import type { Run } from "../runs/runs.types.js";
 import { RoutedMediaVideo } from "./media-video.js";
 const catalog = capabilityCatalog(
   planningFixture().brief.workspaceId,
@@ -54,7 +54,7 @@ describe("V5 landed router bridge", () => {
       port,
       { bytes } as unknown as MediaJobs,
       context,
-      {} as Run,
+      { inputSnapshot: null },
       options,
     );
     expect(bridge.providerId).toBe("gemini");
@@ -79,9 +79,13 @@ describe("V5 landed router bridge", () => {
   it("prices a collected job at its admission rate, including its pinned input frames", async () => {
     const provider = native("xai");
     const jobs = { bytes: vi.fn().mockResolvedValue(Buffer.from("clip")) } as unknown as MediaJobs;
-    const original = new RoutedMediaVideo(provider, jobs, context, {} as Run, {
-      firstFrame: { type: "image", mime_type: "image/png", data: "fixture" },
-    });
+    const original = new RoutedMediaVideo(
+      provider,
+      jobs,
+      context,
+      { inputSnapshot: { providerModels: defaultProviderModels } },
+      { firstFrame: { type: "image", mime_type: "image/png", data: "fixture" } },
+    );
     const videoPricing = original.collectionPricing(shot);
     const port = native("xai");
     const cap = port.capabilities();
@@ -90,7 +94,11 @@ describe("V5 landed router bridge", () => {
       modelId: "changed-model",
       pricePerSecond: { ...cap.pricePerSecond, "720p": 1 },
     });
-    const restarted = new RoutedMediaVideo(port, jobs, context, {} as Run);
+    // Even if a model stops being valid for a new quote, its accepted receipt has its own price.
+    const restarted = new RoutedMediaVideo(port, jobs, context, {
+      inputSnapshot: { providerModels: { xaiVideo: "retired-model" } },
+    });
+    expect(() => restarted.collectionPricing(shot)).toThrow("model configuration is unavailable");
     await expect(restarted.collectReceipt("accepted-job", shot)).rejects.toThrow(
       "Missing admission video pricing",
     );
@@ -112,12 +120,9 @@ describe("V5 landed router bridge", () => {
     const valid = await port.fetch("fixture-job");
     vi.mocked(port.fetch).mockClear();
     const bytes = vi.fn().mockResolvedValue(Buffer.from("valid"));
-    const bridge = new RoutedMediaVideo(
-      port,
-      { bytes } as unknown as MediaJobs,
-      context,
-      {} as Run,
-    );
+    const bridge = new RoutedMediaVideo(port, { bytes } as unknown as MediaJobs, context, {
+      inputSnapshot: null,
+    });
     const record = vi.fn();
     await expect(
       bridge.fetch(
@@ -140,7 +145,7 @@ describe("V5 landed router bridge", () => {
     for (const kind of ["OUTAGE", "RATE_LIMIT", "REFUSAL"] as const) {
       const port = native();
       vi.mocked(port.submit).mockRejectedValue(new ProviderFailure(kind, false));
-      const bridge = new RoutedMediaVideo(port, {} as MediaJobs, context, {} as Run);
+      const bridge = new RoutedMediaVideo(port, {} as MediaJobs, context, { inputSnapshot: null });
       await expect(bridge.submit(shot, "key")).rejects.toBeInstanceOf(ProviderFailure);
       expect(port.submit).toHaveBeenCalledOnce();
     }
@@ -150,9 +155,15 @@ describe("V5 landed router bridge", () => {
     const jobs = {
       bytes: vi.fn().mockResolvedValue(Buffer.from("fixture")),
     } as unknown as MediaJobs;
-    const bridge = new RoutedMediaVideo(port, jobs, context, {} as Run, {
-      firstFrame: { type: "image", mime_type: "image/png", data: "fixture" },
-    });
+    const bridge = new RoutedMediaVideo(
+      port,
+      jobs,
+      context,
+      { inputSnapshot: null },
+      {
+        firstFrame: { type: "image", mime_type: "image/png", data: "fixture" },
+      },
+    );
     expect(bridge.estimate(shot)).toBe(113);
     vi.mocked(port.fetch).mockResolvedValue({
       objectKey: "fixture",
@@ -193,7 +204,7 @@ it("extracts only the newly generated extension tail before assembly", async () 
       bytes: async (): Promise<Buffer> => Buffer.from("complete-extended-clip"),
     } as unknown as MediaJobs,
     { workspaceId: shot.workspaceId, userId: "user", role: "OWNER" },
-    {} as Run,
+    { inputSnapshot: null },
     { extension: { providerJobId: "previous-own-job", previousSeconds: 8 } },
     undefined,
     trim,

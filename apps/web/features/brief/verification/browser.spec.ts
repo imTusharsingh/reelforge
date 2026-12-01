@@ -84,6 +84,9 @@ async function settings(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { name: "Channels", exact: true })).toBeVisible();
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Provider keys" })).toBeVisible();
+  const models = page.getByRole("region", { name: "Provider models" });
+  await expect(models.getByRole("combobox")).toHaveCount(6);
+  await expect(models.getByRole("button", { name: "Save models" })).toBeDisabled();
   await accessible(page);
   await page.goto("/settings/providers");
   await expect(page.getByRole("table")).toBeVisible();

@@ -100,7 +100,6 @@ describe.skipIf(!process.env.DATABASE_URL)("V3 run HTTP boundary", () => {
   it("blocks the HTTP request before creating a run when only a server key exists", async () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("GEMINI_API_KEY", key);
-    vi.stubEnv("REELFORGE_ALLOW_LOCAL_AI_KEYS", "true");
     const idempotencyKey = randomUUID();
     await keys.remove(t.context, "gemini");
     try {

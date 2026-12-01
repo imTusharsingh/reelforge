@@ -13,6 +13,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Optional,
   Inject,
   NotFoundException,
 } from "@nestjs/common";
@@ -31,6 +32,8 @@ import {
 } from "./runs.types.js";
 import type { RunQueueHealth, RunsQueue } from "./runs.queue.js";
 import type { ProviderKeyPins } from "../openai/provider-key-version.js";
+import { defaultProviderModels, type ProviderModels } from "@reelforge/ai-providers";
+import { WorkspaceModels } from "../openai/workspace-models.js";
 import { ProviderKeys } from "../openai/provider-keys.js";
 import type { RunsEvents } from "./runs.events.js";
 
@@ -49,6 +52,7 @@ export class RunsService {
       ProviderKeys,
       "requireGenerationKey" | "pinGenerationKeys"
     >,
+    @Optional() private readonly workspaceModels?: WorkspaceModels,
   ) {}
   public editor(context: Context): void {
     if (context.role === "VIEWER") throw new ForbiddenException("Editor permission required");
@@ -90,7 +94,7 @@ export class RunsService {
             inputSnapshot: json({
               brief,
               actorId: context.userId,
-              ...(await this.keySnapshot(context, tx)),
+              ...(await this.providerSnapshot(context, tx)),
               ...(traceparent ? { traceparent } : {}),
             }),
           },
@@ -113,12 +117,14 @@ export class RunsService {
       throw error;
     }
   }
-  private async keySnapshot(
+  private async providerSnapshot(
     context: Context,
     tx: Transaction,
-  ): Promise<{ providerKeyPins?: ProviderKeyPins }> {
+  ): Promise<{ providerKeyPins?: ProviderKeyPins; providerModels: ProviderModels }> {
     const pins = await this.keys.pinGenerationKeys(context, tx);
-    return pins ? { providerKeyPins: pins } : {};
+    const providerModels =
+      (await this.workspaceModels?.resolve(context, tx)) ?? defaultProviderModels;
+    return { providerModels, ...(pins && { providerKeyPins: pins }) };
   }
   private async assertAdmission(
     context: Context,
