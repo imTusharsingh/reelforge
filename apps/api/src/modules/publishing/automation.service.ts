@@ -101,7 +101,7 @@ export class PublishingAutomation {
       disclosure: {
         decision: "DISCLOSE",
         disclosureText,
-        reason: "ReelForge AI disclosure is always enabled",
+        reason: "ReelFurnace AI disclosure is always enabled",
       },
       destinations: [
         {

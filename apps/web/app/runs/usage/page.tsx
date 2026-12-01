@@ -31,8 +31,8 @@ function WorkspaceUsage({ workspaceId }: { workspaceId: string }): JSX.Element {
       <section className="rf-stack" aria-labelledby="short-usage" aria-busy={loading || undefined}>
         <h2 id="short-usage">Spend by Short</h2>
         <p>
-          Spent and held come from provider billing. Available is what ReelForge can still use after
-          holds and any reshoot buffer.
+          Spent and held come from provider billing. Available is what ReelFurnace can still use
+          after holds and any reshoot buffer.
         </p>
         {error && (
           <Alert tone="danger" title="Usage unavailable">

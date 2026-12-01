@@ -1,8 +1,8 @@
-# ReelForge
+# ReelFurnace
 
-ReelForge is an AI production pipeline for YouTube Shorts. It turns a channel brief into a script and shot plan, generates keyframes with Gemini image models, and generates clips with Gemini Omni Flash. xAI Grok Imagine is the clip fallback when a pre-dispatch outage is confirmed and the fallback fits the budget. Gemini generates narration and music. ReelForge aligns captions to the narration locally and uses FFmpeg to assemble a vertical H.264/AAC video with burned-in captions. The Short then goes through review and approval before it can be scheduled and published.
+ReelFurnace is an AI production pipeline for YouTube Shorts. It turns a channel brief into a script and shot plan, generates keyframes with Gemini image models, and generates clips with Gemini Omni Flash. xAI Grok Imagine is the clip fallback when a pre-dispatch outage is confirmed and the fallback fits the budget. Gemini generates narration and music. ReelFurnace aligns captions to the narration locally and uses FFmpeg to assemble a vertical H.264/AAC video with burned-in captions. The Short then goes through review and approval before it can be scheduled and published.
 
-Run and workspace budget caps govern paid calls. A PostgreSQL ledger records reservations and outcomes so uncertain submissions can be reconciled before another paid attempt. YouTube publishing defaults to dry-run. AI generation still uses configured providers and can incur charges.
+Run and workspace budget caps govern paid calls. A PostgreSQL ledger records reservations and outcomes so uncertain submissions can be reconciled before another paid attempt. YouTube publishing defaults to dry-run. AI generation still uses configured providers and can incur charges. The repository and internal runtime identifiers still use `reelforge`.
 
 ## Architecture and project structure
 
@@ -102,7 +102,7 @@ Run these steps from the repository root.
    | Worker | `pnpm --filter @reelforge/worker start` | No HTTP listener               |
    | Web    | `pnpm --filter @reelforge/web dev`      | `http://localhost:3000`        |
 
-   Open the studio, create a channel, and set up its brief. A workspace owner can add Gemini and xAI keys in the optional provider step after creating a channel, or skip it and add them under **Settings → Provider keys**. A Gemini key is required before queueing a Short. An xAI key is optional and enables the video fallback. Workspace-managed keys require `PROVIDER_KEY_ENCRYPTION_KEY`, a 32-byte key encoded as base64url. Workspace owners can review the supported models in **Settings → Provider keys**. ReelForge supplies the shipped defaults and snapshots the selection when a Short is queued.
+   Open the studio, create a channel, and set up its brief. A workspace owner can add Gemini and xAI keys in the optional provider step after creating a channel, or skip it and add them under **Settings → Provider keys**. A Gemini key is required before queueing a Short. An xAI key is optional and enables the video fallback. Workspace-managed keys require `PROVIDER_KEY_ENCRYPTION_KEY`, a 32-byte key encoded as base64url. Workspace owners can review the supported models in **Settings → Provider keys**. ReelFurnace supplies the shipped defaults and snapshots the selection when a Short is queued.
 
 The API and worker use only the current workspace’s saved AI provider keys, including in local development. Server environment keys and the old local opt-in are ignored. AI insight narratives also require a saved Gemini key.
 

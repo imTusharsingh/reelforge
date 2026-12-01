@@ -34,8 +34,8 @@ function accountEmailRelay(env: NodeJS.ProcessEnv): AccountEmailPort {
 
 const emailAddress = z.email().max(254);
 const subjects: Record<EmailPurpose, string> = {
-  RESET_PASSWORD: "Reset your ReelForge password",
-  CHANGE_EMAIL: "Confirm your ReelForge email change",
+  RESET_PASSWORD: "Reset your ReelFurnace password",
+  CHANGE_EMAIL: "Confirm your ReelFurnace email change",
 };
 const directions: Record<EmailPurpose, string> = {
   RESET_PASSWORD: "Paste this one-time code into the password reset form:",

@@ -424,7 +424,7 @@ export class NotificationsService {
           text:
             delivery.event.link === null
               ? entry.body(payload)
-              : `${entry.body(payload)}\n\nOpen in ReelForge: ${delivery.event.link}`,
+              : `${entry.body(payload)}\n\nOpen in ReelFurnace: ${delivery.event.link}`,
           idempotencyKey: delivery.id,
         });
         const done = await this.db.notificationDelivery.updateMany({

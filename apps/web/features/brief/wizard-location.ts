@@ -43,7 +43,7 @@ export function useWizardLocation(
     };
   }, [scope]);
   useEffect(() => {
-    document.title = `${["Audience", "Voice and cadence", "Confirm"][step]} · Channel setup · ReelForge`;
+    document.title = `${["Audience", "Voice and cadence", "Confirm"][step]} · Channel setup · ReelFurnace`;
   }, [step]);
   useEffect(() => {
     if (!restored.current) {

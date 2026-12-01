@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
-  <title id="title">ReelForge symbol</title>
+  <title id="title">ReelFurnace symbol</title>
   <rect id="housing" width="64" height="64" rx="15" fill="#192638"/>
   <g transform="translate(5 4) scale(.84)">
     <path id="glyph" d="M12 54V10h22c12 0 19 7 19 17 0 8-5 14-13 16l11 11H36L24 40V54H12Zm12-33v10h10c4 0 7-2 7-5s-3-5-7-5H24Z" fill="#f5f2ec"/>

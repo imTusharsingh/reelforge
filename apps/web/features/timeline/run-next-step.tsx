@@ -12,23 +12,23 @@ const stages = [
 ] as const;
 
 const status = {
-  PLANNING: ["Planning your Short", "ReelForge is turning your brief into a video plan."],
+  PLANNING: ["Planning your Short", "ReelFurnace is turning your brief into a video plan."],
   SCRIPTING: [
     "Writing the script",
-    "ReelForge is drafting the narration and checking that captions fit.",
+    "ReelFurnace is drafting the narration and checking that captions fit.",
   ],
   SHOT_PLANNING: [
     "Preparing the storyboard",
-    "ReelForge checks that narration fits before generating clips.",
+    "ReelFurnace checks that narration fits before generating clips.",
   ],
   GENERATING: ["Making the clips", "You can browse the storyboard as shots become available."],
   ASSEMBLING: [
     "Putting it together",
-    "ReelForge is combining the clips, narration, music, and captions.",
+    "ReelFurnace is combining the clips, narration, music, and captions.",
   ],
   CRITIC: [
     "Checking the video",
-    "ReelForge checks the rendered Short before asking for your approval.",
+    "ReelFurnace checks the rendered Short before asking for your approval.",
   ],
   AWAITING_APPROVAL: [
     "Ready to review",
@@ -39,7 +39,7 @@ const status = {
     "Your Short has been approved. Check publishing for its schedule.",
   ],
   PUBLISHED: ["Short published", "You can revisit the finished video and its review."],
-  LEARNING: ["Short published", "ReelForge is collecting results from your published Short."],
+  LEARNING: ["Short published", "ReelFurnace is collecting results from your published Short."],
   PAUSED_BUDGET: [
     "Paused for budget",
     "Review the spending breakdown before deciding how to proceed.",

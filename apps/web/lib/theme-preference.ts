@@ -4,7 +4,7 @@ export type ThemePreference = "system" | "light" | "dark";
 
 export const palettes = [
   { id: "studio", label: "Studio", description: "Graphite surfaces and a cobalt accent." },
-  { id: "film", label: "Film", description: "Warm neutrals with ReelForge’s signal orange." },
+  { id: "film", label: "Film", description: "Warm neutrals with ReelFurnace’s signal orange." },
   {
     id: "aperture",
     label: "Aperture",

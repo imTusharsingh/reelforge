@@ -242,8 +242,8 @@ export function Accounts(): JSX.Element {
           </h3>
           {!platform?.connectable ? (
             <p>
-              YouTube connection isn’t available in this workspace. Ask your ReelForge administrator
-              for help.
+              YouTube connection isn’t available in this workspace. Ask your ReelFurnace
+              administrator for help.
             </p>
           ) : (
             <form
@@ -255,7 +255,7 @@ export function Accounts(): JSX.Element {
             >
               <SelectField
                 id="publish-channel"
-                label="ReelForge channel"
+                label="ReelFurnace channel"
                 value={channel}
                 onChange={(event) => setChannel(event.target.value)}
                 required
@@ -372,9 +372,9 @@ function oauthFeedback(code: string): string {
     case "ACCESS_DENIED":
       return "YouTube access wasn’t granted. Start again and allow access if you want to connect.";
     case "PLATFORM_NOT_CONFIGURED":
-      return "YouTube connection isn’t configured. Ask your ReelForge administrator for help.";
+      return "YouTube connection isn’t configured. Ask your ReelFurnace administrator for help.";
     default:
-      return "We couldn’t finish connecting to YouTube. Try connecting again. If it still fails, ask your ReelForge administrator for help.";
+      return "We couldn’t finish connecting to YouTube. Try connecting again. If it still fails, ask your ReelFurnace administrator for help.";
   }
 }
 

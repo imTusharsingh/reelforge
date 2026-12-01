@@ -112,7 +112,7 @@ export function ProviderKeyForm(props: KeyFormProps): JSX.Element {
       </header>
       <p className={styles.description}>{info.detail}</p>
       {unreadable && (
-        <Alert tone="warning" title="ReelForge can’t decrypt this key">
+        <Alert tone="warning" title="ReelFurnace can’t decrypt this key">
           Restore the original workspace key vault configuration or save a replacement for new work.
         </Alert>
       )}

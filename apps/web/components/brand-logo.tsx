@@ -1,9 +1,9 @@
 import type { JSX } from "react";
 
-/** Shared ReelForge lockup and accessible name. */
+/** Shared ReelFurnace lockup and accessible name. */
 export function BrandLogo(): JSX.Element {
   return (
-    <span className="rf-brand" role="img" aria-label="ReelForge">
+    <span className="rf-brand" role="img" aria-label="ReelFurnace">
       <img
         className="rf-brand__mark"
         src="/brand/reelforge-mark.svg"
@@ -13,7 +13,7 @@ export function BrandLogo(): JSX.Element {
         aria-hidden="true"
       />
       <span className="rf-brand__wordmark" aria-hidden="true">
-        ReelForge
+        ReelFurnace
       </span>
     </span>
   );

@@ -64,10 +64,10 @@ export function YouTubeAccountCard({
       <p className={styles.linkedChannel}>
         {channelName ? (
           <>
-            Linked to <strong>{channelName}</strong> in ReelForge
+            Linked to <strong>{channelName}</strong> in ReelFurnace
           </>
         ) : (
-          "Linked ReelForge channel unavailable"
+          "Linked ReelFurnace channel unavailable"
         )}
       </p>
       {actions && <ConnectionActions actions={actions} reconnectFirst={reconnectFirst} />}
@@ -179,7 +179,7 @@ function DisconnectConfirmation({
 }): JSX.Element {
   return (
     <Modal dialog={dialog} title="Disconnect YouTube?">
-      <p>This unlinks {accountName} from ReelForge. It won’t delete any YouTube uploads.</p>
+      <p>This unlinks {accountName} from ReelFurnace. It won’t delete any YouTube uploads.</p>
       <div className="rf-action-row">
         <Button tone="secondary" onClick={() => dialog.current?.close()}>
           Keep connected

@@ -22,7 +22,7 @@ export class GenerationKeyRequiredError extends Error {
   public constructor(unreadable = false) {
     super(
       unreadable
-        ? "ReelForge can’t read the saved Gemini key. Check it in Settings before generating."
+        ? "ReelFurnace can’t read the saved Gemini key. Check it in Settings before generating."
         : "Add a Gemini API key in Settings to generate a Short.",
     );
   }

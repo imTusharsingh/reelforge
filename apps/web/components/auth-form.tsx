@@ -106,7 +106,7 @@ function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Elemen
           <ResetPassword close={() => setReset(false)} />
         ) : (
           <>
-            <p className="rf-eyebrow">ReelForge Studio</p>
+            <p className="rf-eyebrow">ReelFurnace Studio</p>
             <h1 id="auth-heading">
               {mode === "signin" ? "Welcome back." : "Make space for good work."}
             </h1>
@@ -149,7 +149,7 @@ function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Elemen
           </>
         )}
         <Link href="/" className="rf-text-button">
-          Back to ReelForge
+          Back to ReelFurnace
         </Link>
       </section>
     </main>

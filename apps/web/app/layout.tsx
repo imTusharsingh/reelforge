@@ -7,7 +7,7 @@ import { themeBootScript } from "../lib/theme-preference";
 import { StudioNavigationGuard } from "../components/studio-link";
 
 export const metadata: Metadata = {
-  title: "ReelForge",
+  title: "ReelFurnace",
   description: "Creator studio for producing and publishing Shorts",
   icons: { icon: "/brand/reelforge-mark.svg" },
 };

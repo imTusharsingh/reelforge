@@ -217,7 +217,7 @@ it("leads with reconnect for a channel that has lost authorization", async () =>
     }),
   );
   await mount();
-  expect(host.textContent).toContain("Linked to Fixture ReelForge Channel in ReelForge");
+  expect(host.textContent).toContain("Linked to Fixture ReelForge Channel in ReelFurnace");
   expect(host.querySelector(".rf-badge--warning")?.textContent).toBe("Reconnect needed");
   const reconnect = Array.from(host.querySelectorAll("button")).find(
     (button) => button.textContent === "Reconnect YouTube",

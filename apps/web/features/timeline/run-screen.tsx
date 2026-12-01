@@ -358,7 +358,7 @@ function RunBudget({
         <Budget envelope={detail.envelope} />
       ) : (
         <p>
-          ReelForge sets aside the budget after shot planning.
+          ReelFurnace sets aside the budget after shot planning.
           {detail.pinnedHardCapMinor !== undefined &&
             ` The cap is ${dollars(detail.pinnedHardCapMinor)}.`}
         </p>

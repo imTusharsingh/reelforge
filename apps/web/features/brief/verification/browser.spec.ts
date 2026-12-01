@@ -7,6 +7,8 @@ async function accessible(page: Page): Promise<void> {
 }
 async function register(page: Page): Promise<void> {
   await page.goto("/");
+  await expect(page).toHaveTitle("ReelFurnace");
+  await expect(page.getByRole("img", { name: "ReelFurnace", exact: true })).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "From idea to a Short worth sharing." }),
   ).toBeVisible();
@@ -21,7 +23,7 @@ async function register(page: Page): Promise<void> {
   await page.getByRole("link", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
   await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Back to ReelForge" }).click();
+  await page.getByRole("link", { name: "Back to ReelFurnace" }).click();
   await page.getByRole("link", { name: "Create an account", exact: true }).click();
   await expect(page).toHaveURL(/\/create-account$/);
   await page.getByLabel("Display name").fill("V7 creator");
