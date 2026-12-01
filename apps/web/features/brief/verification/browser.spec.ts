@@ -9,13 +9,7 @@ async function register(page: Page): Promise<void> {
   await page.goto("/");
   await expect(page).toHaveTitle("ReelFurnace");
   await expect(page.getByRole("img", { name: "ReelFurnace", exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "From idea to a Short worth sharing." }),
-  ).toBeVisible();
-  const eclipse = page.getByRole("button", { name: "Eclipse", exact: true });
-  await eclipse.click();
-  await expect(eclipse).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("[data-scene]")).toHaveAttribute("data-scene", "eclipse");
+  await expect(page.getByRole("heading", { name: "Make ideas move." })).toBeVisible();
   await accessible(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     page.viewportSize()!.width,
@@ -71,6 +65,34 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   await expect(page.getByText("Channel brief saved.")).toBeVisible();
   await reviewAndSchedule(page, { workspaceId, channelId, runId }, accessible);
   await settings(page);
+});
+
+test("public hero previews a Short on mobile and desktop", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Make ideas move." })).toBeVisible();
+  const studio = page.getByRole("figure", { name: "Interactive Short editor demo" });
+  await expect(studio).toBeVisible();
+  const frame = studio.locator("[data-scene]");
+  const final = studio.getByRole("button", { name: "Final cut", exact: true });
+  await final.click();
+  await expect(final).toHaveAttribute("aria-pressed", "true");
+  await expect(frame).toHaveAttribute("data-scene", "final");
+  await studio.getByRole("button", { name: "Play demo" }).click();
+  await expect(frame).toHaveAttribute("data-scene", "hook");
+  await expect(frame).toHaveAttribute("data-scene", "story");
+  await studio.getByRole("button", { name: "Pause demo" }).click();
+  await expect(frame).toHaveAttribute("data-playing", "false");
+  await frame.hover();
+  await expect(studio).toHaveAttribute("style", /--look-x:/);
+  await page.getByRole("heading", { name: "Make ideas move." }).hover();
+  await expect(studio).not.toHaveAttribute("style", /--look-x:/);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await frame.hover();
+  await expect(studio).not.toHaveAttribute("style", /--look-x:/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
+  await accessible(page);
 });
 
 async function completeFirstSetup(page: Page): Promise<void> {
