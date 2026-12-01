@@ -20,7 +20,8 @@ import { Alert, Panel, StateMessage } from "../../components/ui/primitives";
 import { BrandLogo } from "../../components/brand-logo";
 import { StudioLink } from "../../components/studio-link";
 import type { Workspace } from "../../lib/api";
-import { GenerationKeyNotice, useGenerationKeys } from "./generation-keys";
+import { useGenerationKeys } from "../../components/studio-resources";
+import { GenerationKeyNotice } from "./generation-keys";
 import { GenerationKeyRequiredError, UnsupportedNarrationLanguageError } from "./client";
 
 import {
@@ -302,7 +303,7 @@ function OnboardingForm({
       form.current?.querySelector<HTMLElement>("#setup-language")?.focus();
   }, [step, languageError]);
   const keys = useGenerationKeys(step === 2 ? workspace?.id : undefined);
-  const canQueue = !!workspace && !keys.loading && !keys.error && !!keys.data?.gemini;
+  const canQueue = !!workspace && keys.ready;
   const retrying = progress.current.action === "queue";
   const editingLocked = !!progress.current.channelId && !progress.current.needsLanguageRepair;
   return (

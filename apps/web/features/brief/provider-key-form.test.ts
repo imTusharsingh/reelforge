@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+import { act, createElement, type JSX } from "react";
+import { expect, it, vi } from "vitest";
+import { WorkspaceProvider, useActiveWorkspace } from "../../components/studio-workspace-context";
+import { useGenerationKeys } from "../../components/studio-resources";
+import { ProviderSettings } from "./settings";
+import { change, container, render, root, stub, submit } from "./screens-harness.fixture";
+import { workspaceId } from "./setup.fixture";
+
+function Ready(): JSX.Element {
+  const keys = useGenerationKeys(useActiveWorkspace().id);
+  return createElement("output", null, keys.ready ? "Generation ready" : "Generation blocked");
+}
+
+function button(label: string, parent: ParentNode = container): HTMLButtonElement {
+  return [...parent.querySelectorAll("button")].find((el) => el.textContent?.trim() === label)!;
+}
+
+it("shares one readiness lookup and refreshes all consumers after a save", async () => {
+  stub.keys.gemini = false;
+  await render([
+    createElement(Ready, { key: "ready" }),
+    createElement(ProviderSettings, { key: "settings" }),
+  ]);
+  expect(container.querySelector("output")?.textContent).toBe("Generation blocked");
+  const reads = (): typeof stub.calls =>
+    stub.calls.filter(({ method, path }) => method === "GET" && path.endsWith("/providers/keys"));
+  expect(reads()).toHaveLength(1);
+  await change("#key-gemini", "fixture-new-key");
+  await submit('section[aria-labelledby="provider-gemini"] form');
+  expect(reads()).toHaveLength(2);
+  expect(container.querySelector("output")?.textContent).toBe("Generation ready");
+});
+
+it("keeps a saved key masked and writes only after themed replacement confirmation", async () => {
+  stub.keys.gemini = true;
+  await render(createElement(ProviderSettings));
+  const card = container.querySelector('section[aria-labelledby="provider-gemini"]')!;
+  const input = card.querySelector("input")!;
+  const dialog = card.querySelector("dialog")!;
+  Object.defineProperties(dialog, {
+    showModal: { value: () => dialog.setAttribute("open", "") },
+    close: { value: () => dialog.removeAttribute("open") },
+  });
+  const nativeConfirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const writes = (): typeof stub.calls => stub.calls.filter(({ method }) => method === "PUT");
+
+  expect(input.placeholder).toContain("Saved key");
+  expect(input.value).toBe("");
+  await change("#key-gemini", "fixture-replacement");
+  await act(async () => button("Show key", card).click());
+  expect(input.type).toBe("text");
+  await act(async () => button("Hide key", card).click());
+  expect(input.type).toBe("password");
+
+  await submit('section[aria-labelledby="provider-gemini"] form');
+  expect(dialog.open).toBe(true);
+  expect(writes()).toHaveLength(0);
+  await act(async () => button("Cancel", dialog).click());
+  expect(dialog.open).toBe(false);
+  expect(writes()).toHaveLength(0);
+
+  await submit('section[aria-labelledby="provider-gemini"] form');
+  await act(async () => button("Confirm replacement", dialog).click());
+  expect(writes()).toHaveLength(1);
+  expect(nativeConfirm).not.toHaveBeenCalled();
+  expect(dialog.open).toBe(false);
+  expect(input.value).toBe("");
+  expect(input.placeholder).toContain("Saved key");
+  expect(container.innerHTML).not.toContain("fixture-replacement");
+  nativeConfirm.mockRestore();
+});
+
+it("ignores a late readiness result from the previously selected workspace", async () => {
+  const earlier = Promise.withResolvers<Response>();
+  const nextWorkspaceId = "00000000-0000-4000-8000-000000000055";
+  vi.stubGlobal("fetch", (url: string): Promise<Response> =>
+    url.includes(workspaceId)
+      ? earlier.promise
+      : Promise.resolve(Response.json({ gemini: false, xai: false })),
+  );
+  await render(createElement(Ready));
+  await act(async () =>
+    root.render(
+      createElement(WorkspaceProvider, {
+        workspace: { id: nextWorkspaceId, name: "Another workspace", role: "OWNER" },
+        children: createElement(Ready),
+      }),
+    ),
+  );
+  expect(container.querySelector("output")?.textContent).toBe("Generation blocked");
+  await act(async () => earlier.resolve(Response.json({ gemini: true, xai: true })));
+  expect(container.querySelector("output")?.textContent).toBe("Generation blocked");
+});

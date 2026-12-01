@@ -226,6 +226,7 @@ describe("V7 mounted screens", () => {
         ? Promise.resolve(Response.json({ message: "fixture-secret" }, { status: 503 }))
         : stub.fetch(url, init),
     );
+    stub.keys.gemini = false;
     await render(createElement(ProviderSettings));
     await change("#key-gemini", "fixture-secret");
     await submit('section[aria-labelledby="provider-gemini"] form');

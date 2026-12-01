@@ -93,4 +93,19 @@ async function configureGemini(page: Page): Promise<void> {
   await expect(input).toHaveValue("");
   await expect(page.getByText("Configured", { exact: true })).toBeVisible();
   expect(await page.content()).not.toContain(inertKey);
+  const replacement = gemini.getByLabel("Replacement Google Gemini API key");
+  await expect(replacement).toHaveAttribute("placeholder", /Saved key/);
+  const draft = "AIza" + "bC2".repeat(12);
+  await replacement.fill(draft);
+  await gemini.getByRole("button", { name: "Show key", exact: true }).click();
+  await expect(replacement).toHaveAttribute("type", "text");
+  await gemini.getByRole("button", { name: "Hide key", exact: true }).click();
+  await expect(replacement).toHaveAttribute("type", "password");
+  await gemini.getByRole("button", { name: "Save key", exact: true }).click();
+  const confirmation = page.getByRole("dialog", { name: "Replace the Google Gemini API key?" });
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole("button", { name: "Confirm replacement" }).click();
+  await expect(confirmation).not.toBeVisible();
+  await expect(replacement).toHaveValue("");
+  await expect(replacement).toHaveAttribute("placeholder", /Saved key/);
 }

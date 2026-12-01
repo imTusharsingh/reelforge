@@ -13,7 +13,8 @@ import {
   GenerationKeyRequiredError,
   UnsupportedNarrationLanguageError,
 } from "../brief/client";
-import { GenerationKeyNotice, useGenerationKeys } from "../brief/generation-keys";
+import { useGenerationKeys } from "../../components/studio-resources";
+import { GenerationKeyNotice } from "../brief/generation-keys";
 import { PublishingScope, usePublishingClient } from "../publishing/session";
 import type { Channel } from "../publishing/model";
 
@@ -84,7 +85,7 @@ type QueueProps = {
 
 function QueueShort(props: QueueProps): JSX.Element {
   const keys = useGenerationKeys(props.channel.workspaceId, props.openedCycle);
-  const providerReady = !keys.loading && !keys.error && !!keys.data?.gemini;
+  const providerReady = keys.ready;
   const { role } = usePublishingClient();
   const { run, brief, busy, pending, error, selection, queue } = useQueueShort(
     props,
