@@ -2,8 +2,14 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AssemblyInterrupted } from "../modules/orchestration/video-run.handlers.js";
 import type { RunsStore } from "../modules/runs/runs.store.js";
-import { json, type Context, type Run, type Scoped } from "../modules/runs/runs.types.js";
-import { fargateConfig, fargateTaskArn } from "./fargate-render.js";
+import {
+  json,
+  type Context,
+  type Run,
+  type Scoped,
+  type Transaction,
+} from "../modules/runs/runs.types.js";
+import { fargateConfig, fargateTaskArn, renderLaunchWindowMs } from "./fargate-render.js";
 import { renderTaskChecksum, renderTaskSchema } from "./render-task.js";
 
 type Task = z.infer<typeof renderTaskSchema>;
@@ -13,7 +19,7 @@ export type RenderClaimScope = Pick<Task, "workspaceId" | "runId" | "attemptId">
   inputChecksumSha256: string;
 };
 
-const dispatchSchema = z.strictObject({
+export const dispatchSchema = z.strictObject({
   region: z.string().regex(/^[a-z0-9-]+$/u),
   config: fargateConfig,
   admittedAt: z.iso.datetime(),
@@ -59,11 +65,19 @@ export async function claimAssemblyRender(
     context,
     snapshot.id,
     "render_task_claimed",
-    async (db, run) => {
+    async (db, run, tx) => {
       if (run.revision !== snapshot.revision) throw new AssemblyInterrupted(0);
       const stage = await activeAssembly(db, run, stageId);
       const previous = stage.input.standaloneRender;
       if (previous?.consumed) throw new AssemblyInterrupted(null);
+      const cleanup =
+        previous?.dispatch &&
+        (await tx.runRenderTask.findFirst({
+          where: { attemptId: previous.attemptId, workspaceId: context.workspaceId, runId: run.id },
+          select: { stopRequestedAt: true, reapedAt: true },
+        }));
+      if (cleanup && cleanup.stopRequestedAt && !cleanup.reapedAt)
+        throw new AssemblyInterrupted(15_000);
       const task = renderTaskSchema.parse({
         ...inputs,
         workspaceId: context.workspaceId,
@@ -71,7 +85,9 @@ export async function claimAssemblyRender(
         schemaVersion: 1,
         attemptId: previous?.attemptId ?? nextAttempt,
       });
-      const reuse = previous?.inputChecksumSha256 === renderTaskChecksum(task);
+      const reuse =
+        !(cleanup && cleanup.reapedAt) &&
+        previous?.inputChecksumSha256 === renderTaskChecksum(task);
       if (!reuse) task.attemptId = nextAttempt;
       const scope = {
         workspaceId: task.workspaceId,
@@ -108,8 +124,9 @@ export async function settleAssemblyRender<T>(
     context,
     scope.runId,
     "render_task_adopted",
-    async (db, run) => {
+    async (db, run, tx) => {
       const { stage, claim } = await currentClaim(db, run, scope);
+      if (claim.dispatch) await assertLiveTask(tx, scope);
       const value = await publish(db, run);
       await writeClaim(db, stage, { ...claim, consumed: true });
       return { value, payload: {}, stepId: stage.id };
@@ -120,7 +137,7 @@ export async function settleAssemblyRender<T>(
 
 /** Persist the complete immutable AWS request before a possible network dispatch. */
 export async function admitFargateRender(
-  store: Pick<RunsStore, "get" | "scoped" | "mutate">,
+  store: Pick<RunsStore, "get" | "scoped" | "mutate" | "db">,
   context: Context,
   scope: RenderClaimScope,
   settings: Pick<RenderDispatch, "region" | "config">,
@@ -128,17 +145,35 @@ export async function admitFargateRender(
   if (context.workspaceId !== scope.workspaceId) throw new AssemblyInterrupted(null);
   const run = await store.get(context, scope.runId);
   const { claim } = await currentClaim(store.scoped(context), run, scope);
-  if (claim.dispatch) return claim.dispatch;
+  if (claim.dispatch) {
+    await assertLiveTask(store.db, scope);
+    return claim.dispatch;
+  }
   const admission = await store.mutate(
     context,
     scope.runId,
     "render_task_launch_admitted",
-    async (db, run) => {
+    async (db, run, tx) => {
       const { stage, claim } = await currentClaim(db, run, scope);
       const value =
         claim.dispatch ??
         dispatchSchema.parse({ ...settings, admittedAt: new Date().toISOString() });
-      if (!claim.dispatch) await writeClaim(db, stage, { ...claim, dispatch: value });
+      if (!claim.dispatch) {
+        const admittedAt = new Date(value.admittedAt);
+        await tx.runRenderTask.create({
+          data: {
+            attemptId: scope.attemptId,
+            workspaceId: scope.workspaceId,
+            runId: scope.runId,
+            stageId: scope.stageId,
+            inputChecksum: scope.inputChecksumSha256,
+            admittedAt,
+            launch: json(value),
+            reapAfter: new Date(admittedAt.getTime() + renderLaunchWindowMs),
+          },
+        });
+        await writeClaim(db, stage, { ...claim, dispatch: value });
+      } else await assertLiveTask(tx, scope);
       return { value, payload: {}, stepId: stage.id };
     },
   );
@@ -146,15 +181,29 @@ export async function admitFargateRender(
 }
 
 export async function attachFargateRender(
-  store: Pick<RunsStore, "mutate">,
+  store: Pick<RunsStore, "mutate" | "db">,
   context: Context,
   scope: RenderClaimScope,
   arn: string,
 ): Promise<void> {
   if (context.workspaceId !== scope.workspaceId) throw new AssemblyInterrupted(null);
   const taskArn = fargateTaskArn.parse(arn);
-  await store.mutate(context, scope.runId, "render_task_launched", async (db, run) => {
+  // A pause or a newer claim can invalidate adoption but must not lose the task ARN.
+  const saved = await store.db.runRenderTask.updateMany({
+    where: {
+      workspaceId: scope.workspaceId,
+      runId: scope.runId,
+      stageId: scope.stageId,
+      attemptId: scope.attemptId,
+      inputChecksum: scope.inputChecksumSha256,
+      OR: [{ taskArn: null }, { taskArn }],
+    },
+    data: { taskArn },
+  });
+  if (saved.count !== 1) throw new Error("Render launch identity changed");
+  await store.mutate(context, scope.runId, "render_task_launched", async (db, run, tx) => {
     const { stage, claim } = await currentClaim(db, run, scope);
+    await assertLiveTask(tx, scope);
     const dispatch = claim.dispatch;
     if (!dispatch || (dispatch.taskArn && dispatch.taskArn !== taskArn))
       throw new Error("Render launch identity changed");
@@ -162,6 +211,25 @@ export async function attachFargateRender(
       await writeClaim(db, stage, { ...claim, dispatch: { ...dispatch, taskArn } });
     return { value: null, payload: {}, stepId: stage.id };
   });
+}
+
+async function assertLiveTask(
+  db: Pick<Transaction, "runRenderTask">,
+  scope: RenderClaimScope,
+): Promise<void> {
+  const record = await db.runRenderTask.findFirst({
+    where: {
+      workspaceId: scope.workspaceId,
+      runId: scope.runId,
+      stageId: scope.stageId,
+      attemptId: scope.attemptId,
+      inputChecksum: scope.inputChecksumSha256,
+      stopRequestedAt: null,
+      reapedAt: null,
+    },
+    select: { attemptId: true },
+  });
+  if (!record) throw new AssemblyInterrupted(15_000);
 }
 
 async function currentClaim(

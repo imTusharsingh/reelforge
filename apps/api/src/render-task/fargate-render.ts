@@ -1,4 +1,10 @@
-import { DescribeTasksCommand, RunTaskCommand, type ECSClient } from "@aws-sdk/client-ecs";
+import {
+  DescribeTasksCommand,
+  ListTasksCommand,
+  RunTaskCommand,
+  StopTaskCommand,
+  type ECSClient,
+} from "@aws-sdk/client-ecs";
 import { z } from "zod";
 import { taskReference } from "./stored-render-task.js";
 
@@ -77,12 +83,12 @@ export class FargateRenderTransport {
     );
     if (result.failures?.length || result.tasks?.length !== 1)
       throw new Error("ECS did not accept exactly one render task");
-    return fargateTaskArn.parse(result.tasks[0]?.taskArn);
+    return clusterTask(config.cluster, result.tasks[0]?.taskArn);
   }
 
   public async status(configInput: unknown, arnInput: unknown): Promise<State> {
     const config = fargateConfig.parse(configInput);
-    const arn = fargateTaskArn.parse(arnInput);
+    const arn = clusterTask(config.cluster, arnInput);
     const result = await this.client.send(
       new DescribeTasksCommand({ cluster: config.cluster, tasks: [arn] }),
       { abortSignal: AbortSignal.timeout(8000) },
@@ -93,4 +99,39 @@ export class FargateRenderTransport {
     const container = task.containers?.find((item) => item.name === config.container);
     return container?.exitCode === 0 ? "stopped" : "failed";
   }
+  public async activeTasks(configInput: unknown, attemptId: string): Promise<string[]> {
+    const config = fargateConfig.parse(configInput);
+    const result = await this.client.send(
+      new ListTasksCommand({
+        cluster: config.cluster,
+        startedBy: z.uuid().parse(attemptId),
+        maxResults: 10,
+      }),
+      { abortSignal: AbortSignal.timeout(8000) },
+    );
+    if (result.nextToken && !result.taskArns?.length)
+      throw new Error("ECS task discovery is incomplete");
+    return (result.taskArns ?? []).map((arn) => clusterTask(config.cluster, arn));
+  }
+
+  public async stop(configInput: unknown, arnInput: unknown): Promise<void> {
+    const config = fargateConfig.parse(configInput);
+    const arn = clusterTask(config.cluster, arnInput);
+    const result = await this.client.send(
+      new StopTaskCommand({
+        cluster: config.cluster,
+        task: arn,
+        reason: "ReelFurnace cancelled or expired render attempt",
+      }),
+      { abortSignal: AbortSignal.timeout(8000) },
+    );
+    if (result.task?.taskArn !== arn) throw new Error("ECS did not acknowledge the render stop");
+  }
+}
+
+function clusterTask(cluster: string, input: unknown): string {
+  const arn = fargateTaskArn.parse(input);
+  if (!arn.startsWith(cluster.replace(":cluster/", ":task/") + "/"))
+    throw new Error("Render task is not in its pinned ECS cluster");
+  return arn;
 }

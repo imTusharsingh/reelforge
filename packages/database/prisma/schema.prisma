@@ -2734,6 +2734,7 @@ model VideoRunStep {
   startedAt      DateTime?              @map("started_at") @db.Timestamptz(6)
   finishedAt     DateTime?              @map("finished_at") @db.Timestamptz(6)
   run            VideoRun               @relation(fields: [workspaceId, runId], references: [workspaceId, id], onDelete: Cascade)
+  renderTasks  RunRenderTask[]
   events         RunEvent[]
   textEvidence   TextAttemptEvidence[]
   textProjection TextAttemptProjection?
@@ -2747,6 +2748,24 @@ model VideoRunStep {
   @@unique([workspaceId, runId, id])
   @@unique([workspaceId, id])
   @@map("video_run_steps")
+}
+
+model RunRenderTask {
+  attemptId      String    @id @map("attempt_id") @db.Uuid
+  workspaceId    String    @map("workspace_id") @db.Uuid
+  runId          String    @map("run_id") @db.Uuid
+  stageId        String    @map("stage_id") @db.Uuid
+  inputChecksum  String    @map("input_checksum")
+  launch         Json
+  admittedAt     DateTime  @map("admitted_at") @db.Timestamptz(6)
+  taskArn        String?   @map("task_arn")
+  reapAfter      DateTime  @map("reap_after") @db.Timestamptz(6)
+  stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz(6)
+  reapedAt       DateTime? @map("reaped_at") @db.Timestamptz(6)
+  stage          VideoRunStep @relation(fields: [workspaceId, runId, stageId], references: [workspaceId, runId, id], onDelete: Cascade, map: "run_render_tasks_stage_fk")
+
+  @@index([reapedAt, reapAfter], map: "run_render_tasks_reap")
+  @@map("run_render_tasks")
 }
 
 model TextAttemptEvidence {

@@ -1,4 +1,10 @@
-import { DescribeTasksCommand, ECSClient, RunTaskCommand } from "@aws-sdk/client-ecs";
+import {
+  DescribeTasksCommand,
+  ECSClient,
+  ListTasksCommand,
+  RunTaskCommand,
+  StopTaskCommand,
+} from "@aws-sdk/client-ecs";
 import { describe, expect, it, vi } from "vitest";
 import { FargateRenderTransport } from "./fargate-render.js";
 
@@ -96,6 +102,36 @@ describe("one-off Fargate render transport", () => {
       exit = 0;
       await expect(transport.status(config, arn)).resolves.toBe("stopped");
       expect(send).toHaveBeenCalledTimes(3);
+    } finally {
+      ecs.destroy();
+    }
+  });
+  it("limits abandoned-task discovery and stop calls to the pinned cluster and attempt", async () => {
+    const ecs = client();
+    const send = vi.spyOn(ecs, "send").mockImplementation((command) => {
+      if (command instanceof ListTasksCommand) {
+        expect(command.input).toEqual({
+          cluster: config.cluster,
+          startedBy: ref.attemptId,
+          maxResults: 10,
+        });
+        return Promise.resolve({ taskArns: [arn], $metadata: {} });
+      }
+      expect(command).toBeInstanceOf(StopTaskCommand);
+      expect((command as StopTaskCommand).input).toMatchObject({
+        cluster: config.cluster,
+        task: arn,
+      });
+      return Promise.resolve({ task: { taskArn: arn }, $metadata: {} });
+    });
+    try {
+      const transport = new FargateRenderTransport(ecs);
+      await expect(transport.activeTasks(config, ref.attemptId)).resolves.toEqual([arn]);
+      await expect(
+        transport.stop(config, arn.replace("task/fixture/", "task/foreign/")),
+      ).rejects.toThrow("pinned ECS cluster");
+      await transport.stop(config, arn);
+      expect(send).toHaveBeenCalledTimes(2);
     } finally {
       ecs.destroy();
     }

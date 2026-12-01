@@ -1,8 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { saveAssemblyOutput } from "../modules/composition/assembly-archive.js";
 import { runsFixture, type Tenant } from "../modules/runs/runs.fixture.js";
 import type { Run } from "../modules/runs/runs.types.js";
-import { claimAssemblyRender, settleAssemblyRender } from "./run-render-claim.js";
+import type { FargateRenderTransport } from "./fargate-render.js";
+import { reapRenderTasks } from "./render-task-reaper.js";
+import {
+  admitFargateRender,
+  attachFargateRender,
+  claimAssemblyRender,
+  settleAssemblyRender,
+} from "./run-render-claim.js";
 
 const checksumSha256 = "a".repeat(64);
 const asset = { objectKey: `runs/permanent/${checksumSha256}`, checksumSha256 };
@@ -14,6 +21,19 @@ const inputs = {
   language: "English",
   pace: 1,
 };
+
+const aws = {
+  region: "ap-south-1",
+  config: {
+    cluster: "arn:aws:ecs:ap-south-1:123456789012:cluster/render-fixture",
+    taskDefinition: "arn:aws:ecs:ap-south-1:123456789012:task-definition/fixture:3",
+    container: "render",
+    subnets: ["subnet-aabb0011"],
+    securityGroups: ["sg-aabb0011"],
+    publicIp: false,
+  },
+};
+const arn = "arn:aws:ecs:ap-south-1:123456789012:task/render-fixture/123abc";
 
 async function preparing(t: Tenant): Promise<{ run: Run; stageId: string }> {
   const db = t.store.scoped(t.context);
@@ -97,5 +117,79 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
         throw new Error("callback should not run");
       }),
     ).rejects.toThrow("Required assembly inputs are pending or failed");
+  });
+  it("does not lose an ECS acknowledgment that lands after the run pauses", async () => {
+    const t = await tenant();
+    const { run, stageId } = await preparing(t);
+    const { scope } = await claimAssemblyRender(t.store, t.context, run, stageId, inputs);
+    await admitFargateRender(t.store, t.context, scope, aws);
+    const status = vi.fn<FargateRenderTransport["status"]>().mockResolvedValue("pending");
+    const stop = vi.fn().mockResolvedValue(undefined);
+    const transport = (): Pick<FargateRenderTransport, "stop" | "status" | "activeTasks"> => ({
+      stop,
+      status,
+      activeTasks: vi.fn().mockResolvedValue([]),
+    });
+    await expect(reapRenderTasks(t.db, transport, t.context.workspaceId)).resolves.toMatchObject({
+      pending: 0,
+    });
+    expect(stop).not.toHaveBeenCalled();
+    await t.store
+      .scoped(t.context)
+      .videoRun.updateMany({ where: { id: run.id }, data: { pauseReason: "fixture" } });
+    await expect(attachFargateRender(t.store, t.context, scope, arn)).rejects.toThrow();
+    expect(
+      await t.db.runRenderTask.findUnique({ where: { attemptId: scope.attemptId } }),
+    ).toMatchObject({ taskArn: arn });
+    await expect(reapRenderTasks(t.db, transport, t.context.workspaceId)).resolves.toMatchObject({
+      pending: 1,
+    });
+    expect(stop).toHaveBeenCalledExactlyOnceWith(aws.config, arn);
+
+    await t.store
+      .scoped(t.context)
+      .videoRun.updateMany({ where: { id: run.id }, data: { pauseReason: null } });
+    const resumed = await t.store.get(t.context, run.id);
+    await expect(
+      claimAssemblyRender(t.store, t.context, resumed, stageId, inputs),
+    ).rejects.toMatchObject({ delay: 15_000 });
+    const publish = vi.fn();
+    await expect(settleAssemblyRender(t.store, t.context, scope, publish)).rejects.toMatchObject({
+      delay: 15_000,
+    });
+    expect(publish).not.toHaveBeenCalled();
+    status.mockResolvedValue("stopped");
+    await expect(reapRenderTasks(t.db, transport, t.context.workspaceId)).resolves.toMatchObject({
+      closed: 1,
+      pending: 0,
+    });
+    const snapshot = await t.store.get(t.context, run.id);
+    const next = await claimAssemblyRender(t.store, t.context, snapshot, stageId, inputs);
+    expect(next.scope.attemptId).not.toBe(scope.attemptId);
+  });
+
+  it("finds an unacknowledged cancelled task only by its admitted attempt token", async () => {
+    const t = await tenant();
+    const { run, stageId } = await preparing(t);
+    const { scope } = await claimAssemblyRender(t.store, t.context, run, stageId, inputs);
+    await admitFargateRender(t.store, t.context, scope, aws);
+    await t.store
+      .scoped(t.context)
+      .videoRun.updateMany({ where: { id: run.id }, data: { state: "CANCELED" } });
+    const activeTasks = vi.fn().mockResolvedValue([arn]);
+    const stop = vi.fn().mockResolvedValue(undefined);
+    await expect(
+      reapRenderTasks(
+        t.db,
+        () => ({
+          activeTasks,
+          stop,
+          status: vi.fn(),
+        }),
+        t.context.workspaceId,
+      ),
+    ).resolves.toMatchObject({ pending: 1 });
+    expect(activeTasks).toHaveBeenCalledExactlyOnceWith(aws.config, scope.attemptId);
+    expect(stop).toHaveBeenCalledExactlyOnceWith(aws.config, arn);
   });
 });
