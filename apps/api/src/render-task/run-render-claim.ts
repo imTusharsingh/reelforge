@@ -7,7 +7,7 @@ import { renderTaskChecksum, renderTaskSchema } from "./render-task.js";
 
 type Task = z.infer<typeof renderTaskSchema>;
 type TaskInputs = Omit<Task, "schemaVersion" | "workspaceId" | "runId" | "attemptId">;
-type Scope = Pick<Task, "workspaceId" | "runId" | "attemptId"> & {
+export type RenderClaimScope = Pick<Task, "workspaceId" | "runId" | "attemptId"> & {
   stageId: string;
   inputChecksumSha256: string;
 };
@@ -43,7 +43,7 @@ export async function claimAssemblyRender(
   snapshot: Pick<Run, "id" | "revision">,
   stageId: string,
   inputs: TaskInputs,
-): Promise<{ task: Task; scope: Scope }> {
+): Promise<{ task: Task; scope: RenderClaimScope }> {
   const nextAttempt = randomUUID();
   const claimed = await store.mutate(
     context,
@@ -90,7 +90,7 @@ export async function claimAssemblyRender(
 export async function settleAssemblyRender<T>(
   store: Pick<RunsStore, "mutate">,
   context: Context,
-  scope: Scope,
+  scope: RenderClaimScope,
   publish: (db: Scoped, current: Run) => Promise<T>,
 ): Promise<T> {
   if (context.workspaceId !== scope.workspaceId) throw new AssemblyInterrupted(null);

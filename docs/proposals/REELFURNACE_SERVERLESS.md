@@ -109,3 +109,10 @@ assembly archive write; stale, duplicate and paused completions cannot publish.
 The hosted dispatcher is not yet connected to this transaction. CRITIC
 re-edits still use the existing local renderer until their rewind/fencing and
 recovery are tested separately.
+
+Set `LOCAL_STAGED_RENDER=1` in an offline/local assembly test to exercise the
+complete staging bridge from the application. The existing worker still runs
+the render in-process in this mode. It reuses the saved provider media, pins an
+assembly claim, stages/validates the output, and archives it using the existing
+billing snapshot. Changed source media or a paused stage cannot publish. The
+flag is off by default and does not start an ECS task or replace the queue.

@@ -1,0 +1,149 @@
+import { randomUUID } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runsFixture } from "../runs/runs.fixture.js";
+import { json } from "../runs/runs.types.js";
+import { readManifest, readReceipt } from "./historical-text-receipt.fixture.js";
+import { setupAssembly } from "./media-assembly.fixture.js";
+import type { MediaRenderer } from "./media-render.js";
+
+const cue = { text: "Fixture", start: 0, end: 1 };
+const result = {
+  video: Buffer.from("fixture video"),
+  cover: Buffer.from("fixture cover"),
+  words: [cue],
+  highlights: [null],
+  cues: [cue],
+  duration: 30,
+};
+
+async function setup(fixture: ReturnType<typeof runsFixture>): ReturnType<typeof setupAssembly> {
+  const data = await setupAssembly(fixture);
+  const { t, run, bindings, plan } = data;
+  vi.mocked(bindings.planning.saved).mockResolvedValue({
+    ...plan,
+    manifest: {
+      ...plan.manifest,
+      prompts: [
+        {
+          role: "scriptwriter",
+          version: 2,
+          templateVersionId: randomUUID(),
+          promptSnapshotId: randomUUID(),
+          configSnapshotId: randomUUID(),
+          fingerprintSha256: "a".repeat(64),
+        },
+      ],
+    },
+  });
+  await t.store.scoped(t.context).videoRunStep.create({
+    data: {
+      workspaceId: run.workspaceId,
+      runId: run.id,
+      key: "ASSEMBLING",
+      state: "RUNNING",
+      idempotencyKey: `${run.id}:ASSEMBLING:1`,
+      input: {},
+    },
+  });
+  return data;
+}
+
+describe.skipIf(!process.env.DATABASE_URL)("opt-in staged assembly flow", () => {
+  const fixture = runsFixture();
+  beforeEach(() => vi.stubEnv("LOCAL_STAGED_RENDER", "1"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("publishes a staged result through the real artifact and budget path and replays without audio spend", async () => {
+    const data = await setup(fixture);
+    const { t, run, bindings, native } = data;
+    const narration = vi.spyOn(native.tts, "submit");
+    const music = vi.spyOn(native.music, "submit");
+    const render = vi.spyOn(bindings.renderer, "renderFromAssets").mockResolvedValue(result);
+    const artifacts = await bindings.assembly.execute(t.context, run, t.brief);
+    expect(artifacts.map(({ kind }) => kind)).toEqual(["final", "refs", "captions", "manifest"]);
+    const manifest = await readManifest(data, artifacts);
+    expect(manifest.durationSeconds).toBe(30);
+    expect(manifest.totalCostMinor).toBeGreaterThan(0);
+    await expect(bindings.assembly.execute(t.context, run, t.brief)).resolves.toEqual(artifacts);
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(narration).toHaveBeenCalledTimes(1);
+    expect(music).toHaveBeenCalledTimes(1);
+    const stage = await t.store.scoped(t.context).videoRunStep.findFirstOrThrow({
+      where: { runId: run.id, key: "ASSEMBLING" },
+    });
+    expect(stage.input).toMatchObject({ standaloneRender: { consumed: true } });
+  });
+
+  it("does not archive a render that finishes after a pause is recorded", async () => {
+    const { t, run, bindings } = await setup(fixture);
+    const db = t.store.scoped(t.context);
+    const render: MediaRenderer["renderFromAssets"] = async () => {
+      await t.store.mutate(t.context, run.id, "fixture_pause", async (locked) => {
+        await locked.videoRun.updateMany({
+          where: { id: run.id },
+          data: { pauseReason: "fixture hold" },
+        });
+        return { value: null, payload: {} };
+      });
+      return result;
+    };
+    vi.spyOn(bindings.renderer, "renderFromAssets").mockImplementation(render);
+    await expect(bindings.assembly.execute(t.context, run, t.brief)).rejects.toThrow(
+      "Required assembly inputs are pending or failed",
+    );
+    expect(await db.videoRunStep.count({ where: { runId: run.id, key: "local:assembly" } })).toBe(
+      0,
+    );
+  });
+  it("rejects a superseded shot and renders the replacement without purchasing audio again", async () => {
+    const data = await setup(fixture);
+    const { t, run, bindings, native, plan } = data;
+    const narration = vi.spyOn(native.tts, "submit");
+    const music = vi.spyOn(native.music, "submit");
+    const staged = vi.spyOn(bindings.renderer, "renderFromAssets").mockResolvedValue(result);
+    staged.mockImplementationOnce(async (): ReturnType<MediaRenderer["renderFromAssets"]> => {
+      const key = `shot-${plan.manifest.shots[0]!.ordinal}`;
+      const artifact = await t.artifacts.put(
+        t.context,
+        "clips",
+        Buffer.from("replacement"),
+        "video/mp4",
+      );
+      await t.store.mutate(t.context, run.id, "fixture_reshoot", async (db) => {
+        const prior = await db.videoRunStep.findFirstOrThrow({ where: { runId: run.id, key } });
+        const receipt = {
+          ...readReceipt(prior.output),
+          providerJobId: "replacement-job",
+          objectKey: artifact.objectKey,
+          checksumSha256: artifact.checksumSha256,
+        };
+        await db.videoRunStep.create({
+          data: {
+            workspaceId: run.workspaceId,
+            runId: run.id,
+            key,
+            attempt: 2,
+            state: "SUCCEEDED",
+            idempotencyKey: `${run.id}:${key}:replacement`,
+            providerId: receipt.providerId,
+            providerJobId: receipt.providerJobId,
+            input: {},
+            output: json({ receipt, storageArtifacts: [artifact] }),
+          },
+        });
+        return { value: null, payload: {} };
+      });
+      return result;
+    });
+    await expect(bindings.assembly.execute(t.context, run, t.brief)).rejects.toMatchObject({
+      delay: 0,
+    });
+    const artifacts = await bindings.assembly.execute(t.context, run, t.brief);
+    const manifest = await readManifest(data, artifacts);
+    expect(manifest.receipts.some((receipt) => receipt.providerJobId === "replacement-job")).toBe(
+      true,
+    );
+    expect(narration).toHaveBeenCalledTimes(1);
+    expect(music).toHaveBeenCalledTimes(1);
+  });
+});

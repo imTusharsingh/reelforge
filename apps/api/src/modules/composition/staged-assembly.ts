@@ -1,0 +1,85 @@
+import type { MediaReceipt } from "@reelforge/contracts";
+import { readStagedRender } from "../../render-task/render-task-result.js";
+import { runRenderTask } from "../../render-task/render-task.js";
+import { claimAssemblyRender, type RenderClaimScope } from "../../render-task/run-render-claim.js";
+import type { StoragePort } from "../asset/storage/storage.port.js";
+import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
+import type { RunsStore } from "../runs/runs.store.js";
+import type { Context, Run, Scoped } from "../runs/runs.types.js";
+import { assemblyReceipts, selectedShotReceipts } from "./assembly-receipts.js";
+import { localRenderFailure } from "./local-assembly-failure.js";
+import type { MediaRenderer } from "./media-render.js";
+
+type Inputs = Parameters<MediaRenderer["render"]>[0];
+type Result = Awaited<ReturnType<MediaRenderer["render"]>>;
+type Request = {
+  store: RunsStore;
+  context: Context;
+  run: Run;
+  renderer: MediaRenderer;
+  storage: StoragePort | undefined;
+  inputs: Inputs;
+  ordinals: number[];
+};
+
+export async function stagedAssembly(request: Request): Promise<{
+  scope: RenderClaimScope;
+  rendered: Result;
+  assertInputs: (db: Scoped) => Promise<void>;
+}> {
+  const { context, run, store, renderer, storage, inputs, ordinals } = request;
+  if (!storage) throw new Error("Staged assembly requires shared media storage");
+  const snapshot = await store.get(context, run.id);
+  const db = store.scoped(context);
+  const stage = await db.videoRunStep.findFirst({
+    where: { runId: run.id, key: "ASSEMBLING", attempt: 1, state: "RUNNING" },
+    select: { id: true },
+  });
+  if (!stage) throw new AssemblyInterrupted(null);
+  const assertInputs = (db: Scoped): Promise<void> =>
+    assertSavedInputs(db, run.id, ordinals, inputs);
+  await assertInputs(db);
+  const { scope, task } = await claimAssemblyRender(store, context, snapshot, stage.id, {
+    clips: inputs.clips.map((clip) => ({ ...clip, receipt: pinned(clip.receipt) })),
+    narration: pinned(inputs.narration),
+    music: pinned(inputs.music),
+    transcript: inputs.transcript,
+    language: inputs.language,
+    pace: inputs.pace,
+  });
+  const result = await runRenderTask(task, renderer, storage).catch((error: unknown) => {
+    throw localRenderFailure(error);
+  });
+  return { scope, rendered: await readStagedRender(storage, scope, result), assertInputs };
+}
+
+function pinned(receipt: MediaReceipt): Pick<MediaReceipt, "objectKey" | "checksumSha256"> {
+  return { objectKey: receipt.objectKey, checksumSha256: receipt.checksumSha256 };
+}
+
+async function assertSavedInputs(
+  db: Scoped,
+  runId: string,
+  ordinals: number[],
+  inputs: Inputs,
+): Promise<void> {
+  const shots = await selectedShotReceipts(db, runId, ordinals);
+  const audio = await assemblyReceipts(db, runId);
+  const same = (saved: MediaReceipt | undefined, expected: MediaReceipt): boolean =>
+    saved?.providerJobId === expected.providerJobId &&
+    saved?.objectKey === expected.objectKey &&
+    saved.checksumSha256 === expected.checksumSha256;
+  if (
+    shots.length !== inputs.clips.length ||
+    shots.some((shot, i) => !same(shot, inputs.clips[i]!.receipt)) ||
+    !same(
+      audio.findLast((item) => item.key === inputs.narration.key),
+      inputs.narration,
+    ) ||
+    !same(
+      audio.findLast((item) => item.key === inputs.music.key),
+      inputs.music,
+    )
+  )
+    throw new AssemblyInterrupted(0);
+}
