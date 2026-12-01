@@ -202,3 +202,29 @@ it("uses only the touched verified chunk for a tiny range and no reads for HEAD"
   ).rejects.toThrow("integrity validation");
   expect(close).toHaveBeenCalledTimes(3);
 });
+
+it("stops reading chunks and closes storage when the client disconnects mid-read", async () => {
+  const body = Buffer.alloc(1024 * 1024, 3);
+  const abort = new AbortController();
+  const read = vi.fn(async (offset: number, length: number): Promise<Buffer> => {
+    abort.abort();
+    return body.subarray(offset, offset + length);
+  });
+  const close = vi.fn().mockResolvedValue(undefined);
+  const storage = Object.assign(new StubStorage(), {
+    openObject: async () => ({ byteSize: body.byteLength, read, close }),
+  });
+  const input = {
+    storage,
+    workspaceId: "workspace",
+    objectKey: "object",
+    byteSize: body.byteLength,
+    checksumSha256: sha256Hex(body),
+    label: "Asset",
+  };
+  await expect(readMediaBody(input, { signal: abort.signal }, null)).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(1);
+});

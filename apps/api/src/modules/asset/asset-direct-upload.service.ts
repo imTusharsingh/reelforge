@@ -56,9 +56,12 @@ export class AssetDirectUploadService {
   public async complete(context: WorkspaceContext, uploadId: string): Promise<AssetRecord> {
     const transfer = this.transfer(context);
     if (!isUuid(uploadId)) throw new BadRequestException("uploadId must be a UUID");
-    const pending = await this.db.asset.findFirst({
-      where: { workspaceId: context.workspaceId, id: uploadId, createdByUserId: context.userId },
-    });
+    const where = {
+      workspaceId: context.workspaceId,
+      id: uploadId,
+      createdByUserId: context.userId,
+    };
+    const pending = await this.db.asset.findFirst({ where });
     if (!pending) throw new NotFoundException("Upload not found");
     if (pending.status === "PUBLISHED") return pending;
     if (
@@ -83,9 +86,15 @@ export class AssetDirectUploadService {
       byteSize,
       contentType: pending.mediaType,
     };
-    const body = await transfer.read(source).catch(() => {
+    let body: Buffer;
+    try {
+      body = await transfer.read(source);
+    } catch {
+      // A concurrent completion can commit and remove staging after our initial read.
+      const published = await this.db.asset.findFirst({ where: { ...where, status: "PUBLISHED" } });
+      if (published) return published;
       throw new ConflictException("The staged upload is missing or incomplete");
-    });
+    }
     const verified = validateUploadPayload(
       {
         body,

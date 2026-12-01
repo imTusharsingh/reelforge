@@ -63,6 +63,33 @@ describe.skipIf(!process.env.DATABASE_URL)("direct asset upload with scoped comp
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
+  it("returns the published asset when a concurrent completion removed staging", async () => {
+    const t = await tenant();
+    const reading = Promise.withResolvers<void>();
+    const removed = Promise.withResolvers<void>();
+    const prepare = vi.fn().mockResolvedValue({ url: "https://fixture.invalid", fields: {} });
+    const read = vi
+      .fn<() => Promise<Buffer>>()
+      .mockImplementationOnce(async () => {
+        reading.resolve();
+        await removed.promise;
+        throw new Error("staging removed by the other completion");
+      })
+      .mockResolvedValue(sample);
+    const remove = vi.fn(async (): Promise<void> => {
+      removed.resolve();
+    });
+    const storage = Object.assign(t.storage, { directUpload: { prepare, read, remove } });
+    const service = new AssetDirectUploadService(t.db, storage);
+    const { uploadId } = await service.prepare(t.context, metadata);
+    const waiting = service.complete(t.context, uploadId);
+    await reading.promise;
+    const first = await service.complete(t.context, uploadId);
+    await expect(waiting).resolves.toEqual(first);
+    expect(sha256Hex(await storage.getObject(first))).toBe(metadata.checksumSha256);
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
   it("denies oversized metadata and refuses direct transfer when the backend is disabled", async () => {
     const t = await tenant();
     const prepare = vi.fn();
