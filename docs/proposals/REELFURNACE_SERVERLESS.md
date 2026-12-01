@@ -265,3 +265,22 @@ hung local encoder or storage call cannot keep that container running forever.
 This is a last-resort cap, not cancellation. Deployment still needs an
 account-level reaper for orphaned tasks and an immediate stop path for runs
 cancelled after a task is launched.
+
+### Direct large asset uploads
+
+A separate private AWS `STORAGE_S3_UPLOAD_BUCKET` enables the two-step asset
+upload endpoint. An editor first sends metadata (including file size,
+SHA-256 and rights) to `POST /api/v1/workspaces/:workspaceId/assets/direct-uploads`.
+The response gives a five-minute S3 POST form constrained to one staging key,
+exact file size and media type. After the browser posts the file, call
+`POST /api/v1/workspaces/:workspaceId/assets/direct-uploads/:id/complete`.
+Completion is scoped to the same uploader, verifies the staged size,
+checksum and original format rules, and publishes one asset. Repeating
+completion returns the same published record. The original JSON upload
+and version endpoints are unchanged.
+
+Configure the temporary bucket with public access blocked, a restricted
+browser CORS origin, and an expiry lifecycle for all staging objects.
+Keep its permissions separate from final media. Run a live cross-origin
+smoke (including a 4.5 MB fixture and retries) before the buffered API
+cutover. Large **replacement versions** do not use this new endpoint yet.

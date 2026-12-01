@@ -15,6 +15,7 @@ import {
   type StoragePutResult,
   type StorageReader,
   type VersionedDownload,
+  type DirectUploadPort,
 } from "./storage.port.js";
 
 type GetSigner = (command: GetObjectCommand, expiresIn: number) => Promise<string>;
@@ -26,6 +27,7 @@ export class S3StorageAdapter implements StoragePort {
     private readonly client: Pick<S3Client, "send">,
     private readonly bucket: string,
     private readonly signer?: GetSigner,
+    public readonly directUpload?: DirectUploadPort,
   ) {}
 
   public async putObject(input: StoragePutInput): Promise<StoragePutResult> {

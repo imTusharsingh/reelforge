@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { LocalFilesystemStorageAdapter } from "./local-storage.adapter.js";
 import { S3StorageAdapter } from "./s3-storage.adapter.js";
+import { S3DirectUpload } from "./s3-direct-upload.js";
 import type { StoragePort } from "./storage.port.js";
 
 export function createStorageAdapter(env: NodeJS.ProcessEnv = process.env): StoragePort {
@@ -26,6 +27,7 @@ function createS3Adapter(env: NodeJS.ProcessEnv): StoragePort {
   const bucket = env.STORAGE_S3_BUCKET?.trim();
   const region = env.STORAGE_S3_REGION?.trim();
   const signing = env.STORAGE_S3_SIGNED_DOWNLOADS === "1";
+  const uploadBucket = env.STORAGE_S3_UPLOAD_BUCKET?.trim();
   const endpoint = env.STORAGE_S3_ENDPOINT?.trim() || undefined;
   const accessKeyId = env.STORAGE_S3_ACCESS_KEY_ID?.trim();
   const secretAccessKey = env.STORAGE_S3_SECRET_ACCESS_KEY?.trim();
@@ -33,6 +35,8 @@ function createS3Adapter(env: NodeJS.ProcessEnv): StoragePort {
     throw new Error("S3 storage requires STORAGE_S3_BUCKET and STORAGE_S3_REGION");
   if (Boolean(accessKeyId) !== Boolean(secretAccessKey))
     throw new Error("S3 storage credentials must be supplied as a pair");
+  if (uploadBucket && (endpoint || uploadBucket === bucket))
+    throw new Error("Direct upload requires a separate AWS S3 staging bucket");
   if (signing && endpoint) throw new Error("Signed downloads require AWS S3 versioning");
   if (endpoint) {
     if (!accessKeyId || !secretAccessKey)
@@ -53,7 +57,7 @@ function createS3Adapter(env: NodeJS.ProcessEnv): StoragePort {
     region,
     ...(endpoint ? { endpoint, forcePathStyle: true } : {}),
     ...(accessKeyId && secretAccessKey ? { credentials: { accessKeyId, secretAccessKey } } : {}),
-    ...(signing && { ignoreConfiguredEndpointUrls: true }),
+    ...((signing || uploadBucket) && { ignoreConfiguredEndpointUrls: true }),
     requestChecksumCalculation: "WHEN_REQUIRED",
     responseChecksumValidation: "WHEN_REQUIRED",
   });
@@ -63,5 +67,6 @@ function createS3Adapter(env: NodeJS.ProcessEnv): StoragePort {
     signing
       ? (command, expiresIn): Promise<string> => getSignedUrl(client, command, { expiresIn })
       : undefined,
+    uploadBucket ? new S3DirectUpload(client, uploadBucket) : undefined,
   );
 }

@@ -96,6 +96,24 @@ function validateFilename(value: unknown): string {
   return cleaned;
 }
 
+export function validateUploadMetadata(
+  input: { declaredMediaType: string; filename: string; byteSize: number; checksumSha256: string },
+  maxBytes = DEFAULT_MAX_ASSET_BYTES,
+): ValidatedUpload {
+  const mediaType = normalizeMediaType(input.declaredMediaType);
+  if (!mediaType) throw new BadRequestException("Unsupported media type");
+  if (!Number.isSafeInteger(input.byteSize) || input.byteSize < 1 || input.byteSize > maxBytes)
+    throw new BadRequestException("Upload size is outside the allowed range");
+  if (!/^[a-f0-9]{64}$/u.test(input.checksumSha256))
+    throw new BadRequestException("checksumSha256 is invalid");
+  return {
+    mediaType,
+    filename: validateFilename(input.filename),
+    byteSize: input.byteSize,
+    checksumSha256: input.checksumSha256,
+  };
+}
+
 export function validateUploadPayload(
   input: Readonly<{ body: Buffer; declaredMediaType: string; filename: string }>,
   maxBytes: number = DEFAULT_MAX_ASSET_BYTES,

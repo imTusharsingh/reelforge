@@ -39,7 +39,20 @@ export type VersionedDownload = Readonly<{
   expiresInSeconds: number;
 }>;
 
+export type DirectUpload = {
+  uploadId: string;
+  workspaceId: string;
+  byteSize: number;
+  contentType: string;
+};
+export type DirectUploadPort = {
+  prepare(input: DirectUpload): Promise<{ url: string; fields: Record<string, string> }>;
+  read(input: DirectUpload): Promise<Buffer>;
+  remove(input: DirectUpload): Promise<void>;
+};
+
 export interface StoragePort {
+  readonly directUpload?: DirectUploadPort | undefined;
   signedVersionedDownload?(input: VersionedDownload): Promise<string | undefined>;
   openObject?(input: { workspaceId: string; objectKey: string }): Promise<StorageReader>;
   /** Publish a complete object atomically and remove temporary bytes on failure. */
