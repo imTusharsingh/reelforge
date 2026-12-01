@@ -70,8 +70,10 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
 });
 
 test("public hero previews a Short on mobile and desktop", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Make ideas move." })).toBeVisible();
+  await checkPublicMark(page, "light");
   const studio = page.getByRole("figure", { name: "Interactive Short editor demo" });
   await expect(studio).toBeVisible();
   const frame = studio.locator("[data-scene]");
@@ -118,8 +120,20 @@ test("public hero previews a Short on mobile and desktop", async ({ page }) => {
     "href",
     "/create-account",
   );
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkPublicMark(page, "dark");
   await accessible(page);
 });
+
+async function checkPublicMark(page: Page, mode: "light" | "dark"): Promise<void> {
+  const brand = page.getByRole("banner").getByRole("img", { name: "ReelFurnace", exact: true });
+  const mark = "/brand/reelfurnace-mark.svg";
+  await expect(brand.locator("img")).toHaveAttribute("src", mark);
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", mark);
+  expect((await page.request.get(mark)).ok()).toBe(true);
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "forge");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", mode);
+}
 
 async function completeFirstSetup(page: Page): Promise<void> {
   await register(page);

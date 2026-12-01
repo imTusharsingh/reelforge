@@ -18,7 +18,9 @@ it("resolves both saved choices before paint and rejects unknown palettes", () =
   expect(evaluate("light", "midnight", false)).toEqual({ theme: "light", palette: "studio" });
   expect(evaluate("system", "pine", false)).toEqual({ theme: "dark", palette: "aperture" });
   expect(evaluate("dark", "ember", true)).toEqual({ theme: "dark", palette: "film" });
-  expect(evaluate(null, "constructor", true)).toEqual({ theme: "light", palette: "studio" });
+  expect(evaluate(null, "constructor", true)).toEqual({ theme: "light", palette: "forge" });
+  expect(evaluate(null, null, true)).toEqual({ theme: "light", palette: "forge" });
+  expect(evaluate("dark", "iris", true)).toEqual({ theme: "dark", palette: "iris" });
 });
 
 it("switches palettes separately from mode, follows system changes, and receives storage updates", async () => {
@@ -44,6 +46,7 @@ it("switches palettes separately from mode, follows system changes, and receives
       ),
     );
     expect([dataset.theme, dataset.palette]).toEqual(["dark", "studio"]);
+    expect(host.querySelectorAll('input[name="studio-palette"]')).toHaveLength(10);
     const aperture = host.querySelector<HTMLInputElement>('input[value="aperture"]')!;
     await act(async () => aperture.click());
     expect(localStorage.getItem(paletteKey)).toBe("aperture");

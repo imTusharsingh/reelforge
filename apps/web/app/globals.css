@@ -1792,6 +1792,34 @@ td {
   --swatch-accent: #65c7bd;
   --swatch-ink: #293c42;
 }
+.rf-palette[data-palette-option="forge"] {
+  --swatch-accent: #ba603c;
+  --swatch-ink: #32282a;
+}
+.rf-palette[data-palette-option="saffron"] {
+  --swatch-accent: #9c6209;
+  --swatch-ink: #382e21;
+}
+.rf-palette[data-palette-option="moss"] {
+  --swatch-accent: #709046;
+  --swatch-ink: #2a3527;
+}
+.rf-palette[data-palette-option="fjord"] {
+  --swatch-accent: #3186a2;
+  --swatch-ink: #243949;
+}
+.rf-palette[data-palette-option="iris"] {
+  --swatch-accent: #8658c3;
+  --swatch-ink: #352943;
+}
+.rf-palette[data-palette-option="rose"] {
+  --swatch-accent: #bb5978;
+  --swatch-ink: #412d3b;
+}
+.rf-palette[data-palette-option="slate"] {
+  --swatch-accent: #6a8199;
+  --swatch-ink: #303a46;
+}
 .rf-palette:has(:checked) {
   border-color: var(--rf-accent);
   background: var(--rf-accent-dim);
