@@ -4,6 +4,7 @@ import { AppModule, mediaRuntimeGate } from "../../../app-module.js";
 import { fargateSettings } from "../../composition/fargate-assembly.js";
 import { VideoRunEngine } from "../../orchestration/video-run.engine.js";
 import type { Database } from "../runs.types.js";
+import { bestEffortRelayNudge } from "./wake-nudge.js";
 import { runWakeBatch } from "./run-wake-batch.js";
 
 type Runtime = {
@@ -18,7 +19,9 @@ export async function handler(event: unknown): ReturnType<typeof runWakeBatch> {
     throw error;
   });
   const { db, engine } = await runtime;
-  return runWakeBatch(db, event, engine.process.bind(engine));
+  const result = await runWakeBatch(db, event, engine.process.bind(engine));
+  await bestEffortRelayNudge();
+  return result;
 }
 
 async function start(): Promise<Runtime> {

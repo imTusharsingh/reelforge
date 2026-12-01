@@ -9,6 +9,7 @@ import {
   type RunJob,
   type Transaction,
 } from "../runs.types.js";
+import { bestEffortRelayNudge } from "./wake-nudge.js";
 import { recordRunWake } from "./run-wake-outbox.js";
 
 const stages = z.enum([
@@ -59,6 +60,7 @@ export class WakeQueue implements RunQueuePort {
 
   public async enqueue(job: RunJob, revision: number, delay = 0): Promise<void> {
     await persistWake(this.db, job, revision, delay);
+    await bestEffortRelayNudge();
   }
 
   public async fanout(job: RunJob, stepIds: string[], revision: number): Promise<void> {
@@ -69,6 +71,7 @@ export class WakeQueue implements RunQueuePort {
       }
       if (stepIds.length === 0) await persistWake(tx, job, revision, 0);
     });
+    await bestEffortRelayNudge();
   }
 
   public async close(): Promise<void> {

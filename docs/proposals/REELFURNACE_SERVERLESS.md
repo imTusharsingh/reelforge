@@ -214,3 +214,12 @@ the current revision and whether updates are expected to be quiet. Stable,
 paused and background-tab views slow down, and the browser refreshes the full
 run detail only when the revision increases. Quiet runs still surface late
 billing updates. Redis/SSE mode remains the default.
+
+With a **separate standard SQS nudge queue** configured as
+`RUN_WAKE_NUDGE_QUEUE_URL`, a committed enqueue or finished consumer batch
+signals the relay once. After a batch the relay schedules another delayed
+nudge only when the database contains due or future work. This avoids a
+constant one-minute probe of a sleeping database. A separately configured
+low-frequency repair trigger is still needed to recover a lost nudge. Queue
+leases tolerate duplicate nudges; neither queue nor trigger is provisioned
+by this branch.

@@ -35,6 +35,7 @@ import type { ProviderKeyPins } from "../openai/provider-key-version.js";
 import { defaultProviderModels, type ProviderModels } from "@reelforge/ai-providers";
 import { WorkspaceModels } from "../openai/workspace-models.js";
 import { ProviderKeys } from "../openai/provider-keys.js";
+import { bestEffortRelayNudge } from "./wake/wake-nudge.js";
 import { recordActiveRunWake } from "./wake/wake-queue.js";
 import type { RunsEvents } from "./runs.events.js";
 
@@ -78,7 +79,7 @@ export class RunsService {
     const requestContext = currentContext(),
       traceparent = requestContext && formatTraceparent(requestContext);
     try {
-      return await this.store.db.$transaction(async (tx) => {
+      const created = await this.store.db.$transaction(async (tx) => {
         const scoped = this.store.scoped(context, tx);
         const run = await scoped.videoRun.create({
           data: {
@@ -103,6 +104,8 @@ export class RunsService {
         await this.recordCreation(scoped, tx, run);
         return run;
       });
+      if (this.store.useWakeOutbox) await bestEffortRelayNudge();
+      return created;
     } catch (error) {
       const winner = await db.videoRun.findFirst({ where: { idempotencyKey } });
       if (winner) return this.replay(winner, briefId);

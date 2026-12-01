@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { runsFixture } from "../runs.fixture.js";
+import { nextRelayDue } from "./wake-nudge.js";
 import { recordRunWake, relayRunWakes, wakeMessage } from "./run-wake-outbox.js";
 
 describe.skipIf(!process.env.DATABASE_URL)("Postgres run wake outbox", () => {
@@ -107,5 +108,20 @@ describe.skipIf(!process.env.DATABASE_URL)("Postgres run wake outbox", () => {
       pending.resolve();
     }
     await expect(old).resolves.toEqual({ sent: 0, deferred: 0, stale: 1 });
+  });
+  it("sleeps until the first pending row can actually be claimed and does not wake an empty tenant", async () => {
+    const t = await tenant();
+    const job = t.runs.job(t.context, t.run.id);
+    expect(await nextRelayDue(t.db, job.workspaceId)).toBeNull();
+    const due = new Date(Date.now() + 8000);
+    const id = await recordRunWake(t.db, job, "leased", due);
+    const future = new Date(due.getTime() + 2000);
+    await recordRunWake(t.db, job, "next", future);
+    const leaseUntil = new Date(future.getTime() + 4000);
+    await t.db.runWake.update({
+      where: { id },
+      data: { leaseUntil, leaseToken: randomUUID() },
+    });
+    expect(await nextRelayDue(t.db, job.workspaceId)).toEqual(future);
   });
 });
