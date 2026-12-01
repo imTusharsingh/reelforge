@@ -122,7 +122,7 @@ async function submitCritic<T>(
   if (!modelId) throw new ConflictException("Critic text model is not configured");
   const budget = await db.budgetEnvelope.findFirst({ where: { runId: run.id } });
   if (!budget) throw new ConflictException("Critic budget envelope is unavailable");
-  const native = await ports.get(context);
+  const native = await ports.forRun(context, run);
   const cost = criticReservationCents();
   const paid = native.text.completePaid?.bind(native.text);
   const step = await accounts.begin(

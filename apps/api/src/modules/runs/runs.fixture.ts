@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll } from "vitest";
+import { afterAll, vi } from "vitest";
 import { createDatabaseClient, seedWorkspaceFoundations } from "@reelforge/database";
 import { ChannelBriefSchema, type ChannelBrief, type AutonomyLevel } from "@reelforge/contracts";
 import { UsageBudgetService } from "../usage-budget/usage-budget.service.js";
@@ -141,6 +141,7 @@ export function runsFixture(maxConnections?: number): {
       const artifacts = new RunsArtifacts(storage, store),
         runs = new RunsService(store, artifacts, {
           requireGenerationKey: async (): Promise<void> => {},
+          pinGenerationKeys: vi.fn(),
         });
       const stop = { stopped: false, scope: null, reason: null };
       const boundary = new RunsBoundary({ check: async (): Promise<typeof stop> => stop }, runs);

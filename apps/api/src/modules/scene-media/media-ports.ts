@@ -5,7 +5,8 @@ import type { ShotSpec } from "@reelforge/contracts";
 import { ProvidersRuntime } from "../openai/providers.runtime.js";
 import { AssetService } from "../asset/asset.service.js";
 import { ReferenceLibraryService } from "../reference-library/reference-library.service.js";
-import type { Context } from "../runs/runs.types.js";
+import { runProviderKeyPins } from "../openai/provider-key-version.js";
+import type { Context, Run, Step } from "../runs/runs.types.js";
 import { MediaAccess } from "./media-access.js";
 import { MediaJobs } from "./media-jobs.js";
 @Injectable()
@@ -53,8 +54,19 @@ export class MediaPorts {
       }),
     );
   }
+  public forRun(context: Context, run: Run): ReturnType<MediaPorts["get"]> {
+    return this.get(context, run);
+  }
+  public async forAdmittedStep(
+    context: Context,
+    step: Pick<Step, "runId">,
+  ): ReturnType<MediaPorts["get"]> {
+    const run = await this.access.runs.store.get(context, step.runId);
+    return this.get(context, run, "collection");
+  }
   public async get(
     context: Context,
+    run: Run,
     videoShot?: ShotSpec | "collection",
   ): Promise<Awaited<ReturnType<ProvidersRuntime["ports"]>>> {
     // Video ports resolve these immediately when they start their HTTP request.
@@ -74,7 +86,11 @@ export class MediaPorts {
         return prepared.media;
       },
     };
-    const ports = await this.providers.ports(context, references);
+    const ports = await this.providers.ports(
+      context,
+      references,
+      runProviderKeyPins(run.inputSnapshot),
+    );
     if (!videoShot) ports.assertKey("gemini");
     return ports;
   }

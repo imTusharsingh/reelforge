@@ -127,7 +127,9 @@ function fixture(
     complete: settle,
     recoverUndispatched: async () => false,
   } as unknown as MediaAccounts;
-  const ports = { get: async () => ({ text: { completePaid: native } }) } as unknown as MediaPorts;
+  const ports = {
+    forRun: async () => ({ text: { completePaid: native } }),
+  } as unknown as MediaPorts;
   return {
     service: new RunCritic(
       access,

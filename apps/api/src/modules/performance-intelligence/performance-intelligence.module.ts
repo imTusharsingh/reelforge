@@ -1,4 +1,4 @@
-import { ProviderKeys } from "../openai/provider-keys.js";
+import { ProviderKeyUnavailable, ProviderKeys } from "../openai/provider-keys.js";
 import { ProvidersModule } from "../openai/providers.module.js";
 import { Module } from "@nestjs/common";
 import { AnalyticsModule } from "../analytics/analytics.module.js";
@@ -33,7 +33,10 @@ import { GeminiInsightReportLlm } from "../openai/gemini.legacy.js";
       useFactory:
         (keys: ProviderKeys): InsightReportLlmFactory =>
         async (context) => {
-          const key = await keys.insightKey(context);
+          const key = await keys.insightKey(context).catch((error: unknown) => {
+            if (error instanceof ProviderKeyUnavailable) return undefined;
+            throw error;
+          });
           const model = process.env.GEMINI_TEXT_MODEL?.trim();
           return key && model
             ? new GeminiInsightReportLlm(key, model)

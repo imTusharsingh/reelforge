@@ -92,6 +92,7 @@ describe.skipIf(!enabled)("V7 persisted Brief versions", () => {
     );
     const runs = new RunsService(store, artifacts, {
       requireGenerationKey: async (): Promise<void> => {},
+      pinGenerationKeys: vi.fn(),
     });
     const run = await runs.create(context, legacy.id, randomUUID());
     await db.videoRun.update({

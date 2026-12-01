@@ -21,7 +21,7 @@ export class MediaFrames {
     private readonly runner: SpawnProcessRunner,
   ) {}
   public async prepare(context: Context, run: Run, shot: ShotSpec): Promise<VideoOptions | null> {
-    const ports = await this.ports.get(context);
+    const ports = await this.ports.forRun(context, run);
     const refs = await this.ports.references(context, shot);
     const frame = await this.jobs.tick(
       context,

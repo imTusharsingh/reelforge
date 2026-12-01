@@ -106,7 +106,7 @@ describe.skipIf(
     await t.storage.deleteObject(object);
     const { assembly, renderer, access, accounts, ports } = bindMedia(t, native);
     const render = vi.spyOn(renderer, "render");
-    await expect(ports.get(t.context, shot)).rejects.toThrow();
+    await expect(ports.get(t.context, t.run, shot)).rejects.toThrow();
     const admitted = await t.db.videoRunStep.findUniqueOrThrow({ where: { id: first.id } });
     const download = vi.spyOn(native.omni, "fetch");
     const write = vi.spyOn(t.artifacts, "put");

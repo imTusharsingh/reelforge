@@ -98,7 +98,7 @@ export class MediaPlanning {
   private imagePort(context: Context, run: Run): ImageGenPort {
     return {
       generate: async (input): ReturnType<ImageGenPort["generate"]> => {
-        const ports = await this.ports.get(context);
+        const ports = await this.ports.forRun(context, run);
         const references = await this.ports.references(context, {
           references: input.references.map((ref) => ({
             referenceAssetId: ref.referenceId,
@@ -263,7 +263,7 @@ export class MediaPlanning {
       ));
     const result = pending
       ? replayPlanningText(step)
-      : await dispatchPlanningText(this.ports, this.accounts, context, step, input);
+      : await dispatchPlanningText(this.ports, this.accounts, context, run, step, input);
     await this.validateAcceptedPlan(
       context,
       run,

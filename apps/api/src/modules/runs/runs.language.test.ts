@@ -47,7 +47,7 @@ function fixture(language: string): {
       db: { $transaction: transaction },
     } as unknown as RunsStore,
     {} as RunsArtifacts,
-    { requireGenerationKey },
+    { requireGenerationKey, pinGenerationKeys: vi.fn() },
   );
   const context: Context = { workspaceId, userId: randomUUID(), role: "OWNER" };
   return { runs, context, id, findFirst, count, transaction, requireGenerationKey };

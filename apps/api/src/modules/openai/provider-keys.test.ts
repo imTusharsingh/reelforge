@@ -79,7 +79,7 @@ describe("write-only provider credentials", () => {
     expect(parseVendor("xai")).toBe("xai");
     expect(await keys.resolve(context, "gemini")).toBeUndefined();
     delegate.findUnique.mockResolvedValue({ keyVersion: "future" });
-    await expect(keys.resolve(context, "gemini")).rejects.toThrow("version");
+    await expect(keys.resolve(context, "gemini")).rejects.toThrow("saved provider key");
   });
   it("rejects malformed keys before encryption and storage", async () => {
     const { keys, delegate } = setup();

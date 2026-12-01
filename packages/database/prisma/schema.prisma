@@ -254,6 +254,7 @@ model Workspace {
   budgetEnvelopeRows              BudgetEnvelope[]
   runEventRows                    RunEvent[]
   providerKeyRows                 ProviderKey[]
+  providerCredentialVersions      ProviderKeyVersion[]
   providerCapabilityRows          ProviderCapability[]
   providerVideoHealth             ProviderVideoHealth[]
   shotSpecRows                    ShotSpec[]
@@ -2895,6 +2896,21 @@ model ChannelReferenceDefaults {
 enum BudgetRoute {
   PRIMARY
   FALLBACK
+}
+
+model ProviderKeyVersion {
+  workspaceId String    @map("workspace_id") @db.Uuid
+  providerId  String    @map("provider_id")
+  id          String    @db.VarChar(64)
+  ciphertext  String
+  nonce       String
+  tag         String
+  keyVersion  String    @map("key_version")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, providerId, id])
+  @@map("provider_key_versions")
 }
 
 model ProviderKey {

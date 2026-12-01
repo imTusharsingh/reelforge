@@ -192,7 +192,9 @@ describe("V10 autonomous scheduled discovery", () => {
     const workspaceKey = "AIza" + "mR4".repeat(12);
     await keys.write(context, "gemini", { key: workspaceKey });
     findUnique.mockImplementation(async ({ where }) =>
-      where.workspaceId_providerId.providerId === "gemini" ? upsert.mock.calls[0]![0].create : null,
+      where.workspaceId_providerId.providerId === "gemini"
+        ? upsert.mock.calls[0]![0].create
+        : { keyVersion: "unreadable" },
     );
     await service.scheduledTick(now);
     expect(store.claim).toHaveBeenCalledExactlyOnceWith(context, channelId, "2026-11-16", now);

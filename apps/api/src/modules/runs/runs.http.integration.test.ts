@@ -6,6 +6,7 @@ import request from "supertest";
 import { randomBytes, randomUUID } from "node:crypto";
 import { assertOwnerReportedTextEvidence } from "./runs.http-text-evidence.fixture.js";
 import { TokenVault } from "../social-accounts/token-vault.js";
+import { runProviderKeyPins } from "../openai/provider-key-version.js";
 import { ProviderKeys } from "../openai/provider-keys.js";
 import { RunsModule } from "./runs.module.js";
 import { RunsService } from "./runs.service.js";
@@ -116,6 +117,35 @@ describe.skipIf(!process.env.DATABASE_URL)("V3 run HTTP boundary", () => {
       expect(
         await t.store.scoped(t.context).videoRun.findFirst({ where: { idempotencyKey } }),
       ).toBeNull();
+    } finally {
+      await keys.write(t.context, "gemini", { key });
+    }
+  });
+  it("pins credential versions on admission and preserves older ones through replacement and removal", async () => {
+    const nextKey = "AIza" + "bC2".repeat(12);
+    const service = app.get(RunsService);
+    const first = await service.create(t.context, t.brief.id, randomUUID());
+    const firstPins = runProviderKeyPins(first.inputSnapshot);
+    expect(firstPins?.gemini).toMatch(/^[a-f0-9]{64}$/);
+    expect(firstPins?.xai).toBeNull();
+    expect(JSON.stringify(first.inputSnapshot)).not.toContain(key);
+    try {
+      await keys.write(t.context, "gemini", { key: nextKey });
+      const second = await service.create(t.context, t.brief.id, randomUUID());
+      const secondPins = runProviderKeyPins(second.inputSnapshot);
+      expect(secondPins?.gemini).not.toBe(firstPins?.gemini);
+      await keys.remove(t.context, "gemini");
+      expect(await keys.resolve(t.context, "gemini")).toBeUndefined();
+      expect(
+        await keys.resolve({ ...t.context, role: "EDITOR" }, "gemini", firstPins!.gemini),
+      ).toBe(key);
+      await expect(
+        keys.resolve({ ...t.context, role: "VIEWER" }, "gemini", firstPins!.gemini),
+      ).rejects.toThrow("Editor permission");
+      expect(await keys.resolve(t.context, "gemini", secondPins!.gemini)).toBe(nextKey);
+      await expect(keys.resolve(other.context, "gemini", firstPins!.gemini)).rejects.toThrow(
+        "saved provider key",
+      );
     } finally {
       await keys.write(t.context, "gemini", { key });
     }

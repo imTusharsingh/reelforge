@@ -45,13 +45,17 @@ export class MediaBindings {
     generation.resolvePorts = (...args): ReturnType<NonNullable<RunGeneration["resolvePorts"]>> =>
       this.resolveVideoPorts(...args);
     generation.recoverKeyframe = async (context, step): Promise<number | null> =>
-      this.jobs.recoverKeyframe(context, step, (await this.ports.get(context)).image);
+      this.jobs.recoverKeyframe(
+        context,
+        step,
+        (await this.ports.forAdmittedStep(context, step)).image,
+      );
     const planning = module.get(RunPlanning, { strict: false });
     planning.collectAdmittedReference = async (context, step): Promise<number | null> =>
       this.jobs.collectReference(
         context,
         step,
-        (await this.ports.get(context, "collection")).image,
+        (await this.ports.forAdmittedStep(context, step)).image,
       );
     planning.recoverTextJournal = (context): Promise<void> =>
       recoverTextEvidence(this.access, context);
@@ -94,7 +98,7 @@ export class MediaBindings {
       : await this.frames.prepare(context, run, shot);
     if (!options) return null;
     const [ports, videoState] = await Promise.all([
-      this.ports.get(context, admitted ? "collection" : shot),
+      this.ports.get(context, run, admitted ? "collection" : shot),
       admitted ? undefined : this.ports.videoState(context.workspaceId),
     ]);
     const routed = (

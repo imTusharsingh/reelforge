@@ -180,6 +180,7 @@ describe.skipIf(!process.env.DATABASE_URL)("durable video router admission", () 
     const keys = new ProviderKeys(t.db, new TokenVault(randomBytes(32).toString("base64url")));
     const originalKey = "AIza" + "mR4".repeat(12);
     await keys.write(t.context, "gemini", { key: originalKey });
+    const pins = await t.db.$transaction((tx) => keys.pinGenerationKeys(t.context, tx));
     const runtime = fixtureRuntime(t, new Map(), keys);
     const refs = { resolve: async (): Promise<[]> => [] };
     const mediaUrl = "https://storage.googleapis.com/fixture/clip.mp4";
@@ -228,7 +229,8 @@ describe.skipIf(!process.env.DATABASE_URL)("durable video router admission", () 
       expect.objectContaining({ kind: "NOT_CONFIGURED" }),
     );
     expect(fetcher).toHaveBeenCalledTimes(1);
-    const { omni } = await fixtureRuntime(t, new Map(), keys).ports(t.context, refs);
+    await keys.write(t.context, "gemini", { key: "AIza" + "bC2".repeat(12) });
+    const { omni } = await fixtureRuntime(t, new Map(), keys).ports(t.context, refs, pins);
     const where = { workspaceId, providerId: "gemini" };
     await expect(
       runtime.reconcile(workspaceId, job.idemKey, omni, job.providerJobId),

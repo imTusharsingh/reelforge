@@ -20,8 +20,17 @@ import { autonomyPolicy, StoredChannelBriefSchema, type VideoRunState } from "@r
 import { audioOwnerHold, setSubmissionHold } from "./run-audio.js";
 import { activeSubmissionHold, clearResolvedSubmissionHold } from "./run-outcomes.js";
 import { RunsStore, transitionLocked } from "./runs.store.js";
-import { json, type Context, type Run, type RunJob, type Step, type Json } from "./runs.types.js";
+import {
+  json,
+  type Context,
+  type Run,
+  type RunJob,
+  type Step,
+  type Json,
+  type Transaction,
+} from "./runs.types.js";
 import type { RunQueueHealth, RunsQueue } from "./runs.queue.js";
+import type { ProviderKeyPins } from "../openai/provider-key-version.js";
 import { ProviderKeys } from "../openai/provider-keys.js";
 import type { RunsEvents } from "./runs.events.js";
 
@@ -36,7 +45,10 @@ export class RunsService {
   public constructor(
     public readonly store: RunsStore,
     public readonly artifacts: RunsArtifacts,
-    @Inject(ProviderKeys) private readonly keys: Pick<ProviderKeys, "requireGenerationKey">,
+    @Inject(ProviderKeys) private readonly keys: Pick<
+      ProviderKeys,
+      "requireGenerationKey" | "pinGenerationKeys"
+    >,
   ) {}
   public editor(context: Context): void {
     if (context.role === "VIEWER") throw new ForbiddenException("Editor permission required");
@@ -58,8 +70,8 @@ export class RunsService {
       throw new ConflictException("Brief ownership/version mismatch");
     await this.assertAdmission(context, brief);
     const approvedShorts = await countApprovedShorts(db, brief.channelId);
-    const requestContext = currentContext();
-    const traceparent = requestContext && formatTraceparent(requestContext);
+    const requestContext = currentContext(),
+      traceparent = requestContext && formatTraceparent(requestContext);
     try {
       return await this.store.db.$transaction(async (tx) => {
         const scoped = this.store.scoped(context, tx);
@@ -78,6 +90,7 @@ export class RunsService {
             inputSnapshot: json({
               brief,
               actorId: context.userId,
+              ...(await this.keySnapshot(context, tx)),
               ...(traceparent ? { traceparent } : {}),
             }),
           },
@@ -99,6 +112,13 @@ export class RunsService {
       if (winner) return this.replay(winner, briefId);
       throw error;
     }
+  }
+  private async keySnapshot(
+    context: Context,
+    tx: Transaction,
+  ): Promise<{ providerKeyPins?: ProviderKeyPins }> {
+    const pins = await this.keys.pinGenerationKeys(context, tx);
+    return pins ? { providerKeyPins: pins } : {};
   }
   private async assertAdmission(
     context: Context,

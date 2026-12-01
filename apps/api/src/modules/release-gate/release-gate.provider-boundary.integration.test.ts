@@ -171,6 +171,28 @@ suite("M20 release gate: provider boundaries fail clearly with no charge and no 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("degrades optional Insight narratives when a stored Gemini key cannot be decrypted", async () => {
+    if (!db) return;
+    const context = { workspaceId, userId: ownerId, role: "OWNER" as const };
+    await db.providerKey.create({
+      data: {
+        workspaceId,
+        providerId: "gemini",
+        ciphertext: "unreadable-fixture",
+        nonce: "unreadable-fixture",
+        tag: "unreadable-fixture",
+        keyVersion: "env-v1",
+      },
+    });
+    try {
+      const insight = await port<InsightReportLlmFactory>(INSIGHT_REPORT_LLM)(context);
+      expect(insight.isConfigured()).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(await db.usageReservation.count({ where: { workspaceId } })).toBe(0);
+    } finally {
+      await db.providerKey.deleteMany({ where: { workspaceId, providerId: "gemini" } });
+    }
+  });
   it("binds NOT_CONFIGURED email, billing and Instagram boundaries (M12, M17, M18)", async () => {
     if (!db) return;
     const email = port(NOTIFICATION_EMAIL_PORT);
