@@ -10,13 +10,20 @@ import {
 } from "@reelforge/contracts";
 import { z } from "zod";
 import { EMERGENCY_STOP_PORT, type EmergencyStopPort } from "../admin/emergency-stop.types.js";
-import { STORAGE_PORT, type StoragePort } from "../asset/storage/storage.port.js";
+import {
+  STORAGE_PORT,
+  StorageObjectNotFoundError,
+  type StoragePort,
+} from "../asset/storage/storage.port.js";
 import { envelopeRoom } from "../usage-budget/run-envelope.js";
 import { ArtifactSchema, type Artifact, type Context, type Run } from "../runs/runs.types.js";
 import { RunsStore } from "../runs/runs.store.js";
 
 const packaging = z.object({ result: z.object({ packaging: PackagingSchema }) });
 const descriptors = z.object({ storageArtifacts: z.array(ArtifactSchema) });
+
+/** A verified bad package can never pass by retrying the same approved revision. */
+export class InvalidNativePublishingPackage extends ConflictException {}
 
 /** Native preview path; it has no remote destination or legacy publication authority. */
 @Injectable()
@@ -75,7 +82,9 @@ export class VideoRunPublishingSource {
       !video ||
       !manifest
     )
-      throw new ConflictException("The approved Short is missing its saved video package");
+      throw new InvalidNativePublishingPackage(
+        "The approved Short is missing its saved video package",
+      );
     await this.verify(context, run, video, manifest, data.coverFrameTimestampMs);
     return VideoRunPublishingPackageSchema.parse({
       ...data,
@@ -94,7 +103,7 @@ export class VideoRunPublishingSource {
       this.bytes(context, video),
       this.bytes(context, manifest),
     ]);
-    const evidence = AssemblyManifestSchema.safeParse(JSON.parse(receipt.toString("utf8")));
+    const evidence = AssemblyManifestSchema.safeParse(manifestValue(receipt));
     if (
       !evidence.success ||
       evidence.data.workspaceId !== context.workspaceId ||
@@ -105,20 +114,33 @@ export class VideoRunPublishingSource {
       final.length === 0 ||
       coverMs >= evidence.data.durationSeconds * 1000
     )
-      throw new ConflictException("The approved video does not match its saved render evidence");
+      throw new InvalidNativePublishingPackage(
+        "The approved video does not match its saved render evidence",
+      );
   }
   private async bytes(context: Context, artifact: Artifact): Promise<Buffer> {
     if (artifact.expiresAt != null || artifact.byteSize > 128 * 1024 * 1024)
-      throw new ConflictException("The approved media is not a retained deliverable");
-    const bytes = await this.storage.getObject({
-      workspaceId: context.workspaceId,
-      objectKey: artifact.objectKey,
-    });
+      throw new InvalidNativePublishingPackage("The approved media is not a retained deliverable");
+    const bytes = await this.storage
+      .getObject({ workspaceId: context.workspaceId, objectKey: artifact.objectKey })
+      .catch((error: unknown) => {
+        if (error instanceof StorageObjectNotFoundError)
+          throw new InvalidNativePublishingPackage("The approved media file is missing");
+        throw error;
+      });
     if (
       bytes.length !== artifact.byteSize ||
       createHash("sha256").update(bytes).digest("hex") !== artifact.checksumSha256
     )
-      throw new ConflictException("The saved media checksum does not match");
+      throw new InvalidNativePublishingPackage("The saved media checksum does not match");
     return bytes;
+  }
+}
+
+function manifestValue(body: Buffer): unknown {
+  try {
+    return JSON.parse(body.toString("utf8")) as unknown;
+  } catch {
+    throw new InvalidNativePublishingPackage("The saved publishing manifest is not valid JSON");
   }
 }

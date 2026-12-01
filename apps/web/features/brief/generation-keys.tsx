@@ -24,6 +24,16 @@ export function GenerationKeyNotice({
         </Button>
       </Alert>
     );
+  if (keys.data?.unreadable?.includes("gemini"))
+    return (
+      <Alert tone="warning" title="The saved Gemini key can’t be read">
+        {owner ? (
+          <StudioLink href="/settings">Check or replace it in Settings → Provider keys</StudioLink>
+        ) : (
+          "Ask a workspace owner to check the saved key."
+        )}
+      </Alert>
+    );
   if (!keys.data?.gemini)
     return (
       <Alert
@@ -44,6 +54,10 @@ export function GenerationKeyNotice({
       </Alert>
     );
   return discovery || keys.data.xai ? null : (
-    <p className="rf-muted">xAI video fallback is unavailable until a key is added.</p>
+    <p className="rf-muted">
+      {keys.data.unreadable?.includes("xai")
+        ? "xAI video fallback is unavailable because its saved key can’t be read."
+        : "xAI video fallback is unavailable until a key is added."}
+    </p>
   );
 }

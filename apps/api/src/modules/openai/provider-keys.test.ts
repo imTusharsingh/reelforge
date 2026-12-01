@@ -51,7 +51,7 @@ describe("write-only provider credentials", () => {
     await expect(keys.resolve(context, "xai")).rejects.toThrow();
     expect(logger).not.toHaveBeenCalled();
     logger.mockRestore();
-    delegate.findMany.mockResolvedValue([{ providerId: "gemini" }]);
+    delegate.findMany.mockResolvedValue([encrypted]);
     expect(await keys.configured(context)).toEqual({ gemini: true, xai: false });
     await keys.remove(context, "gemini");
     expect(delegate.deleteMany).toHaveBeenCalledWith({
@@ -80,6 +80,27 @@ describe("write-only provider credentials", () => {
     expect(await keys.resolve(context, "gemini")).toBeUndefined();
     delegate.findUnique.mockResolvedValue({ keyVersion: "future" });
     await expect(keys.resolve(context, "gemini")).rejects.toThrow("saved provider key");
+  });
+  it("distinguishes saved keys that the local vault can no longer read without probing providers", async () => {
+    const { keys, delegate } = setup();
+    await keys.write(context, "gemini", { key });
+    const encrypted = delegate.upsert.mock.calls[0]![0].create;
+    delegate.findMany.mockResolvedValue([encrypted]);
+    const failedVault = new ProviderKeys(
+      { providerKey: delegate } as unknown as Database,
+      new TokenVault(randomBytes(32).toString("base64url")),
+    );
+    const fetcher = vi.spyOn(globalThis, "fetch");
+    try {
+      expect(await failedVault.configured(context)).toEqual({
+        gemini: false,
+        xai: false,
+        unreadable: ["gemini"],
+      });
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally {
+      fetcher.mockRestore();
+    }
   });
   it("rejects malformed keys before encryption and storage", async () => {
     const { keys, delegate } = setup();

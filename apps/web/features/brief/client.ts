@@ -18,11 +18,15 @@ export class UnsupportedNarrationLanguageError extends Error {
   }
 }
 export class GenerationKeyRequiredError extends Error {
-  public constructor() {
-    super("Add a Gemini API key in Settings to generate a Short.");
+  public constructor(unreadable = false) {
+    super(
+      unreadable
+        ? "ReelForge can’t read the saved Gemini key. Check it in Settings before generating."
+        : "Add a Gemini API key in Settings to generate a Short.",
+    );
   }
 }
-export type KeyStatus = { gemini: boolean; xai: boolean };
+export type KeyStatus = { gemini: boolean; xai: boolean; unreadable?: ("gemini" | "xai")[] };
 export interface SetupPorts {
   keys(): Promise<KeyStatus>;
   saveKey(provider: "gemini" | "xai", key: string): Promise<void>;
@@ -50,7 +54,10 @@ export class BriefClient implements SetupPorts {
     );
     // Never surface arbitrary server response bodies: they could contain submitted secrets.
     if (!result.ok) {
-      if (result.status === 400 || (result.status === 409 && path === "/runs")) {
+      if (
+        result.status === 400 ||
+        ((result.status === 409 || result.status === 503) && path === "/runs")
+      ) {
         const payload: unknown = await result.json().catch(() => null);
         const code =
           typeof payload === "object" && payload !== null && "code" in payload
@@ -60,8 +67,11 @@ export class BriefClient implements SetupPorts {
           throw new Error("Enter a valid provider key.");
         if (result.status === 409 && code === "NARRATION_LANGUAGE_UNSUPPORTED")
           throw new UnsupportedNarrationLanguageError();
-        if (result.status === 409 && code === "WORKSPACE_GEMINI_KEY_REQUIRED")
-          throw new GenerationKeyRequiredError();
+        if (
+          path === "/runs" &&
+          (code === "WORKSPACE_GEMINI_KEY_REQUIRED" || code === "WORKSPACE_PROVIDER_KEY_UNREADABLE")
+        )
+          throw new GenerationKeyRequiredError(code === "WORKSPACE_PROVIDER_KEY_UNREADABLE");
       }
       throw new Error(
         result.status === 403
@@ -132,10 +142,24 @@ export class BriefClient implements SetupPorts {
       !("xai" in data) ||
       typeof data.gemini !== "boolean" ||
       typeof data.xai !== "boolean" ||
-      Object.keys(data).length !== 2
+      Object.keys(data).some((key) => !["gemini", "xai", "unreadable"].includes(key))
     )
       throw new Error("Invalid key status.");
-    return { gemini: data.gemini, xai: data.xai };
+    const unreadable = "unreadable" in data ? data.unreadable : undefined;
+    if (
+      unreadable !== undefined &&
+      (!Array.isArray(unreadable) ||
+        !unreadable.every(
+          (key: unknown): key is "gemini" | "xai" =>
+            (key === "gemini" || key === "xai") && data[key] === false,
+        ))
+    )
+      throw new Error("Invalid key status.");
+    return {
+      gemini: data.gemini,
+      xai: data.xai,
+      ...(unreadable === undefined ? {} : { unreadable }),
+    };
   }
   public async saveKey(provider: "gemini" | "xai", key: string): Promise<void> {
     if (!key.trim()) throw new Error("Enter a provider key.");

@@ -25,6 +25,7 @@ export class ProviderKeyUnavailable extends ServiceUnavailableException {
 const vendorSchema = z.enum(["gemini", "xai"]);
 const keySchema = z.object({ key: z.string().max(4096) }).strict();
 export type Vendor = z.infer<typeof vendorSchema>;
+export type ProviderKeyStatus = Record<Vendor, boolean> & { unreadable?: Vendor[] };
 export function parseVendor(value: string): Vendor {
   const parsed = vendorSchema.safeParse(value);
   if (!parsed.success) throw new BadRequestException("Unsupported provider");
@@ -62,16 +63,26 @@ export class ProviderKeys {
       where: { workspaceId: context.workspaceId, providerId },
     });
   }
-  public async configured(context: WorkspaceContext): Promise<{ gemini: boolean; xai: boolean }> {
+  public async configured(context: WorkspaceContext): Promise<ProviderKeyStatus> {
     this.guard(context, false);
     const rows = await this.db.providerKey.findMany({
       where: { workspaceId: context.workspaceId },
-      select: { providerId: true },
+      select: { providerId: true, ciphertext: true, nonce: true, tag: true, keyVersion: true },
     });
-    return {
-      gemini: rows.some((row) => row.providerId === "gemini"),
-      xai: rows.some((row) => row.providerId === "xai"),
-    };
+    const status: ProviderKeyStatus = { gemini: false, xai: false };
+    for (const row of rows) {
+      const vendor = vendorSchema.safeParse(row.providerId);
+      if (!vendor.success) continue;
+      try {
+        if (providerKeyIssue(vendor.data, this.decrypt(context, vendor.data, row)))
+          throw new ProviderKeyUnavailable();
+        status[vendor.data] = true;
+      } catch (error) {
+        if (!(error instanceof ProviderKeyUnavailable)) throw error;
+        (status.unreadable ??= []).push(vendor.data);
+      }
+    }
+    return status;
   }
   /** Server-only resolver; never expose through a controller or return in health responses. */
   public async resolve(

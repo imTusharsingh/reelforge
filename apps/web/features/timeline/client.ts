@@ -115,6 +115,7 @@ const eventTypes = [
   "step_abandoned",
   "resumed",
   "publish_dry_run",
+  "publishing_package_invalid",
   "media_completed",
   "media_intent",
   "provider_submitted",

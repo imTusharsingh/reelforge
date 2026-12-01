@@ -4,7 +4,7 @@ import type { ProviderCapability } from "@reelforge/contracts";
 import { AuthGuard, type AuthenticatedRequest } from "../identity/auth.guard.js";
 import { WorkspaceService } from "../workspace/workspace.service.js";
 import { ProvidersRuntime } from "./providers.runtime.js";
-import { ProviderKeys, parseVendor } from "./provider-keys.js";
+import { ProviderKeys, parseVendor, type ProviderKeyStatus } from "./provider-keys.js";
 
 @Controller("workspaces/:workspaceId/providers")
 @UseGuards(AuthGuard)
@@ -42,7 +42,7 @@ export class ProvidersController {
   public async status(
     @Req() request: AuthenticatedRequest,
     @Param("workspaceId") workspaceId: string,
-  ): Promise<{ gemini: boolean; xai: boolean }> {
+  ): Promise<ProviderKeyStatus> {
     const context = await this.workspaces.context(request.principal.userId, workspaceId);
     return this.keys.configured(context);
   }

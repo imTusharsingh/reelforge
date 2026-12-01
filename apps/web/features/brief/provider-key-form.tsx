@@ -23,6 +23,7 @@ const providers = {
 type KeyFormProps = {
   provider: keyof typeof providers;
   configured: boolean | null;
+  unreadable?: boolean;
   client: SetupPorts;
   editable: boolean;
   onSaved: () => void;
@@ -86,8 +87,9 @@ function useKeyForm({ provider, configured, client, onSaved }: KeyFormProps): {
 }
 
 export function ProviderKeyForm(props: KeyFormProps): JSX.Element {
-  const { provider, configured, editable } = props;
-  const state = useKeyForm(props);
+  const { provider, configured, editable, unreadable } = props;
+  const saved = unreadable ? true : configured;
+  const state = useKeyForm({ ...props, configured: saved });
   const info = providers[provider];
   return (
     <section
@@ -100,13 +102,24 @@ export function ProviderKeyForm(props: KeyFormProps): JSX.Element {
           <h3 id={`provider-${provider}`}>{info.name}</h3>
         </div>
         <div role="status">
-          <Badge tone={configured ? "success" : "neutral"}>
-            {configured === null ? "Status unknown" : configured ? "Configured" : "Not configured"}
+          <Badge tone={unreadable ? "warning" : configured ? "success" : "neutral"}>
+            {unreadable
+              ? "Saved key unreadable"
+              : configured === null
+                ? "Status unknown"
+                : configured
+                  ? "Configured"
+                  : "Not configured"}
           </Badge>
         </div>
       </header>
       <p>{info.detail}</p>
-      {editable && <EditableKey provider={provider} configured={configured} state={state} />}
+      {unreadable && (
+        <Alert tone="warning" title="ReelForge can’t decrypt this key">
+          Restore the original workspace key vault configuration or save a replacement for new work.
+        </Alert>
+      )}
+      {editable && <EditableKey provider={provider} configured={saved} state={state} />}
     </section>
   );
 }

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { NOT_STOPPED } from "../admin/emergency-stop.types.js";
 import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
+import { scheduledPublishingRuns } from "./automation-candidates.js";
 import { AutomationSlots } from "./automation-slots.js";
 import { PublishingAutomation } from "./automation.service.js";
 import type { PublishingService } from "./publishing.service.js";
@@ -187,6 +188,15 @@ it.skipIf(!process.env.DATABASE_URL)(
     vi.stubEnv("PUBLISH_DRY_RUN", "true");
     await storage.deleteObject({ workspaceId: context.workspaceId, objectKey: final.objectKey });
     await expect(service.prepare(context, run.id)).rejects.toThrow();
+    await service.dispatch(context, run.id);
+    await service.dispatch(context, run.id);
+    expect(await t.store.get(context, run.id)).toMatchObject({
+      state: "SCHEDULED",
+      pauseReason: "PUBLISHING_PACKAGE_INVALID",
+    });
+    expect(
+      await db.runEvent.count({ where: { runId: run.id, type: "publishing_package_invalid" } }),
+    ).toBe(1);
     expect(await db.v9PublishSlot.count({ where: { runId: run.id } })).toBe(0);
     expect(publishNow).not.toHaveBeenCalled();
   },
@@ -221,3 +231,70 @@ it.skipIf(!process.env.DATABASE_URL)(
     ]);
   },
 );
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "allows the same approved revision to retry after a temporary storage error",
+  async () => {
+    const { t, service } = await savedRun();
+    const { run, context, db, storage } = t;
+    await t.control.approve(context, run.id);
+    vi.stubEnv("PUBLISH_DRY_RUN", "true");
+    vi.spyOn(storage, "getObject").mockRejectedValueOnce(new Error("Temporary storage outage"));
+    await service.dispatch(context, run.id);
+    expect(await t.store.get(context, run.id)).toMatchObject({
+      state: "SCHEDULED",
+      pauseReason: null,
+    });
+    await service.dispatch(context, run.id);
+    expect(await db.v9PublishSlot.findMany({ where: { runId: run.id } })).toMatchObject([
+      { status: "DRY_RUN" },
+    ]);
+  },
+);
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "pages beyond one hundred waiting runs and skips paused or dry-run-only entries in live mode",
+  async () => {
+    const { t } = await savedRun();
+    const { run, context, db, store } = t;
+    const now = new Date();
+    const records = Array.from({ length: 103 }, (_, i) => ({
+      workspaceId: context.workspaceId,
+      channelId: run.channelId,
+      channelBriefId: run.channelBriefId,
+      channelBriefVersion: run.channelBriefVersion,
+      requestedAutonomy: "L2" as const,
+      effectiveAutonomy: "L2" as const,
+      state: "SCHEDULED" as const,
+      pauseReason: i === 102 ? "PUBLISHING_PACKAGE_INVALID" : null,
+      inputSnapshot: {},
+      idempotencyKey: randomUUID(),
+      correlationId: randomUUID(),
+      createdAt: now,
+    }));
+    await db.videoRun.createMany({ data: records });
+    const scoped = store.scoped(context);
+    const ids = await collectCandidates(scheduledPublishingRuns(scoped, now, true));
+    expect(ids).toHaveLength(102);
+    expect(new Set(ids).size).toBe(102);
+    await db.videoRunStep.create({
+      data: {
+        workspaceId: context.workspaceId,
+        runId: ids.at(-1)!,
+        key: "PACKAGING",
+        state: "SUCCEEDED",
+        input: {},
+        idempotencyKey: randomUUID(),
+      },
+    });
+    expect(await collectCandidates(scheduledPublishingRuns(scoped, now, false))).toEqual([
+      ids.at(-1),
+    ]);
+  },
+);
+
+async function collectCandidates(entries: AsyncIterable<string>): Promise<string[]> {
+  const ids: string[] = [];
+  for await (const id of entries) ids.push(id);
+  return ids;
+}

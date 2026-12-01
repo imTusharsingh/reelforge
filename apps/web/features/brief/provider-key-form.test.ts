@@ -92,3 +92,20 @@ it("ignores a late readiness result from the previously selected workspace", asy
   await act(async () => earlier.resolve(Response.json({ gemini: true, xai: true })));
   expect(container.querySelector("output")?.textContent).toBe("Generation blocked");
 });
+
+it("warns about an unreadable saved key and blocks generation", async () => {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit): Promise<Response> =>
+    url.endsWith("/providers/keys")
+      ? Promise.resolve(Response.json({ gemini: false, xai: false, unreadable: ["gemini"] }))
+      : stub.fetch(url, init),
+  );
+  await render([
+    createElement(Ready, { key: "ready" }),
+    createElement(ProviderSettings, { key: "settings" }),
+  ]);
+  expect(container.querySelector("output")?.textContent).toBe("Generation blocked");
+  expect(container.textContent).toContain("Saved key unreadable");
+  expect(container.querySelector<HTMLInputElement>("#key-gemini")?.placeholder).toContain(
+    "Saved key",
+  );
+});

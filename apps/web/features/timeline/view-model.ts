@@ -64,6 +64,8 @@ export function pauseLabel(reason: string): string {
         PROVIDER_INVALID_AUDIO:
           "The provider returned unusable audio. Open the failed audio step for its media type and byte size.",
         PROVIDER_REFUSED: "Provider refused this content. Review the prompt.",
+        PUBLISHING_PACKAGE_INVALID:
+          "Publishing is blocked because the approved video or its saved package is missing or invalid.",
         HUMAN_REJECTED: "You rejected this Short. Publishing is blocked.",
         EMERGENCY_STOP: "Emergency stop is active.",
       } as Record<string, string>
@@ -117,6 +119,7 @@ export function dollars(minor: number): string {
 }
 
 export function runStateLabel(run: RunSummary): string {
+  if (run.pauseReason === "PUBLISHING_PACKAGE_INVALID") return "Publishing blocked";
   return run.state === "SCHEDULED" && run.publishingSlotReserved === false
     ? "Approved · awaiting slot"
     : stateLabel(run.state);

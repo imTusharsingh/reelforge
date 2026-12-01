@@ -15,7 +15,11 @@ import { RunsStore } from "../runs/runs.store.js";
 import type { Context, Run } from "../runs/runs.types.js";
 import { reconnectRequired } from "./automation-client.js";
 import { PublishingService } from "./publishing.service.js";
-import { VideoRunPublishingSource } from "./video-run-publishing-source.js";
+import { scheduledPublishingRuns } from "./automation-candidates.js";
+import {
+  InvalidNativePublishingPackage,
+  VideoRunPublishingSource,
+} from "./video-run-publishing-source.js";
 import { AutomationSlots, type AutoSlot } from "./automation-slots.js";
 
 @Injectable()
@@ -34,6 +38,7 @@ export class PublishingAutomation {
     context: Context,
     id: string,
     now = new Date(),
+    recordBlocked = false,
   ): Promise<{ slot: AutoSlot; nativeRevision?: number }> {
     this.editor(context);
     const run = await this.runs.get(context, id);
@@ -43,18 +48,17 @@ export class PublishingAutomation {
       orderBy: { attempt: "desc" },
     });
     if (!step) {
-      if (!this.native || process.env.PUBLISH_DRY_RUN?.trim().toLowerCase() !== "true")
+      if (!this.native || !publishingDryRun())
         throw new ConflictException({
           code: "VIDEO_RUN_LIVE_PUBLISHING_UNAVAILABLE",
           message:
             "This Short can be exported. Native YouTube scheduling is available only in explicit dry-run mode.",
         });
-      const packaged = await this.native.package(context, run);
-      const slot = await this.slots.reserve(context, run, packaged, now);
-      const pinned = VideoRunPublishingPackageSchema.safeParse(slot.package);
-      if (!pinned.success || pinned.data.videoChecksumSha256 !== packaged.videoChecksumSha256)
-        throw new ConflictException("The approved video differs from its reserved slot");
-      return { slot, nativeRevision: run.revision };
+      return this.prepareNative(context, run, now, this.native).catch(async (error: unknown) => {
+        if (recordBlocked && error instanceof InvalidNativePublishingPackage)
+          await this.recordInvalidPackage(context, run);
+        throw error;
+      });
     }
     const output = step.output;
     const packaged = PublishingPackageSchema.parse(
@@ -71,6 +75,19 @@ export class PublishingAutomation {
       data: { scheduledPostId: post.id },
     });
     return { slot: { ...slot, scheduledPostId: post.id } };
+  }
+  private async prepareNative(
+    context: Context,
+    run: Run,
+    now: Date,
+    source: VideoRunPublishingSource,
+  ): Promise<{ slot: AutoSlot; nativeRevision: number }> {
+    const packaged = await source.package(context, run);
+    const slot = await this.slots.reserve(context, run, packaged, now);
+    const pinned = VideoRunPublishingPackageSchema.safeParse(slot.package);
+    if (!pinned.success || pinned.data.videoChecksumSha256 !== packaged.videoChecksumSha256)
+      throw new InvalidNativePublishingPackage("The approved video differs from its reserved slot");
+    return { slot, nativeRevision: run.revision };
   }
   private postInput(run: Run, slot: AutoSlot, packaged: PublishingPackage): unknown {
     const disclosureText = "This Short contains AI-generated video and audio.";
@@ -120,11 +137,11 @@ export class PublishingAutomation {
     this.editor(context);
     let slot: AutoSlot | null = null;
     try {
-      const prepared = await this.prepareSlot(context, id);
+      const prepared = await this.prepareSlot(context, id, new Date(), true);
       slot = prepared.slot;
       if (prepared.nativeRevision !== undefined) {
         if (
-          process.env.PUBLISH_DRY_RUN?.trim().toLowerCase() === "true" &&
+          publishingDryRun() &&
           !slot.scheduledPostId &&
           ["QUEUED", "WAITING"].includes(slot.status)
         )
@@ -164,6 +181,26 @@ export class PublishingAutomation {
       await this.failure(context, id, slot, error);
     }
   }
+  private async recordInvalidPackage(context: Context, approved: Run): Promise<void> {
+    await this.runs.mutate(
+      context,
+      approved.id,
+      "publishing_package_invalid",
+      async (db, current) => {
+        if (
+          current.state !== "SCHEDULED" ||
+          current.pauseReason ||
+          current.revision !== approved.revision
+        )
+          throw new ConflictException("Run changed before recording publishing block");
+        await db.videoRun.updateMany({
+          where: { id: current.id },
+          data: { pauseReason: "PUBLISHING_PACKAGE_INVALID" },
+        });
+        return { value: null, payload: { reason: "PUBLISHING_PACKAGE_INVALID" } };
+      },
+    );
+  }
   private async recordDryRun(
     context: Context,
     id: string,
@@ -200,6 +237,7 @@ export class PublishingAutomation {
     slot: AutoSlot | null,
     error: unknown,
   ): Promise<void> {
+    if (error instanceof InvalidNativePublishingPackage) return;
     const reconnect = reconnectRequired(error);
     if (slot)
       await this.db.v9PublishSlot.updateMany({
@@ -247,8 +285,7 @@ export class PublishingAutomation {
     });
     await this.dispatch(context, id);
   }
-  public async tick(_now: Date): Promise<void> {
-    void _now;
+  public async tick(now: Date): Promise<void> {
     const workspaces = await this.db.workspace.findMany({ where: { archivedAt: null } });
     for (const workspace of workspaces) {
       const actor = await this.db.workspaceMembership.findFirst({
@@ -260,17 +297,25 @@ export class PublishingAutomation {
         userId: actor.userId,
         role: actor.role,
       };
-      const runs = await this.runs.scoped(context).videoRun.findMany({
-        where: { state: "SCHEDULED" },
-        orderBy: { createdAt: "asc" },
-        take: 100,
-      });
-      for (const run of runs) {
-        await this.dispatch(context, run.id);
-      }
+      for await (const id of scheduledPublishingRuns(
+        this.runs.scoped(context),
+        now,
+        publishingDryRun(),
+      ))
+        await this.dispatch(context, id).catch((error: unknown) => {
+          console.warn(
+            "[v9-publishing] candidate failed",
+            id,
+            error instanceof Error ? error.name : "unknown",
+          );
+        });
     }
   }
   private editor(context: Context): void {
     if (context.role === "VIEWER") throw new ForbiddenException("Editor required");
   }
+}
+
+function publishingDryRun(): boolean {
+  return process.env.PUBLISH_DRY_RUN?.trim().toLowerCase() === "true";
 }

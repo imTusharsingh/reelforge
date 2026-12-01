@@ -56,6 +56,7 @@ function Settings({
             key={provider}
             provider={provider}
             configured={loading || error ? null : (status?.[provider] ?? null)}
+            unreadable={!loading && !error && status?.unreadable?.includes(provider) === true}
             client={new BriefClient(workspaceId)}
             editable={editable}
             onSaved={retry}
