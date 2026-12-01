@@ -160,7 +160,11 @@ async function checkSidebar(page: Page): Promise<void> {
 
   const nav = page.getByRole("navigation", { name: "Studio navigation" });
   const schedule = nav.getByRole("link", { name: "Schedule" });
-  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  const sidebar = page.locator("aside.rf-sidebar");
+  await expect(sidebar.getByText("Workspace", { exact: true })).toHaveCount(0);
+  const expandedTop = (await schedule.boundingBox())!.y;
+  await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+  expect((await schedule.boundingBox())!.y).toBe(expandedTop);
   await expect(page.locator(".rf-sidebar")).toHaveCSS("width", "72px");
   await expect(schedule.locator(".rf-nav-label")).toBeHidden();
   await schedule.hover();
@@ -169,7 +173,7 @@ async function checkSidebar(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { name: "Publishing schedule" })).toBeVisible();
   await expect(schedule).toHaveAttribute("aria-current", "page");
   await page.reload();
-  const expand = page.getByRole("button", { name: "Expand sidebar" });
+  const expand = sidebar.getByRole("button", { name: "Expand sidebar" });
   await expect(expand).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator(".rf-sidebar")).toHaveCSS("width", "72px");
   await accessible(page);

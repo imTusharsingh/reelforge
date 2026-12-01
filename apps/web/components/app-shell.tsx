@@ -131,16 +131,17 @@ export function AppShell({
       </a>
       <aside className="rf-sidebar" id={sidebarId}>
         <BrandLogo />
-        <p className="rf-sidebar-label">Workspace</p>
         <Navigation />
-        <div className="rf-sidebar-note" aria-hidden="true">
-          <Icon name="film" /> Short-form production
+        <div className="rf-sidebar-footer">
+          <div className="rf-sidebar-note" aria-hidden="true">
+            <Icon name="film" /> Short-form production
+          </div>
+          <SidebarToggle collapsed={collapsed} toggle={toggleSidebar} sidebarId={sidebarId} />
         </div>
       </aside>
       <div>
         <header className="rf-shell-header">
           <div className="rf-shell-leading">
-            <SidebarToggle collapsed={collapsed} toggle={toggleSidebar} sidebarId={sidebarId} />
             <Button
               ref={trigger}
               className="rf-menu-toggle"

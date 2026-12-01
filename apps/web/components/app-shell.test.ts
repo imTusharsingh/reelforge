@@ -98,6 +98,7 @@ describe("creator studio shell accessibility", () => {
       await mount();
       const aside = host.querySelector("aside")!;
       const schedule = aside.querySelector('a[aria-label="Schedule"]')!;
+      expect(toggle().closest("aside")).toBe(aside);
       expect(toggle().getAttribute("aria-controls")).toBe(aside.id);
       expect(toggle().getAttribute("aria-expanded")).toBe("true");
       await act(async () => toggle().click());
