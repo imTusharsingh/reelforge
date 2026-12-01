@@ -227,3 +227,18 @@ version for at most 60 seconds. An unversioned, unmatched or legacy object
 uses the existing verified streaming path instead. R2 and other custom
 endpoints do not use this opt-in. Large uploads, older files, and real mobile
 playback for this mode still need verification before serverless cutover.
+
+## Static Studio export
+
+Build with
+`REELFURNACE_STATIC_WEB=1 NEXT_PUBLIC_REELFURNACE_PROGRESS_POLLING=1 pnpm --filter @reelforge/web build`.
+The result is `apps/web/out` with no Next.js server or runtime API origin.
+Studio details use query IDs and fetch from the same-origin API after sign-in;
+the build contains no app or account data. The normal Next.js build keeps its
+legacy routes and proxy. Attach `infra/static-studio-routing.js` to the
+CloudFront Functions JavaScript 2.0 viewer-request hook for the static behavior
+to preserve legacy deep links and map extensionless HTML paths. Leave Next
+assets and route data files intact. Route `/api/v1/*` to a separate API origin
+under the **same** public domain, with caching disabled and with session/CSRF
+cookies, relevant headers and query intact. This defines the boundary but does
+not provision either origin or establish a live API deployment.

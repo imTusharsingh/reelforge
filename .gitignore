@@ -25,3 +25,6 @@ test-results/
 work/coverage/
 
 /apps/web/next-env.d.ts
+
+# Static Studio build output
+/apps/web/out/

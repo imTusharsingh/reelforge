@@ -21,6 +21,7 @@
     "apps/web": {
       "entry": [
         "app/**/{page,layout,route}.{ts,tsx}",
+        "app/**/page.legacy.tsx",
         "features/**/verification/*.{mjs,tsx,ts}",
         "**/*.test.ts",
         "next.config.ts"
