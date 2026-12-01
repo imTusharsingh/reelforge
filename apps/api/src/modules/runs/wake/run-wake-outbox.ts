@@ -45,14 +45,21 @@ export async function recordRunWake(
 export async function relayRunWakes(
   db: Pick<Database, "$queryRaw" | "$executeRaw">,
   transport: Transport,
-  take = 10,
+  options: { take?: number; workspaceId?: string } = {},
 ): Promise<{ sent: number; deferred: number; stale: number }> {
-  const cap = z.int().min(1).max(20).parse(take);
+  const cap = z
+    .int()
+    .min(1)
+    .max(20)
+    .parse(options.take ?? 10);
+  const tenant = options.workspaceId === undefined ? null : z.uuid().parse(options.workspaceId);
   const token = randomUUID();
   const rows = await db.$queryRaw<Claim[]>`
     WITH due AS (
       SELECT id FROM run_wakes
-      WHERE published_at IS NULL AND available_at <= statement_timestamp()
+      WHERE published_at IS NULL AND completed_at IS NULL AND available_at <= statement_timestamp()
+        AND (${tenant}::uuid IS NULL OR workspace_id = ${tenant}::uuid)
+        AND (processing_until IS NULL OR processing_until <= statement_timestamp())
         AND (lease_until IS NULL OR lease_until <= statement_timestamp())
       ORDER BY available_at, id
       LIMIT ${cap} FOR UPDATE SKIP LOCKED

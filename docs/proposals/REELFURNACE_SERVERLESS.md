@@ -144,3 +144,12 @@ one queue, `AWS_REGION` and `RUN_WAKE_QUEUE_URL`; it never starts Nest,
 Redis or a renderer. This branch does not run the relay by default or provision
 the queue. Consumer settlement, durable continuation, and worker/API cutover
 must be wired and tested before enabling the hosted mode.
+
+A separate consumer lease now fences processing and settlement, independently
+of the relay lease. Successful wakes are terminal; a requested delay makes the same
+wake available again, and a late worker cannot clear its successor's retry.
+The SQS batch adapter reports failed records individually. Keep the processing
+lease longer than the function's hard timeout, configure queue visibility and
+redrive for crash recovery, and preserve the run engine's provider locks and
+evidence checks. The worker entry point and live producer routing are not yet
+enabled.

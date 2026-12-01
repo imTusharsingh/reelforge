@@ -45,8 +45,8 @@ describe.skipIf(!process.env.DATABASE_URL)("Postgres run wake outbox", () => {
       .mockRejectedValueOnce(new Error("unavailable"))
       .mockResolvedValue(undefined);
     const outcomes = await Promise.all([
-      relayRunWakes(t.db, { send }),
-      relayRunWakes(t.db, { send }),
+      relayRunWakes(t.db, { send }, { workspaceId: job.workspaceId }),
+      relayRunWakes(t.db, { send }, { workspaceId: job.workspaceId }),
     ]);
     expect(outcomes.reduce((sum, outcome) => sum + outcome.deferred, 0)).toBe(1);
     expect(send).toHaveBeenCalledTimes(1);
@@ -55,13 +55,13 @@ describe.skipIf(!process.env.DATABASE_URL)("Postgres run wake outbox", () => {
       workspaceId: t.context.workspaceId,
       wakeId: due,
     });
-    await expect(relayRunWakes(t.db, { send })).resolves.toEqual({
+    await expect(relayRunWakes(t.db, { send }, { workspaceId: job.workspaceId })).resolves.toEqual({
       sent: 0,
       deferred: 0,
       stale: 0,
     });
     await t.db.runWake.update({ where: { id: due }, data: { availableAt: new Date(0) } });
-    await expect(relayRunWakes(t.db, { send })).resolves.toEqual({
+    await expect(relayRunWakes(t.db, { send }, { workspaceId: job.workspaceId })).resolves.toEqual({
       sent: 1,
       deferred: 0,
       stale: 0,
@@ -79,20 +79,29 @@ describe.skipIf(!process.env.DATABASE_URL)("Postgres run wake outbox", () => {
 
   it("reclaims an expired relay lease and ignores the old transport response", async () => {
     const t = await tenant();
-    const id = await recordRunWake(t.db, t.runs.job(t.context, t.run.id), "expired", new Date(0));
+    const job = t.runs.job(t.context, t.run.id);
+    const id = await recordRunWake(t.db, job, "expired", new Date(0));
     const pending = Promise.withResolvers<void>();
     const sent = Promise.withResolvers<void>();
-    const old = relayRunWakes(t.db, {
-      send: async (): Promise<void> => {
-        sent.resolve();
-        return pending.promise;
+    const old = relayRunWakes(
+      t.db,
+      {
+        send: async (): Promise<void> => {
+          sent.resolve();
+          return pending.promise;
+        },
       },
-    });
+      { workspaceId: job.workspaceId },
+    );
     await sent.promise;
     try {
       await t.db.runWake.update({ where: { id }, data: { leaseUntil: new Date(0) } });
       await expect(
-        relayRunWakes(t.db, { send: vi.fn().mockResolvedValue(undefined) }),
+        relayRunWakes(
+          t.db,
+          { send: vi.fn().mockResolvedValue(undefined) },
+          { workspaceId: job.workspaceId },
+        ),
       ).resolves.toEqual({ sent: 1, deferred: 0, stale: 0 });
     } finally {
       pending.resolve();

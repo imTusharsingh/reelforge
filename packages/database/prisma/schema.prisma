@@ -2705,6 +2705,9 @@ model RunWake {
   failures     Int       @default(0)
   publishedAt  DateTime? @map("published_at") @db.Timestamptz(6)
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  processingToken String? @map("processing_token") @db.Uuid
+  processingUntil DateTime? @map("processing_until") @db.Timestamptz(6)
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
   run          VideoRun  @relation(fields: [workspaceId, runId], references: [workspaceId, id], onDelete: Cascade, map: "run_wakes_run_fk")
 
   @@unique([workspaceId, runId, dedupeKey], map: "run_wakes_dedupe")
