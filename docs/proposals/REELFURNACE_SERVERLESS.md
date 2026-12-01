@@ -101,3 +101,11 @@ workspace/run/attempt identifiers. The result reader verifies all four against
 the expected task and checks every object's key, size and digest. The production
 orchestrator must still persist the claim, call the reader and recheck the claim
 under the run lock when adopting the artifacts; reading is not settlement.
+
+A standalone assembly claim can now be pinned on the existing ASSEMBLING step
+under the run lock. New inputs can replace the claim only from the current run
+snapshot. The completion adapter consumes the exact claim atomically with the
+assembly archive write; stale, duplicate and paused completions cannot publish.
+The hosted dispatcher is not yet connected to this transaction. CRITIC
+re-edits still use the existing local renderer until their rewind/fencing and
+recovery are tested separately.
