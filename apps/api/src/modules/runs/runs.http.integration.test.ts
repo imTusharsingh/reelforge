@@ -150,6 +150,23 @@ describe.skipIf(!process.env.DATABASE_URL)("V3 run HTTP boundary", () => {
       await keys.write(t.context, "gemini", { key });
     }
   });
+  it("queues concurrent Shorts that pin a workspace key for the first time", async () => {
+    const service = app.get(RunsService);
+    await keys.write(t.context, "gemini", { key });
+    const [left, right] = await Promise.all([
+      service.create(t.context, t.brief.id, randomUUID()),
+      service.create(t.context, t.brief.id, randomUUID()),
+    ]);
+    const pinned = runProviderKeyPins(left.inputSnapshot);
+    expect(pinned?.gemini).toMatch(/^[a-f0-9]{64}$/);
+    expect(runProviderKeyPins(right.inputSnapshot)).toEqual(pinned);
+    expect(left.id).not.toBe(right.id);
+    expect(
+      await t.db.providerKeyVersion.count({
+        where: { workspaceId: t.context.workspaceId, providerId: "gemini", id: pinned!.gemini },
+      }),
+    ).toBe(1);
+  });
   it("enforces authentication, workspace membership, UUID and body validation", async () => {
     await request(app.getHttpServer() as never)
       .post("/api/v1/runs")

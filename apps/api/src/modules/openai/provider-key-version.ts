@@ -16,10 +16,10 @@ export async function retainKey(tx: Prisma.TransactionClient, row: KeyRow): Prom
   const id = createHash("sha256")
     .update(JSON.stringify([workspaceId, providerId, ciphertext, nonce, tag, keyVersion]))
     .digest("hex");
-  await tx.providerKeyVersion.upsert({
-    where: { workspaceId_providerId_id: { workspaceId, providerId, id } },
-    create: { workspaceId, providerId, id, ciphertext, nonce, tag, keyVersion },
-    update: {},
+  // An insert with ON CONFLICT DO NOTHING is safe when two runs pin the same version at once.
+  await tx.providerKeyVersion.createMany({
+    data: { workspaceId, providerId, id, ciphertext, nonce, tag, keyVersion },
+    skipDuplicates: true,
   });
   return id;
 }
