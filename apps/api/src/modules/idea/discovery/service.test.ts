@@ -143,7 +143,7 @@ describe("V10 autonomous scheduled discovery", () => {
     expect(store.finish).toHaveBeenCalledOnce();
   });
   it("leaves the scheduled slot and quota unused until its workspace saves a key", async () => {
-    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("REELFORGE_ALLOW_LOCAL_AI_KEYS", "true");
     vi.stubEnv("GEMINI_API_KEY", "AIza" + "aB1".repeat(12));
     for (const model of ["VIDEO", "IMAGE", "TEXT", "TTS", "MUSIC"])

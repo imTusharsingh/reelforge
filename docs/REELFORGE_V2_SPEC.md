@@ -451,7 +451,7 @@ Also drop: the still-image scene path as a production default (kept for keyframe
 | Render profile | 1080×1920, 24 fps (Omni's native rate), H.264; any input scaled/cropped to fit | 1024×1536 rejection |
 | Retry UX | Interrupted saves reconcile automatically in the background; the banner is info-only | Reconcile banner blocks retry |
 | Execution | Every generation step is an async job with SSE progress | 'Response interrupted' |
-| Providers | One secret: GEMINI_API_KEY (env, or pasted once in Settings and stored encrypted). Health page shows a capability matrix | Manual config |
+| Providers | A workspace owner adds a Gemini key in Settings; it is stored encrypted. Health shows a capability matrix. | Manual config |
 | Autonomy and cadence | L2, 1 Short/day at 18:00 channel timezone, English narration, AI disclosure on | — |
 
 ## Roadmap: 12 requirements

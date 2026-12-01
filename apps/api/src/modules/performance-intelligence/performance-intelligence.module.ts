@@ -13,7 +13,7 @@ import {
   NotConfiguredInsightReportLlm,
   type InsightReportLlmFactory,
 } from "./performance-intelligence.ports.js";
-import { OpenAiInsightReportLlm, openAiRuntimeConfig } from "../openai/openai.adapters.js";
+import { GeminiInsightReportLlm } from "../openai/gemini.legacy.js";
 
 @Module({
   imports: [
@@ -33,10 +33,11 @@ import { OpenAiInsightReportLlm, openAiRuntimeConfig } from "../openai/openai.ad
       useFactory:
         (keys: ProviderKeys): InsightReportLlmFactory =>
         async (context) => {
-          const config = openAiRuntimeConfig(process.env, await keys.insightKey(context));
-          return config.key === undefined || !config.textFallbackEnabled
-            ? new NotConfiguredInsightReportLlm()
-            : new OpenAiInsightReportLlm(config.key, config.textModel, fetch, config.providerId);
+          const key = await keys.insightKey(context);
+          const model = process.env.GEMINI_TEXT_MODEL?.trim();
+          return key && model
+            ? new GeminiInsightReportLlm(key, model)
+            : new NotConfiguredInsightReportLlm();
         },
     },
   ],

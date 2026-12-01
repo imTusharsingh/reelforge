@@ -8,8 +8,7 @@ import {
 import { z } from "zod";
 import type { Database, WorkspaceContext } from "../identity/identity.types.js";
 import { TokenVault } from "../social-accounts/token-vault.js";
-import { providerKey, providerKeyIssue } from "@reelforge/ai-providers";
-import { allowsLocalProviderKeys } from "./provider-key-policy.js";
+import { providerKeyIssue } from "@reelforge/ai-providers";
 
 const vendorSchema = z.enum(["gemini", "xai"]);
 const keySchema = z.object({ key: z.string().max(4096) }).strict();
@@ -58,8 +57,8 @@ export class ProviderKeys {
       select: { providerId: true },
     });
     return {
-      gemini: !!this.local("gemini") || rows.some((row) => row.providerId === "gemini"),
-      xai: !!this.local("xai") || rows.some((row) => row.providerId === "xai"),
+      gemini: rows.some((row) => row.providerId === "gemini"),
+      xai: rows.some((row) => row.providerId === "xai"),
     };
   }
   /** Server-only resolver; never expose through a controller or return in health responses. */
@@ -83,17 +82,12 @@ export class ProviderKeys {
     const row = await this.db.providerKey.findUnique({
       where: { workspaceId_providerId: { workspaceId: context.workspaceId, providerId } },
     });
-    if (!row) return this.local(providerId);
+    if (!row) return undefined;
     if (row.keyVersion !== "env-v1") throw new Error("Unsupported provider key version");
     return this.vault.decrypt(
       { ...row, keyVersion: "env-v1" },
       `${context.workspaceId}:${providerId}`,
     );
-  }
-  private local(providerId: Vendor): string | undefined {
-    if (!allowsLocalProviderKeys()) return undefined;
-    const key = providerKey(providerId, process.env);
-    return providerKeyIssue(providerId, key) ? undefined : key;
   }
   private guard(context: WorkspaceContext, write: boolean): void {
     if (!context.workspaceId || !context.userId || (write && context.role !== "OWNER"))

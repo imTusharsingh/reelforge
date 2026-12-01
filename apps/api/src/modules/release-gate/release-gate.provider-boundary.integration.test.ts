@@ -88,6 +88,9 @@ suite("M20 release gate: provider boundaries fail clearly with no charge and no 
     vi.stubEnv("GEMINI_API_KEY", "AIza" + "aB1".repeat(12));
     vi.stubEnv("XAI_API_KEY", "xai-" + "bC2".repeat(12));
     vi.stubEnv("REELFORGE_ALLOW_LOCAL_AI_KEYS", "true");
+    vi.stubEnv("OPENAI_API_KEY", "sk-proj-" + "cD3".repeat(12));
+    vi.stubEnv("OPENAI_TEXT_FALLBACK_ENABLED", "true");
+    vi.stubEnv("OPENAI_TEXT_MODEL", "retired-model");
     for (const model of [
       "GEMINI_VIDEO_MODEL",
       "GEMINI_IMAGE_MODEL",
@@ -157,8 +160,14 @@ suite("M20 release gate: provider boundaries fail clearly with no charge and no 
       await expect(call()).rejects.toMatchObject({ kind: "NOT_CONFIGURED", dispatched: false });
     expect(await db.providerRequest.count({ where: { workspaceId } })).toBe(0);
     expect(await db.usageReservation.count({ where: { workspaceId } })).toBe(0);
-    const insight = await port<InsightReportLlmFactory>(INSIGHT_REPORT_LLM)(context);
-    expect(insight.isConfigured()).toBe(false);
+    const insightFactory = port<InsightReportLlmFactory>(INSIGHT_REPORT_LLM);
+    const previousMode = process.env.NODE_ENV;
+    vi.stubEnv("NODE_ENV", "development");
+    try {
+      expect((await insightFactory(context)).isConfigured()).toBe(false);
+    } finally {
+      vi.stubEnv("NODE_ENV", previousMode);
+    }
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

@@ -3,7 +3,7 @@ import { ProviderCapabilitySchema } from "@reelforge/contracts";
 import { VideoRouter } from "./router.js";
 import { ProviderLimiter } from "./limiter.js";
 import { ProviderFailure, ProviderHttp, record, requiredString } from "./http.js";
-import { providerModels, providerKey } from "./config.js";
+import { providerModels } from "./config.js";
 import { secondsCost, reservationCents, ledgerUsd } from "./money.js";
 import { artifact, catalog, models, shot, json } from "./provider.fixture.js";
 import type { VideoGenPort } from "./ports.js";
@@ -203,7 +203,7 @@ describe("exact catalog and money", () => {
       pricePerSecond: { "720p": 140000 },
     });
   });
-  it("loads model IDs and credentials from the supplied environment", () => {
+  it("loads model IDs from the supplied environment", () => {
     const env = {
       GEMINI_VIDEO_MODEL: models.video,
       GEMINI_IMAGE_MODEL: models.image,
@@ -214,10 +214,6 @@ describe("exact catalog and money", () => {
     };
     expect(providerModels(env)).toEqual(models);
     expect(() => providerModels({})).toThrow();
-    expect(providerKey("gemini", { NODE_ENV: "test", GEMINI_API_KEY: "secret" })).toBe("secret");
-    expect(providerKey("gemini", { GEMINI_API_KEY: " secret " })).toBe(" secret ");
-    expect(providerKey("xai", { XAI_API_KEY: "secret" })).toBe("secret");
-    expect(providerKey("xai", {})).toBeUndefined();
   });
 });
 describe("HTTP failure boundary", () => {

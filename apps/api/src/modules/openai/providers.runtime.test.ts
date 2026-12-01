@@ -134,8 +134,8 @@ describe("registered provider runtime", () => {
   });
 });
 
-it("never dispatches hosted video from a server key without a workspace credential", async () => {
-  vi.stubEnv("NODE_ENV", "production");
+it("never dispatches video from a server key without a workspace credential", async () => {
+  vi.stubEnv("NODE_ENV", "development");
   vi.stubEnv("REELFORGE_ALLOW_LOCAL_AI_KEYS", "true");
   vi.stubEnv("GEMINI_API_KEY", "AIza" + "aB1".repeat(12));
   vi.stubEnv("XAI_API_KEY", "xai-" + "cD3".repeat(12));
