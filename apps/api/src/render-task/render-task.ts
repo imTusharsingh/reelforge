@@ -26,6 +26,7 @@ export const renderTaskSchema = z
           receipt: renderAssetSchema,
           seconds: z.number().positive().max(45),
           transition: z.string().trim().min(1).max(50),
+          motion: z.enum(["push-in", "pull-out"]).optional(),
         }),
       )
       .min(1)

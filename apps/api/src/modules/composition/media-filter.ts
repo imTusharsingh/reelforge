@@ -1,4 +1,6 @@
-export type AssemblyClip = { path: string; seconds: number; fade: boolean };
+import { stillMotionFilter, type StillSource } from "./still-motion.js";
+
+export type AssemblyClip = { path: string; seconds: number; fade: boolean; still?: StillSource };
 /** Pad only transition tails so crossfades do not shorten the narration timeline. */
 export function assemblyArguments(
   clips: readonly AssemblyClip[],
@@ -12,7 +14,22 @@ export function assemblyArguments(
     "-hide_banner",
     "-nostdin",
     "-y",
-    ...clips.flatMap((clip) => ["-i", clip.path]),
+    ...clips.flatMap((clip) =>
+      clip.still
+        ? [
+            "-f",
+            "image2",
+            "-pattern_type",
+            "none",
+            "-max_pixels",
+            "20000000",
+            "-c:v",
+            clip.still.decoder,
+            "-i",
+            clip.path,
+          ]
+        : ["-i", clip.path],
+    ),
     "-i",
     narration,
     "-i",
@@ -69,8 +86,11 @@ function assemblyFilters(
   const filters: string[] = [];
   clips.forEach((clip, index) => {
     const pad = clip.fade && index < clips.length - 1 ? ",tpad=stop_mode=clone:stop=6" : "";
+    const source = clip.still
+      ? stillMotionFilter(clip.still, clip.seconds)
+      : "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1";
     filters.push(
-      `[${index}:v]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1,fps=24,settb=AVTB,format=yuv420p,trim=duration=${clip.seconds},setpts=PTS-STARTPTS,fps=24,settb=AVTB${pad}[v${index}]`,
+      `[${index}:v]${source},fps=24,settb=AVTB,format=yuv420p,trim=duration=${clip.seconds},setpts=PTS-STARTPTS,fps=24,settb=AVTB${pad}[v${index}]`,
     );
   });
   let video = "v0",

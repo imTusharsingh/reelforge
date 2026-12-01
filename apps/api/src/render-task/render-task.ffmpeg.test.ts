@@ -16,9 +16,9 @@ const exec = promisify(execFile);
 const workspaceId = "8448b925-3e38-4455-9c33-91ce2302be5c";
 const word = { text: "Demo", start: 0.1, end: 0.8 };
 
-it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1")(
-  "renders a 30-second MP4 and JPEG without a DB, queue or provider credentials",
-  async () => {
+it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1").each(["video", "stills"] as const)(
+  "renders a 30-second MP4 and JPEG from %s without provider credentials",
+  async (mode) => {
     const root = await mkdtemp(join(tmpdir(), "reelfurnace-render-smoke-"));
     try {
       const storage = new LocalFilesystemStorageAdapter(root);
@@ -39,19 +39,31 @@ it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1")(
         return { objectKey, checksumSha256 };
       };
 
-      const clip = await upload("clip.mp4", "video/mp4", [
-        "-f",
-        "lavfi",
-        "-i",
-        "color=c=0x142A44:s=720x1280:r=24:d=10",
-        "-an",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        "-pix_fmt",
-        "yuv420p",
-      ]);
+      const clip =
+        mode === "video"
+          ? await upload("clip.mp4", "video/mp4", [
+              "-f",
+              "lavfi",
+              "-i",
+              "color=c=0x142A44:s=720x1280:r=24:d=10",
+              "-an",
+              "-c:v",
+              "libx264",
+              "-preset",
+              "ultrafast",
+              "-pix_fmt",
+              "yuv420p",
+            ])
+          : await upload("still.png", "image/png", [
+              "-f",
+              "lavfi",
+              "-i",
+              "testsrc2=s=720x1280",
+              "-frames:v",
+              "1",
+              "-threads",
+              "1",
+            ]);
       const voice = await upload("voice.wav", "audio/wav", [
         "-f",
         "lavfi",
@@ -79,6 +91,7 @@ it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1")(
             receipt: clip,
             seconds: 10,
             transition: "cut",
+            ...(mode === "stills" && { motion: "push-in" }),
           })),
           narration: voice,
           music,
@@ -102,9 +115,36 @@ it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1")(
       const cover = await storage.getObject({ workspaceId, objectKey: manifest.cover.objectKey });
       expect(video.subarray(4, 8).toString("ascii")).toBe("ftyp");
       expect(cover.subarray(0, 2)).toEqual(Buffer.from([255, 216]));
+      if (mode === "stills") {
+        const path = join(root, workspaceId, manifest.video.objectKey);
+        const early = await frameHash(path, "2");
+        const late = await frameHash(path, "8");
+        expect(late).not.toBe(early);
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   },
   90_000,
 );
+
+async function frameHash(path: string, seconds: string): Promise<string> {
+  const { stdout } = await exec("ffmpeg", [
+    "-v",
+    "error",
+    "-ss",
+    seconds,
+    "-i",
+    path,
+    "-map",
+    "0:v",
+    "-frames:v",
+    "1",
+    "-f",
+    "framemd5",
+    "-",
+  ]);
+  const hash = stdout.trim().split(",").at(-1)?.trim();
+  if (!hash || !/^[a-f0-9]{32}$/u.test(hash)) throw new Error("Could not read frame checksum");
+  return hash;
+}

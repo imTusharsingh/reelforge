@@ -116,3 +116,13 @@ the render in-process in this mode. It reuses the saved provider media, pins an
 assembly claim, stages/validates the output, and archives it using the existing
 billing snapshot. Changed source media or a paused stage cannot publish. The
 flag is off by default and does not start an ECS task or replace the queue.
+
+### Low-cost stills and motion
+
+For a standalone task, add `"motion": "push-in"` or `"motion": "pull-out"` to
+a clip to use a pinned PNG or JPEG instead of a video. The same 24 fps render
+graph animates the stills, mixes stored audio and adds captions. Stills can be
+mixed with existing clips and require no new AI video generation. The task
+manifest includes the motion choice in the input digest. Existing manifests
+without it take the original video path. The first beta still needs a picker
+for approved assets and an estimate; this is not an enabled product mode yet.
