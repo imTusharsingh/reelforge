@@ -25,11 +25,6 @@ export type StoragePutResult = Readonly<{
   checksumSha256: string;
 }>;
 
-/**
- * Storage port for the asset library. The local adapter is the only runtime
- * adapter implemented in M04. A future S3-compatible adapter must implement the
- * same contract and must fail clearly when it cannot perform a real write.
- */
 export type StorageReader = {
   byteSize: number;
   read(offset: number, length: number): Promise<Buffer>;

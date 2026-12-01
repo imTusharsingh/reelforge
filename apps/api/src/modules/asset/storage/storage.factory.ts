@@ -1,14 +1,10 @@
+import { S3Client } from "@aws-sdk/client-s3";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { LocalFilesystemStorageAdapter } from "./local-storage.adapter.js";
+import { S3StorageAdapter } from "./s3-storage.adapter.js";
 import type { StoragePort } from "./storage.port.js";
 
-/**
- * M04 implements the local filesystem adapter only. The architecture keeps
- * storage S3-compatible for deployed environments, but no S3 SDK is pinned on
- * main yet. Selecting an unimplemented driver fails loudly instead of silently
- * falling back to a fake success path.
- */
 export function createStorageAdapter(env: NodeJS.ProcessEnv = process.env): StoragePort {
   const driver = (env.STORAGE_DRIVER ?? "local").trim().toLowerCase();
   if (driver === "local") {
@@ -21,7 +17,43 @@ export function createStorageAdapter(env: NodeJS.ProcessEnv = process.env): Stor
         : join(tmpdir(), "reelforge-storage"),
     );
   }
-  throw new Error(
-    `Unsupported STORAGE_DRIVER "${driver}". M04 implements only "local"; an S3-compatible adapter must be approved and added before enabling it.`,
+  if (driver === "s3") return createS3Adapter(env);
+  throw new Error(`Unsupported STORAGE_DRIVER "${driver}". Expected "local" or "s3".`);
+}
+
+function createS3Adapter(env: NodeJS.ProcessEnv): StoragePort {
+  const bucket = env.STORAGE_S3_BUCKET?.trim();
+  const region = env.STORAGE_S3_REGION?.trim();
+  const endpoint = env.STORAGE_S3_ENDPOINT?.trim() || undefined;
+  const accessKeyId = env.STORAGE_S3_ACCESS_KEY_ID?.trim();
+  const secretAccessKey = env.STORAGE_S3_SECRET_ACCESS_KEY?.trim();
+  if (!bucket || !region)
+    throw new Error("S3 storage requires STORAGE_S3_BUCKET and STORAGE_S3_REGION");
+  if (Boolean(accessKeyId) !== Boolean(secretAccessKey))
+    throw new Error("S3 storage credentials must be supplied as a pair");
+  if (endpoint) {
+    if (!accessKeyId || !secretAccessKey)
+      throw new Error("Custom S3 endpoints require explicit storage credentials");
+    const url = new URL(endpoint);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      url.pathname !== "/"
+    )
+      throw new Error("STORAGE_S3_ENDPOINT must be an HTTPS origin");
+  }
+
+  return new S3StorageAdapter(
+    new S3Client({
+      region,
+      ...(endpoint ? { endpoint, forcePathStyle: true } : {}),
+      ...(accessKeyId && secretAccessKey ? { credentials: { accessKeyId, secretAccessKey } } : {}),
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
+    }),
+    bucket,
   );
 }

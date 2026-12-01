@@ -1,0 +1,112 @@
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3ServiceException,
+  type S3Client,
+} from "@aws-sdk/client-s3";
+import { sha256Hex } from "./checksum.js";
+import { workspaceObjectKey } from "./storage-path.js";
+import {
+  StorageObjectNotFoundError,
+  type StoragePort,
+  type StoragePutInput,
+  type StoragePutResult,
+  type StorageReader,
+} from "./storage.port.js";
+
+type ObjectLocation = { workspaceId: string; objectKey: string };
+
+export class S3StorageAdapter implements StoragePort {
+  public constructor(
+    private readonly client: Pick<S3Client, "send">,
+    private readonly bucket: string,
+  ) {}
+
+  public async putObject(input: StoragePutInput): Promise<StoragePutResult> {
+    if (!input.body.byteLength) throw new Error("Refusing to store an empty object");
+    await this.client.send(
+      new PutObjectCommand({
+        ...this.location(input),
+        Body: input.body,
+        ContentType: input.contentType,
+      }),
+    );
+    return {
+      objectKey: input.objectKey,
+      byteSize: input.body.byteLength,
+      checksumSha256: sha256Hex(input.body),
+    };
+  }
+
+  public async getObject(input: ObjectLocation): Promise<Buffer> {
+    const response = await this.client
+      .send(new GetObjectCommand(this.location(input)))
+      .catch(rethrowReadError);
+    return bufferBody(response);
+  }
+
+  public async openObject(input: ObjectLocation): Promise<StorageReader> {
+    const location = this.location(input);
+    const response = await this.client
+      .send(new HeadObjectCommand(location))
+      .catch(rethrowReadError);
+    const size = response.ContentLength;
+    const etag = response.ETag;
+    if (size === undefined || !Number.isSafeInteger(size) || size < 0 || !etag) {
+      throw new Error("Storage object metadata is incomplete");
+    }
+
+    return {
+      byteSize: size,
+      read: async (offset, length): Promise<Buffer> => {
+        if (
+          !Number.isSafeInteger(offset) ||
+          !Number.isSafeInteger(length) ||
+          offset < 0 ||
+          length < 0
+        )
+          throw new RangeError("Invalid storage object range");
+        const count = Math.min(length, size - offset);
+        if (count <= 0) return Buffer.alloc(0);
+        const end = offset + count - 1;
+        const range = await this.client
+          .send(
+            new GetObjectCommand({ ...location, IfMatch: etag, Range: `bytes=${offset}-${end}` }),
+          )
+          .catch(rethrowReadError);
+        const body = await bufferBody(range);
+        if (range.ContentRange !== `bytes ${offset}-${end}/${size}` || body.byteLength !== count)
+          throw new Error("Storage returned an inconsistent object range");
+        return body;
+      },
+      close: async () => undefined,
+    };
+  }
+
+  public async deleteObject(input: ObjectLocation): Promise<void> {
+    await this.client.send(new DeleteObjectCommand(this.location(input)));
+  }
+
+  private location(input: ObjectLocation): { Bucket: string; Key: string } {
+    return { Bucket: this.bucket, Key: workspaceObjectKey(input.workspaceId, input.objectKey) };
+  }
+}
+
+function rethrowReadError(error: unknown): never {
+  if (
+    error instanceof S3ServiceException &&
+    (error.name === "NoSuchKey" || error.name === "NotFound")
+  ) {
+    throw new StorageObjectNotFoundError();
+  }
+  throw error;
+}
+
+async function bufferBody(response: {
+  Body?: { transformToByteArray(): Promise<Uint8Array> };
+}): Promise<Buffer> {
+  if (!response.Body) throw new Error("Storage returned no object body");
+  return Buffer.from(await response.Body.transformToByteArray());
+}

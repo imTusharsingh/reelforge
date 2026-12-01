@@ -1,0 +1,74 @@
+# ReelFurnace: usage-based beta architecture
+
+**Status:** Working proposal and implementation on the isolated `reelfurnace-serverless`
+branch based on `main-fixes`. This document describes a target, not a deployment.
+
+## Design
+
+```text
+Creator -> static homepage and Studio -> HTTPS API (API Gateway / Lambda)
+                                                |
+                                Postgres: runs, ledger, step claims, outbox
+                                                |
+                              SQS / one-off scheduled wakeups
+                                   /                         \
+                   short provider steps               container render job
+                submit -> save ID -> exit                  FFmpeg
+                      -> poll later                read/write private objects
+                                   \                         /
+                               private S3-compatible media store
+```
+
+- Keep the current TypeScript domain and Prisma schema. Initial target is Neon
+  Postgres behind the API and short handlers. Keep database connection budgets
+  and concurrency low. Use the existing tenant authorization rules; test
+  cookies and CSRF on the real same-origin UI/API entry point.
+- Queue messages are wakeups, never authority to resubmit. Write an outbox
+  record with the Postgres state transition; use a retryable dispatcher and a
+  bounded repair path. Claim by run, step and generation with a durable lease.
+  At-least-once delivery and lease expiry must not duplicate a paid dispatch.
+  Preserve provider evidence, original reservations, receipts and pause reasons;
+  ambiguous paid attempts go to reconciliation, not a fresh POST.
+- Persist provider job IDs and the next due time so idle waits incur no container
+  time. Recheck from a delayed message or a one-time scheduled wake; stale
+  messages are safe no-ops. Studio progress can use a small incremental status
+  endpoint with cursor, adaptive backoff and a stop on terminal status, rather
+  than holding a function invocation open.
+- Use a one-off Fargate task to run the existing renderer on an immutable
+  render manifest. It receives no AI API keys. Read inputs from private storage,
+  use ephemeral disk, upload a checksummed result, and publish it only against
+  the still-current attempt. A crash before or after upload must be recoverable
+  without duplicating the final artifact or spending again.
+- R2 or S3 stores bytes; Postgres stores ownership and integrity metadata.
+  For serverless cutover, add scoped, expiring direct media transfer after
+  authorization. Do not proxy large videos through Lambda or make the bucket
+  public. Retain final media; expire only intermediates not needed by an
+  active/recoverable run. Copy existing objects and verify their hashes before
+  switching any live storage driver; this branch does not migrate existing data.
+- Keep YouTube, scheduled discovery and automatic paid retries disabled for the
+  first serverless beta until each is verified with its own recovery tests.
+  Keep a local test path and never use paid credentials in CI.
+
+## Rollout checklist
+
+1. Private shared storage behind the existing storage port. Validate local and
+   S3 protocol paths, tenant isolation, failure classification and byte ranges.
+   Real R2 smoke and integrity-checked content cutover are separate gates.
+2. Standalone render entry point and artifact handoff, then an isolated
+   no-provider worker crash test. Add a stills + motion test template with
+   captions timed from actual narration. Compare cost/render time to a saved
+   full-motion baseline; do not make a paid benchmark an automatic test.
+3. Short-lived API, static Studio and queue/schedule adapters. Gate cutover on
+   one complete no-provider run, recovery after worker termination before and
+   after submit and upload, replay, cancellation, proxy/auth and mobile playback.
+4. Align remaining developer-facing branding only with compatibility covered.
+   Public ReelFurnace naming is already inherited from the base. Preserve existing
+   workspace/media keys, cookie compatibility, database data and Git remote;
+   migrations for queue names or environment variables must be staged. Do not
+   rename the remote repository as part of this branch.
+5. Require explicit approval before provisioning cloud resources or enabling
+   real paid video. Set storage quotas, retention, log limits and concurrency,
+   and test backup/restore. No idle NAT, load balancer or worker service for beta.
+
+The goal is **near-zero idle infrastructure**, not a guaranteed zero AWS bill.
+Meter per-run provider usage separately from compute, storage and transfer.
