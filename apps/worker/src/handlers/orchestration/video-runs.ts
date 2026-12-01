@@ -33,8 +33,13 @@ export async function createVideoRunsConsumer(
   worker.on("failed", (_job, error) =>
     console.error("[video-run-worker] durable run paused or recoverable", error),
   );
-  await worker.waitUntilReady();
-  await runtime.recover();
+  try {
+    await worker.waitUntilReady();
+    await runtime.recover();
+  } catch (error) {
+    await worker.close(true).catch(() => undefined);
+    throw error;
+  }
   console.info("[video-run-worker] ready", { queue: runtime.queueName, concurrency });
   return { recover: () => runtime.recover(), close: () => worker.close() };
 }

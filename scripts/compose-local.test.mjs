@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -54,6 +54,26 @@ test("startup shares stable private keys without printing or overwriting them", 
       "-e",
       "if (Buffer.from(process.env.RUN_ARTIFACT_SIGNING_KEY ?? '', 'base64url').length !== 32) process.exit(1)",
     ]);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("migration gate refuses a corrupt key volume without printing or changing it", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "reelfurnace-compose-invalid-"));
+  const env = { REELFURNACE_LOCAL_KEYS_DIR: folder };
+  const file = join(folder, "keys.json");
+  const corrupt = "not JSON: fixture-secret";
+  try {
+    await writeFile(file, corrupt, { mode: 0o600 });
+    for (const args of [["init"], ["run", process.execPath, "-e", "process.exit(0)"]]) {
+      await assert.rejects(run(process.execPath, [boot, ...args], { env }), (error) => {
+        assert.match(error.stderr, /Invalid development keys file/u);
+        assert.doesNotMatch(error.stderr, /fixture-secret/u);
+        return true;
+      });
+    }
+    assert.equal(await readFile(file, "utf8"), corrupt);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

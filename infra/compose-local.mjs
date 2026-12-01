@@ -34,21 +34,33 @@ async function initializeKeys() {
   }
 }
 
+async function readKeys() {
+  const text = await readFile(location, "utf8");
+  let keys;
+  try {
+    keys = JSON.parse(text);
+  } catch {
+    throw new Error("Invalid development keys file; restore the original key volume.");
+  }
+  for (const name of names) {
+    if (typeof keys?.[name] !== "string" || !developmentKeys.test(keys[name]))
+      throw new Error(`Invalid development key: ${name}`);
+  }
+  return keys;
+}
+
 const [mode, command, ...args] = process.argv.slice(2);
 if (mode === "init") {
   try {
-    await readFile(location, "utf8");
+    await readKeys();
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
     await initializeKeys();
+    await readKeys();
   }
 } else if (mode === "run" && command) {
-  const keys = JSON.parse(await readFile(location, "utf8"));
-  for (const name of names) {
-    if (typeof keys[name] !== "string" || !developmentKeys.test(keys[name]))
-      throw new Error(`Invalid development key: ${name}`);
-    process.env[name] = keys[name];
-  }
+  const keys = await readKeys();
+  for (const name of names) process.env[name] = keys[name];
   const child = spawn(command, args, { stdio: "inherit" });
   for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => child.kill(signal));
   child.once("error", (error) => {
