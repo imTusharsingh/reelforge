@@ -1,0 +1,51 @@
+import "reflect-metadata";
+import { open } from "node:fs/promises";
+import { createStorageAdapter } from "../modules/asset/storage/storage.factory.js";
+import { SpawnProcessRunner } from "../modules/composition/composition.engine.js";
+import { LocalWordAligner } from "../modules/composition/media-alignment.js";
+import { MediaRenderer } from "../modules/composition/media-render.js";
+import { mediaRuntimeGate } from "../modules/composition/media-runtime.js";
+import { runRenderTask } from "./render-task.js";
+
+async function readTask(path: string): Promise<unknown> {
+  const handle = await open(path, "r");
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > 64 * 1024) throw new Error("Invalid manifest file size");
+    const bytes = Buffer.alloc(stat.size);
+    const result = await handle.read({ buffer: bytes, position: 0 });
+    if (result.bytesRead !== bytes.length) throw new Error("Incomplete manifest file");
+    return JSON.parse(bytes.toString("utf8")) as unknown;
+  } finally {
+    await handle.close();
+  }
+}
+
+async function main(): Promise<void> {
+  const path = process.argv[2];
+  if (!path) throw new Error("A render manifest file is required");
+  const input = await readTask(path);
+  const storage = createStorageAdapter();
+  const renderer = new MediaRenderer(storage, new SpawnProcessRunner(), new LocalWordAligner());
+  const result = await runRenderTask(
+    input,
+    {
+      renderFromAssets: async (args): ReturnType<MediaRenderer["renderFromAssets"]> => {
+        await mediaRuntimeGate.activate();
+        return renderer.renderFromAssets(args);
+      },
+    },
+    storage,
+  );
+  process.stdout.write(`${JSON.stringify(result)}\n`);
+}
+
+try {
+  await main();
+} catch {
+  // Do not include provider/storage identifiers, transcripts or secrets in task logs.
+  process.stderr.write(
+    "ReelFurnace render failed. Check the manifest, media and render runtime.\n",
+  );
+  process.exitCode = 1;
+}

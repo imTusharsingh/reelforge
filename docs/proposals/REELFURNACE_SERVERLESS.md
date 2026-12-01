@@ -72,3 +72,26 @@ Creator -> static homepage and Studio -> HTTPS API (API Gateway / Lambda)
 
 The goal is **near-zero idle infrastructure**, not a guaranteed zero AWS bill.
 Meter per-run provider usage separately from compute, storage and transfer.
+
+## Standalone renderer
+
+The API package build now emits a standalone native-media entry point. To run
+it on already-saved inputs:
+
+```sh
+pnpm --filter @reelforge/api start:render /absolute/path/to/render-manifest.json
+```
+
+Pass a trusted manifest with numeric `schemaVersion: 1`, UUID `workspaceId`,
+`runId` and `attemptId`, pinned clip receipts with seconds and transition,
+pinned `narration` and `music` receipts, `transcript`, `language`, and `pace`.
+Each receipt has only `objectKey` and `checksumSha256`. It does not connect to the
+API, DB, queue, or generation providers. It does need the same asset storage,
+FFmpeg/ffprobe, aeneas, eSpeak, and fonts as the existing renderer. Its stdout
+receipt identifies a private, content-addressed record of the staged video and
+cover; it does not finish a run. Only a future API settlement transaction may
+verify/adopt the output while the same attempt still owns the run.
+
+The opt-in FFmpeg smoke test uses local synthetic assets and fixture alignment,
+so it exercises actual encoding and storage without network or AI spend:
+`RUN_STANDALONE_RENDER_SMOKE=1 pnpm test apps/api/src/render-task`.
