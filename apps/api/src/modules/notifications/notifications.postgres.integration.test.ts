@@ -308,6 +308,85 @@ suite("M17 notifications and reports (PostgreSQL)", () => {
     expect(failed?.lastErrorCode).toBe("INVALID_RECIPIENT");
   });
 
+  it("cannot let a late first send complete the first attempt of a manual retry", async () => {
+    if (!db) return;
+    const id = randomUUID();
+    const event = await db.notificationEvent.create({
+      data: {
+        workspaceId,
+        eventType: "PUBLISH_SUCCEEDED",
+        sourceModule: "fixture",
+        sourceKey: id,
+        subjectType: "fixture",
+        subjectId: id,
+        payload: {},
+        occurredAt: clockNow,
+        fanoutStatus: "DONE",
+      },
+    });
+    const delivery = await db.notificationDelivery.create({
+      data: {
+        workspaceId,
+        recipientMemberId: await membershipId(ownerId),
+        eventId: event.id,
+        channel: "EMAIL",
+        dedupeKey: id,
+        nextAttemptAt: clockNow,
+      },
+    });
+    const first = Promise.withResolvers<{ providerMessageId: string }>();
+    const second = Promise.withResolvers<{ providerMessageId: string }>();
+    const startedFirst = Promise.withResolvers<void>();
+    const startedSecond = Promise.withResolvers<void>();
+    const email = new FakeEmail();
+    const send = vi
+      .spyOn(email, "send")
+      .mockImplementationOnce(() => {
+        startedFirst.resolve();
+        return first.promise;
+      })
+      .mockImplementationOnce(() => {
+        startedSecond.resolve();
+        return second.promise;
+      });
+    const service = notifications(email);
+    const when = clockNow;
+    const old = service.processDueDeliveries();
+    try {
+      await startedFirst.promise;
+      clockNow = new Date(when.getTime() + backfill.deliveryLeaseMs + 1);
+      await expect(service.processDueDeliveries()).resolves.toMatchObject({ unknownOutcome: 1 });
+      await service.retryDelivery(owner, delivery.id);
+      const renewed = service.processDueDeliveries();
+      try {
+        await startedSecond.promise;
+        first.resolve({ providerMessageId: "expired-ack" });
+        await expect(old).resolves.toMatchObject({ sent: 0 });
+        const pending = await db.notificationDelivery.findUniqueOrThrow({
+          where: { id: delivery.id },
+        });
+        expect(pending).toMatchObject({ status: "SENDING", attempts: 1, providerMessageId: null });
+      } finally {
+        second.resolve({ providerMessageId: "current-ack" });
+        await renewed;
+      }
+      expect(
+        await db.notificationDelivery.findUniqueOrThrow({ where: { id: delivery.id } }),
+      ).toMatchObject({ status: "SENT", providerMessageId: "current-ack" });
+      expect(send.mock.calls.map(([item]) => item.idempotencyKey)).toEqual([
+        delivery.id,
+        delivery.id,
+      ]);
+    } finally {
+      first.resolve({ providerMessageId: "expired-ack" });
+      await old;
+      clockNow = when;
+      await db.notificationEvent.delete({
+        where: { workspaceId_id: { workspaceId, id: event.id } },
+      });
+    }
+  });
+
   it("respects per-member preferences with defaults when no row exists", async () => {
     if (!db) return;
     const service = notifications();
