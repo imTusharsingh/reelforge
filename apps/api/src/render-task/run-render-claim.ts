@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AssemblyInterrupted } from "../modules/orchestration/video-run.handlers.js";
 import type { RunsStore } from "../modules/runs/runs.store.js";
 import { json, type Context, type Run, type Scoped } from "../modules/runs/runs.types.js";
+import { fargateConfig, fargateTaskArn } from "./fargate-render.js";
 import { renderTaskChecksum, renderTaskSchema } from "./render-task.js";
 
 type Task = z.infer<typeof renderTaskSchema>;
@@ -12,10 +13,19 @@ export type RenderClaimScope = Pick<Task, "workspaceId" | "runId" | "attemptId">
   inputChecksumSha256: string;
 };
 
+const dispatchSchema = z.strictObject({
+  region: z.string().regex(/^[a-z0-9-]+$/u),
+  config: fargateConfig,
+  admittedAt: z.iso.datetime(),
+  taskArn: fargateTaskArn.optional(),
+});
+export type RenderDispatch = z.infer<typeof dispatchSchema>;
+
 const claimSchema = z.strictObject({
   attemptId: z.uuid(),
   inputChecksumSha256: z.string().regex(/^[a-f0-9]{64}$/u),
   consumed: z.boolean(),
+  dispatch: dispatchSchema.optional(),
 });
 const stageInput = z.object({ standaloneRender: claimSchema.optional() }).passthrough();
 
@@ -99,22 +109,79 @@ export async function settleAssemblyRender<T>(
     scope.runId,
     "render_task_adopted",
     async (db, run) => {
-      const stage = await activeAssembly(db, run, scope.stageId);
-      const claim = stage.input.standaloneRender;
-      if (
-        !claim ||
-        claim.consumed ||
-        claim.attemptId !== scope.attemptId ||
-        claim.inputChecksumSha256 !== scope.inputChecksumSha256
-      )
-        throw new AssemblyInterrupted(null);
-
+      const { stage, claim } = await currentClaim(db, run, scope);
       const value = await publish(db, run);
       await writeClaim(db, stage, { ...claim, consumed: true });
       return { value, payload: {}, stepId: stage.id };
     },
   );
   return result.value;
+}
+
+/** Persist the complete immutable AWS request before a possible network dispatch. */
+export async function admitFargateRender(
+  store: Pick<RunsStore, "get" | "scoped" | "mutate">,
+  context: Context,
+  scope: RenderClaimScope,
+  settings: Pick<RenderDispatch, "region" | "config">,
+): Promise<RenderDispatch> {
+  if (context.workspaceId !== scope.workspaceId) throw new AssemblyInterrupted(null);
+  const run = await store.get(context, scope.runId);
+  const { claim } = await currentClaim(store.scoped(context), run, scope);
+  if (claim.dispatch) return claim.dispatch;
+  const admission = await store.mutate(
+    context,
+    scope.runId,
+    "render_task_launch_admitted",
+    async (db, run) => {
+      const { stage, claim } = await currentClaim(db, run, scope);
+      const value =
+        claim.dispatch ??
+        dispatchSchema.parse({ ...settings, admittedAt: new Date().toISOString() });
+      if (!claim.dispatch) await writeClaim(db, stage, { ...claim, dispatch: value });
+      return { value, payload: {}, stepId: stage.id };
+    },
+  );
+  return admission.value;
+}
+
+export async function attachFargateRender(
+  store: Pick<RunsStore, "mutate">,
+  context: Context,
+  scope: RenderClaimScope,
+  arn: string,
+): Promise<void> {
+  if (context.workspaceId !== scope.workspaceId) throw new AssemblyInterrupted(null);
+  const taskArn = fargateTaskArn.parse(arn);
+  await store.mutate(context, scope.runId, "render_task_launched", async (db, run) => {
+    const { stage, claim } = await currentClaim(db, run, scope);
+    const dispatch = claim.dispatch;
+    if (!dispatch || (dispatch.taskArn && dispatch.taskArn !== taskArn))
+      throw new Error("Render launch identity changed");
+    if (!dispatch.taskArn)
+      await writeClaim(db, stage, { ...claim, dispatch: { ...dispatch, taskArn } });
+    return { value: null, payload: {}, stepId: stage.id };
+  });
+}
+
+async function currentClaim(
+  db: Scoped,
+  run: Run,
+  scope: RenderClaimScope,
+): Promise<{
+  stage: Awaited<ReturnType<typeof activeAssembly>>;
+  claim: z.infer<typeof claimSchema>;
+}> {
+  const stage = await activeAssembly(db, run, scope.stageId);
+  const claim = stage.input.standaloneRender;
+  if (
+    !claim ||
+    claim.consumed ||
+    claim.attemptId !== scope.attemptId ||
+    claim.inputChecksumSha256 !== scope.inputChecksumSha256
+  )
+    throw new AssemblyInterrupted(null);
+  return { stage, claim };
 }
 
 async function writeClaim(

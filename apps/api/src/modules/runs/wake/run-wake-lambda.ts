@@ -1,6 +1,7 @@
 import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import { AppModule, mediaRuntimeGate } from "../../../app-module.js";
+import { fargateSettings } from "../../composition/fargate-assembly.js";
 import { VideoRunEngine } from "../../orchestration/video-run.engine.js";
 import type { Database } from "../runs.types.js";
 import { runWakeBatch } from "./run-wake-batch.js";
@@ -23,6 +24,7 @@ export async function handler(event: unknown): ReturnType<typeof runWakeBatch> {
 async function start(): Promise<Runtime> {
   if (process.env.RUN_QUEUE_BACKEND !== "outbox" || process.env.REDIS_URL?.trim())
     throw new Error("Run wake handler requires the outbox backend and no Redis queue");
+  if (process.env.RENDER_EXECUTOR === "fargate") fargateSettings();
   // Until render dispatch is fully separated, native media readiness remains a
   // hard prerequisite. Never admit a paid call on a worker unable to finish.
   await mediaRuntimeGate.activate();

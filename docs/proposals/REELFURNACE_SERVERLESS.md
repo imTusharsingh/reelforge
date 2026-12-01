@@ -181,3 +181,14 @@ idempotency token. It limits replay of ambiguous submission to 45 minutes,
 below ECS's minimum one-hour post-stop deduplication interval. A caller must
 store the exact configuration and admission time transactionally before calling
 the transport; an unknown task is not permission to launch a replacement.
+
+Initial assembly supports experimental `RENDER_EXECUTOR=fargate` only with
+`RUN_QUEUE_BACKEND=outbox`, `STORAGE_DRIVER=s3`, `AWS_REGION`, and a validated
+`RENDER_FARGATE_CONFIG` object containing cluster ARN, task-definition ARN with
+revision, container name, subnet IDs, security-group IDs, and an explicit
+public-IP boolean. The stage pins the region/configuration and admission time
+before dispatch. Recovery reuses that plan, records the task ARN once known,
+and returns a delayed durable wake instead of waiting in-process. It adopts a
+completion only after rechecking the current claim and all saved media. Native
+task image, roles, outbound networking, task stop/reaping, and real AWS smoke
+validation are still required before enabling the mode for users.

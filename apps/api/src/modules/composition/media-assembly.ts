@@ -94,7 +94,8 @@ export class MediaAssembly {
   ): Promise<Artifact[]> {
     const { run, context, plan } = publication;
     const staged =
-      process.env.LOCAL_STAGED_RENDER === "1" && run.state === "ASSEMBLING"
+      run.state === "ASSEMBLING" &&
+      (process.env.LOCAL_STAGED_RENDER === "1" || process.env.RENDER_EXECUTOR === "fargate")
         ? await stagedAssembly({
             store: this.access.runs.store,
             context,

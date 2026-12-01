@@ -6,6 +6,7 @@ import type { StoragePort } from "../asset/storage/storage.port.js";
 import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import type { RunsStore } from "../runs/runs.store.js";
 import type { Context, Run, Scoped } from "../runs/runs.types.js";
+import { fargateAssembly } from "./fargate-assembly.js";
 import { assemblyReceipts, selectedShotReceipts } from "./assembly-receipts.js";
 import { localRenderFailure } from "./local-assembly-failure.js";
 import type { MediaRenderer } from "./media-render.js";
@@ -47,9 +48,12 @@ export async function stagedAssembly(request: Request): Promise<{
     language: inputs.language,
     pace: inputs.pace,
   });
-  const result = await runRenderTask(task, renderer, storage).catch((error: unknown) => {
-    throw localRenderFailure(error);
-  });
+  const result =
+    process.env.RENDER_EXECUTOR === "fargate"
+      ? await fargateAssembly({ store, context, scope, task, storage })
+      : await runRenderTask(task, renderer, storage).catch((error: unknown) => {
+          throw localRenderFailure(error);
+        });
   return { scope, rendered: await readStagedRender(storage, scope, result), assertInputs };
 }
 

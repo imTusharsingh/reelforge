@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FargateRenderTransport } from "../../render-task/fargate-render.js";
+import { runStoredRenderTask, taskReference } from "../../render-task/stored-render-task.js";
 import { runsFixture } from "../runs/runs.fixture.js";
 import { runWakeBatch } from "../runs/wake/run-wake-batch.js";
 import { WakeQueue } from "../runs/wake/wake-queue.js";
@@ -176,5 +178,61 @@ describe.skipIf(!process.env.DATABASE_URL)("opt-in staged assembly flow", () => 
     expect(next[0]?.job).toMatchObject({ stage: "CRITIC" });
     expect(narration).toHaveBeenCalledTimes(1);
     expect(music).toHaveBeenCalledTimes(1);
+  });
+  it("recovers an ambiguous Fargate launch with the same pinned request, then adopts the worker output", async () => {
+    const { t, run, bindings, native } = await setup(fixture);
+    const config = {
+      cluster: "arn:aws:ecs:ap-south-1:123456789012:cluster/test",
+      taskDefinition: "arn:aws:ecs:ap-south-1:123456789012:task-definition/test:3",
+      container: "render",
+      subnets: ["subnet-aabb0011"],
+      securityGroups: ["sg-aabb0011"],
+      publicIp: false,
+    };
+    vi.stubEnv("RENDER_EXECUTOR", "fargate");
+    vi.stubEnv("RUN_QUEUE_BACKEND", "outbox");
+    vi.stubEnv("STORAGE_DRIVER", "s3");
+    vi.stubEnv("AWS_REGION", "ap-south-1");
+    vi.stubEnv("RENDER_FARGATE_CONFIG", JSON.stringify(config));
+    const start = vi
+      .spyOn(FargateRenderTransport.prototype, "start")
+      .mockRejectedValueOnce(new Error("response lost"))
+      .mockResolvedValue("arn:aws:ecs:ap-south-1:123456789012:task/test/aabb");
+    const status = vi
+      .spyOn(FargateRenderTransport.prototype, "status")
+      .mockResolvedValue("pending");
+    const narration = vi.spyOn(native.tts, "submit");
+    const music = vi.spyOn(native.music, "submit");
+    const render = vi.spyOn(bindings.renderer, "renderFromAssets").mockResolvedValue(result);
+    try {
+      await expect(bindings.assembly.execute(t.context, run, t.brief)).rejects.toMatchObject({
+        delay: 15_000,
+      });
+      vi.stubEnv(
+        "RENDER_FARGATE_CONFIG",
+        JSON.stringify({ ...config, taskDefinition: config.taskDefinition.replace(":3", ":4") }),
+      );
+      await expect(bindings.assembly.execute(t.context, run, t.brief)).rejects.toMatchObject({
+        delay: 15_000,
+      });
+      await expect(bindings.assembly.execute(t.context, run, t.brief)).rejects.toMatchObject({
+        delay: 15_000,
+      });
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(start.mock.calls[1]).toEqual(start.mock.calls[0]);
+      expect(status).toHaveBeenCalledTimes(1);
+      expect(render).not.toHaveBeenCalled();
+      const reference = taskReference.parse(
+        (start.mock.calls[0]?.[0] as { reference: unknown }).reference,
+      );
+      await runStoredRenderTask(reference, bindings.renderer, t.storage);
+      const artifacts = await bindings.assembly.execute(t.context, run, t.brief);
+      expect(artifacts).toHaveLength(4);
+      expect(narration).toHaveBeenCalledTimes(1);
+      expect(music).toHaveBeenCalledTimes(1);
+    } finally {
+      start.mockRestore();
+      status.mockRestore();
+    }
   });
 });

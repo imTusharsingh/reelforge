@@ -3,8 +3,8 @@ import { z } from "zod";
 import { taskReference } from "./stored-render-task.js";
 
 const arnBase = "arn:[a-z-]+:ecs:[a-z0-9-]+:[0-9]{12}:";
-const taskArn = z.string().regex(new RegExp(`^${arnBase}task/[a-zA-Z0-9_/-]+$`, "u"));
-const configSchema = z.strictObject({
+export const fargateTaskArn = z.string().regex(new RegExp(`^${arnBase}task/[a-zA-Z0-9_/-]+$`, "u"));
+export const fargateConfig = z.strictObject({
   cluster: z.string().regex(new RegExp(`^${arnBase}cluster/[a-zA-Z0-9_-]+$`, "u")),
   taskDefinition: z
     .string()
@@ -22,9 +22,11 @@ const configSchema = z.strictObject({
 });
 const launchSchema = z.strictObject({
   reference: taskReference,
-  config: configSchema,
+  config: fargateConfig,
   admittedAt: z.iso.datetime(),
 });
+export const renderLaunchWindowMs = 45 * 60_000;
+
 type State = "pending" | "stopped" | "failed" | "unknown";
 
 export class FargateRenderTransport {
@@ -36,7 +38,8 @@ export class FargateRenderTransport {
     const age = now - Date.parse(admittedAt);
     // RunTask tokens can expire one hour after a task stops. Treat unknown
     // launches outside a conservative window as reconcile-only.
-    if (age < 0 || age >= 45 * 60_000) throw new Error("Render launch is outside its retry window");
+    if (age < 0 || age >= renderLaunchWindowMs)
+      throw new Error("Render launch is outside its retry window");
     const result = await this.client.send(
       new RunTaskCommand({
         cluster: config.cluster,
@@ -74,12 +77,12 @@ export class FargateRenderTransport {
     );
     if (result.failures?.length || result.tasks?.length !== 1)
       throw new Error("ECS did not accept exactly one render task");
-    return taskArn.parse(result.tasks[0]?.taskArn);
+    return fargateTaskArn.parse(result.tasks[0]?.taskArn);
   }
 
   public async status(configInput: unknown, arnInput: unknown): Promise<State> {
-    const config = configSchema.parse(configInput);
-    const arn = taskArn.parse(arnInput);
+    const config = fargateConfig.parse(configInput);
+    const arn = fargateTaskArn.parse(arnInput);
     const result = await this.client.send(
       new DescribeTasksCommand({ cluster: config.cluster, tasks: [arn] }),
       { abortSignal: AbortSignal.timeout(8000) },
