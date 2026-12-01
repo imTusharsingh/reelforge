@@ -6,7 +6,7 @@ import {
   type StoragePutResult,
 } from "../modules/asset/storage/storage.port.js";
 import type { MediaRenderer } from "../modules/composition/media-render.js";
-import { stagingKey } from "./render-task-result.js";
+import { InvalidRenderOutput, parseRenderJson, stagingKey } from "./render-task-result.js";
 import { renderTaskChecksum, renderTaskSchema, runRenderTask } from "./render-task.js";
 
 const checksumSha256 = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -52,9 +52,9 @@ export async function readRenderCompletion(
     },
   );
   if (!bytes) return null;
-  const saved = pointer.parse(JSON.parse(bytes.toString("utf8")) as unknown);
+  const saved = parseRenderJson(pointer, bytes);
   if (saved.objectKey !== stagingKey(reference.runId, reference.attemptId, saved.checksumSha256))
-    throw new Error("Stored render completion points outside its attempt");
+    throw new InvalidRenderOutput("Stored render completion points outside its attempt");
   return saved;
 }
 
@@ -118,7 +118,7 @@ async function readSmallJson(
   const reader = await storage.openObject({ workspaceId: reference.workspaceId, objectKey });
   try {
     if (reader.byteSize <= 0 || reader.byteSize > cap)
-      throw new Error("Stored render JSON size is invalid");
+      throw new InvalidRenderOutput("Stored render JSON size is invalid");
     const bytes = await reader.read(0, reader.byteSize);
     if (bytes.length !== reader.byteSize) throw new Error("Incomplete stored render JSON");
     return bytes;

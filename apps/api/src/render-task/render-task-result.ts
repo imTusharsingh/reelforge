@@ -50,6 +50,16 @@ export function stagingKey(runId: string, attemptId: string, digest: string): st
   return `render-staging/${runId}/${attemptId}/${digest}`;
 }
 
+export class InvalidRenderOutput extends Error {}
+
+export function parseRenderJson<T>(schema: z.ZodType<T>, bytes: Buffer): T {
+  try {
+    return schema.parse(JSON.parse(bytes.toString("utf8")) as unknown);
+  } catch (cause) {
+    throw new InvalidRenderOutput("Invalid stored render JSON", { cause });
+  }
+}
+
 /** Verify a private staging result against a task claim read from the database. */
 export async function readStagedRender(
   storage: Reader,
@@ -63,16 +73,17 @@ export async function readStagedRender(
         .positive()
         .max(1024 * 1024),
     })
-    .parse(untrustedReceipt);
-  const bytes = await readPinned(storage, expected, receipt);
-  const result = renderResultSchema.parse(JSON.parse(bytes.toString("utf8")) as unknown);
+    .safeParse(untrustedReceipt);
+  if (!receipt.success) throw new InvalidRenderOutput("Invalid staged render receipt");
+  const bytes = await readPinned(storage, expected, receipt.data);
+  const result = parseRenderJson(renderResultSchema, bytes);
   if (
     result.workspaceId !== expected.workspaceId ||
     result.runId !== expected.runId ||
     result.attemptId !== expected.attemptId ||
     result.inputChecksumSha256 !== expected.inputChecksumSha256
   )
-    throw new Error("Render result does not belong to the current task");
+    throw new InvalidRenderOutput("Render result does not belong to the current task");
 
   const [video, cover] = await Promise.all([
     readPinned(storage, expected, result.video),
@@ -95,15 +106,15 @@ async function readPinned(
 ): Promise<Buffer> {
   const { objectKey, checksumSha256, byteSize } = receipt;
   if (objectKey !== stagingKey(runId, attemptId, checksumSha256))
-    throw new Error("Invalid staged render object key");
+    throw new InvalidRenderOutput("Invalid staged render object key");
   const open = storage.openObject;
   if (!open) throw new Error("Render staging requires bounded reads");
   const reader = await open.call(storage, { workspaceId, objectKey });
   try {
-    if (reader.byteSize !== byteSize) throw new Error("Staged render size mismatch");
+    if (reader.byteSize !== byteSize) throw new InvalidRenderOutput("Staged render size mismatch");
     const bytes = await reader.read(0, byteSize);
     if (bytes.byteLength !== byteSize || sha256Hex(bytes) !== checksumSha256)
-      throw new Error("Staged render checksum mismatch");
+      throw new InvalidRenderOutput("Staged render checksum mismatch");
     return bytes;
   } finally {
     await reader.close();

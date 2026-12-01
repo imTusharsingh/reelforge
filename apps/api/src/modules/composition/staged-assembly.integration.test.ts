@@ -78,6 +78,67 @@ describe.skipIf(!process.env.DATABASE_URL)("opt-in staged assembly flow", () => 
     expect(stage.input).toMatchObject({ standaloneRender: { consumed: true } });
   });
 
+  it.each(["corrupt", "temporary"] as const)(
+    "handles %s staged reads without repurchasing audio",
+    async (kind) => {
+      const { t, run, bindings, native } = await setup(fixture);
+      t.store.useWakeOutbox = true;
+      t.runs.queue = new WakeQueue(t.db);
+      const narration = vi.spyOn(native.tts, "submit");
+      const music = vi.spyOn(native.music, "submit");
+      const render = vi.spyOn(bindings.renderer, "renderFromAssets").mockResolvedValue(result);
+      const open = t.storage.openObject.bind(t.storage);
+      let unavailable = kind === "temporary";
+      const storage = vi.spyOn(t.storage, "openObject").mockImplementation(async (input) => {
+        if (!input.objectKey.startsWith("render-staging/")) return open(input);
+        if (unavailable) {
+          unavailable = false;
+          throw new Error("temporary storage outage");
+        }
+        const reader = await open(input);
+        return kind === "corrupt"
+          ? {
+              ...reader,
+              read: async (offset, length): Promise<Buffer> =>
+                (await reader.read(offset, length)).fill(0),
+            }
+          : reader;
+      });
+      try {
+        await t.runs.enqueue(t.context, run);
+        const wake = await t.db.runWake.findFirstOrThrow({ where: { runId: run.id } });
+        const event = {
+          Records: [
+            {
+              messageId: "corrupt-assembly-delivery",
+              body: JSON.stringify({ v: 1, workspaceId: t.context.workspaceId, wakeId: wake.id }),
+            },
+          ],
+        };
+        const engine = t.engine.process.bind(t.engine);
+        const first = await runWakeBatch(t.db, event, engine);
+        expect(first.batchItemFailures).toEqual(
+          kind === "corrupt" ? [] : [{ itemIdentifier: "corrupt-assembly-delivery" }],
+        );
+        await expect(runWakeBatch(t.db, event, engine)).resolves.toEqual({ batchItemFailures: [] });
+        const saved = await t.store.get(t.context, run.id);
+        if (kind === "corrupt") {
+          expect(saved.pauseReason).toBe("LOCAL_RENDER_FAILED");
+          expect(await bindings.assembly.artifacts(t.context, run)).toHaveLength(0);
+          expect(render).toHaveBeenCalledTimes(1);
+        } else {
+          expect(saved.pauseReason).toBeNull();
+          expect(saved.state).toBe("CRITIC");
+          expect(await bindings.assembly.artifacts(t.context, run)).toHaveLength(4);
+        }
+        expect(narration).toHaveBeenCalledTimes(1);
+        expect(music).toHaveBeenCalledTimes(1);
+      } finally {
+        storage.mockRestore();
+      }
+    },
+  );
+
   it("does not archive a render that finishes after a pause is recorded", async () => {
     const { t, run, bindings } = await setup(fixture);
     const db = t.store.scoped(t.context);

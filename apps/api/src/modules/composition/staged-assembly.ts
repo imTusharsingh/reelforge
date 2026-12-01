@@ -1,5 +1,5 @@
 import type { MediaReceipt } from "@reelforge/contracts";
-import { readStagedRender } from "../../render-task/render-task-result.js";
+import { InvalidRenderOutput, readStagedRender } from "../../render-task/render-task-result.js";
 import { runRenderTask } from "../../render-task/render-task.js";
 import { claimAssemblyRender, type RenderClaimScope } from "../../render-task/run-render-claim.js";
 import type { StoragePort } from "../asset/storage/storage.port.js";
@@ -8,7 +8,7 @@ import type { RunsStore } from "../runs/runs.store.js";
 import type { Context, Run, Scoped } from "../runs/runs.types.js";
 import { fargateAssembly } from "./fargate-assembly.js";
 import { assemblyReceipts, selectedShotReceipts } from "./assembly-receipts.js";
-import { localRenderFailure } from "./local-assembly-failure.js";
+import { LocalAssemblyFailure, localRenderFailure } from "./local-assembly-failure.js";
 import type { MediaRenderer } from "./media-render.js";
 
 type Inputs = Parameters<MediaRenderer["render"]>[0];
@@ -48,13 +48,22 @@ export async function stagedAssembly(request: Request): Promise<{
     language: inputs.language,
     pace: inputs.pace,
   });
-  const result =
-    process.env.RENDER_EXECUTOR === "fargate"
-      ? await fargateAssembly({ store, context, scope, task, storage })
-      : await runRenderTask(task, renderer, storage).catch((error: unknown) => {
-          throw localRenderFailure(error);
-        });
-  return { scope, rendered: await readStagedRender(storage, scope, result), assertInputs };
+  try {
+    const result =
+      process.env.RENDER_EXECUTOR === "fargate"
+        ? await fargateAssembly({ store, context, scope, task, storage })
+        : await runRenderTask(task, renderer, storage).catch((error: unknown) => {
+            throw localRenderFailure(error);
+          });
+    return { scope, rendered: await readStagedRender(storage, scope, result), assertInputs };
+  } catch (error) {
+    if (error instanceof InvalidRenderOutput)
+      throw new LocalAssemblyFailure(
+        "LOCAL_RENDER_FAILED",
+        "The staged video failed verification and was not published.",
+      );
+    throw error;
+  }
 }
 
 function pinned(receipt: MediaReceipt): Pick<MediaReceipt, "objectKey" | "checksumSha256"> {
