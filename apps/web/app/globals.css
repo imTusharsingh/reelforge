@@ -453,7 +453,7 @@ ol {
     justify-content: center;
     margin-inline: 0;
   }
-  .rf-shell[data-sidebar="collapsed"] :is(.rf-brand__wordmark, .rf-sidebar-note) {
+  .rf-shell[data-sidebar="collapsed"] .rf-brand__wordmark {
     display: none;
   }
   .rf-shell[data-sidebar="collapsed"] .rf-sidebar .rf-nav-item {
@@ -936,22 +936,10 @@ td {
 }
 .rf-sidebar-footer {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--rf-space-1);
+  justify-content: flex-end;
   margin-block-start: auto;
   padding-block-start: var(--rf-space-2);
   border-block-start: 1px solid var(--rf-border);
-}
-.rf-sidebar-note {
-  display: flex;
-  gap: var(--rf-space-2);
-  align-items: center;
-  color: var(--rf-muted);
-  font-size: 0.75rem;
-}
-.rf-sidebar-note .rf-icon {
-  color: var(--rf-accent);
 }
 .rf-nav-item {
   border: 1px solid transparent;

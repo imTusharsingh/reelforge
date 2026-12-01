@@ -133,9 +133,6 @@ export function AppShell({
         <BrandLogo />
         <Navigation />
         <div className="rf-sidebar-footer">
-          <div className="rf-sidebar-note" aria-hidden="true">
-            <Icon name="film" /> Short-form production
-          </div>
           <SidebarToggle collapsed={collapsed} toggle={toggleSidebar} sidebarId={sidebarId} />
         </div>
       </aside>
