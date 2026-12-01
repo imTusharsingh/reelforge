@@ -104,6 +104,9 @@ function SidebarToggle({
       onClick={toggle}
     >
       <Icon name={collapsed ? "sidebar-expand" : "sidebar-collapse"} />
+      <span className="rf-sidebar-toggle-label" aria-hidden="true">
+        {label}
+      </span>
     </Button>
   );
 }
@@ -131,10 +134,8 @@ export function AppShell({
       </a>
       <aside className="rf-sidebar" id={sidebarId}>
         <BrandLogo />
+        <SidebarToggle collapsed={collapsed} toggle={toggleSidebar} sidebarId={sidebarId} />
         <Navigation />
-        <div className="rf-sidebar-footer">
-          <SidebarToggle collapsed={collapsed} toggle={toggleSidebar} sidebarId={sidebarId} />
-        </div>
       </aside>
       <div>
         <header className="rf-shell-header">

@@ -58,7 +58,7 @@ describe("onboarding session generation fences", () => {
     expect(session.snapshot().sessionError).toBe("offline");
     list.mockRejectedValue(new Error("unknown"));
     await session.load();
-    expect(session.snapshot().sessionError).toBe("");
+    expect(session.snapshot().sessionError).toBe("Check your connection and try again.");
     await session.authenticated();
     await session.retry();
     expect(session.snapshot().sessionError).toContain("Something went wrong");

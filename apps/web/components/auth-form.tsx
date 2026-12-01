@@ -1,5 +1,6 @@
 "use client";
 import { useState, type FormEvent, type JSX, type ReactNode } from "react";
+import Link from "next/link";
 import { AccountEmailForm } from "./account-email-form";
 import { BrandLogo } from "./brand-logo";
 import { Icon } from "./ui/icon";
@@ -11,12 +12,14 @@ function errorText(error: unknown): string {
 }
 export function AuthForm({
   onAuthenticated,
+  initialMode = "signin",
   notice,
 }: {
   onAuthenticated: () => Promise<void>;
+  initialMode?: AuthMode;
   notice?: ReactNode;
 }): JSX.Element {
-  const state = useAuthFormState({ onAuthenticated });
+  const state = useAuthFormState({ onAuthenticated, initialMode });
   return <AuthFormView {...state} notice={notice} />;
 }
 type AuthFormState = {
@@ -36,10 +39,12 @@ type AuthFormState = {
 };
 function useAuthFormState({
   onAuthenticated,
+  initialMode,
 }: {
   onAuthenticated: () => Promise<void>;
+  initialMode: AuthMode;
 }): AuthFormState {
-  const [mode, setMode] = useState<AuthMode>("signin");
+  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -143,6 +148,9 @@ function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Elemen
             </div>
           </>
         )}
+        <Link href="/" className="rf-text-button">
+          Back to ReelForge
+        </Link>
       </section>
     </main>
   );

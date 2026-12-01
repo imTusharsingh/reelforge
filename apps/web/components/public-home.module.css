@@ -1,0 +1,181 @@
+.page {
+  min-block-size: 100dvh;
+  background:
+    radial-gradient(ellipse at 82% 24%, var(--rf-accent-dim), transparent 47%), var(--rf-bg);
+}
+.header,
+.main {
+  inline-size: min(100% - clamp(2rem, 8vw, 7rem), 76rem);
+  margin-inline: auto;
+}
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--rf-space-4);
+  padding-block: var(--rf-space-4);
+  border-block-end: 1px solid var(--rf-border);
+}
+.page :global(.rf-button) {
+  text-decoration: none;
+}
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  align-items: center;
+  gap: clamp(1.75rem, 7vw, 6rem);
+  padding-block: clamp(2.5rem, 8vw, 6.5rem);
+}
+.copy {
+  display: grid;
+  gap: var(--rf-space-5);
+  justify-items: start;
+}
+.copy h1 {
+  font-size: clamp(2.55rem, 6vw, 5.4rem);
+  max-inline-size: 13ch;
+  line-height: 0.99;
+  text-wrap: balance;
+}
+.intro {
+  max-inline-size: 42ch;
+  font-size: clamp(1rem, 2vw, 1.17rem);
+}
+.preview {
+  min-inline-size: 0;
+  margin: 0;
+  border: 1px solid var(--rf-border);
+  border-radius: var(--rf-radius);
+  background: var(--rf-surface);
+  box-shadow: var(--rf-shadow);
+}
+.preview figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--rf-space-2);
+  padding: var(--rf-space-3) var(--rf-space-4);
+  color: var(--rf-muted);
+  border-block-end: 1px solid var(--rf-border);
+  font-size: var(--rf-type-sm);
+}
+.previewBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+  align-items: center;
+  gap: clamp(0.75rem, 3vw, 2rem);
+  padding: clamp(0.85rem, 2.5vw, 1.75rem);
+}
+.video {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-end;
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  padding: 10%;
+  border-radius: var(--rf-radius-sm);
+  background: linear-gradient(155deg, #18263e 15%, #593752 56%, #d26f56 100%);
+  color: #fff;
+}
+.planet {
+  position: absolute;
+  inset: 14% 16% auto;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 28% 25%, #ffdfb0, #e68776 56%, #70374d);
+}
+.horizon {
+  position: absolute;
+  inset: 56% -55% -55%;
+  border-radius: 50%;
+  background: linear-gradient(#515471, #152740 32%);
+  transform: rotate(-19deg);
+}
+.frameTitle {
+  z-index: 1;
+  font-size: clamp(1.02rem, 3vw, 1.9rem);
+  line-height: 1.05;
+  font-weight: 750;
+  letter-spacing: -0.04em;
+}
+.edit {
+  display: grid;
+  gap: var(--rf-space-2);
+}
+.edit p {
+  font-size: 0.66rem;
+  letter-spacing: 0.15em;
+  font-weight: 700;
+}
+.track {
+  display: flex;
+  align-items: center;
+  gap: var(--rf-space-1);
+  padding: var(--rf-space-2);
+  border-radius: var(--rf-radius-sm);
+  background: var(--rf-raised);
+  color: var(--rf-accent);
+  font-size: 0.7rem;
+}
+.track span {
+  display: flex;
+  flex: 1;
+  gap: 3px;
+}
+.track i {
+  display: block;
+  flex: 1;
+  min-block-size: 0.4rem;
+  border-radius: 1rem;
+  background: currentColor;
+}
+.track:nth-child(3) {
+  color: var(--rf-data);
+}
+.track:nth-child(4) {
+  color: var(--rf-success);
+}
+.workflow {
+  padding-block: var(--rf-space-5) clamp(2rem, 7vw, 5rem);
+  border-block-start: 1px solid var(--rf-border);
+}
+.workflow ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--rf-space-4);
+  margin: var(--rf-space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.workflow li {
+  display: flex;
+  gap: var(--rf-space-3);
+  align-items: flex-start;
+  padding: var(--rf-space-4);
+  border-radius: var(--rf-radius-sm);
+  border: 1px solid var(--rf-border);
+  background: var(--rf-surface);
+}
+.workflow li p {
+  margin-block-start: var(--rf-space-1);
+  font-size: var(--rf-type-sm);
+}
+.stepNumber {
+  color: var(--rf-accent);
+  font-size: var(--rf-type-sm);
+  font-weight: 700;
+}
+@media (max-width: 770px) {
+  .hero,
+  .workflow ol {
+    grid-template-columns: 1fr;
+  }
+  .preview {
+    inline-size: min(100%, 33rem);
+  }
+  .previewBody {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr);
+  }
+}

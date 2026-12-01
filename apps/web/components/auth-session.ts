@@ -84,7 +84,8 @@ export class AuthSession {
       if (expected !== this.generation) return;
       this.update({
         view: "auth",
-        sessionError: error instanceof ApiError && error.status !== 401 ? error.message : "",
+        sessionError:
+          error instanceof ApiError ? error.message : "Check your connection and try again.",
       });
     } finally {
       if (expected === this.generation) this.update({ booting: false });

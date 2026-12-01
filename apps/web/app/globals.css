@@ -154,9 +154,16 @@ ol {
   min-inline-size: 0;
 }
 .rf-button.rf-sidebar-toggle {
-  flex: 0 0 44px;
-  inline-size: 44px;
-  padding: 0;
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: flex-start;
+  gap: var(--rf-space-3);
+  min-block-size: 44px;
+  margin-block-start: var(--rf-space-3);
+  padding: 0 var(--rf-space-3);
+  border: 1px solid var(--rf-border);
+  color: var(--rf-muted);
+  background: var(--rf-surface);
 }
 .rf-workspace-main {
   max-width: 1480px;
@@ -446,8 +453,12 @@ ol {
   .rf-shell[data-sidebar="collapsed"] .rf-sidebar {
     padding-inline: 10px;
   }
-  .rf-shell[data-sidebar="collapsed"] .rf-sidebar-footer {
+  .rf-shell[data-sidebar="collapsed"] .rf-button.rf-sidebar-toggle {
     justify-content: center;
+    padding-inline: 0;
+  }
+  .rf-shell[data-sidebar="collapsed"] .rf-sidebar-toggle-label {
+    display: none;
   }
   .rf-shell[data-sidebar="collapsed"] .rf-brand {
     justify-content: center;
@@ -933,13 +944,6 @@ td {
 }
 .rf-sidebar .rf-brand {
   margin-inline: 4px;
-}
-.rf-sidebar-footer {
-  display: flex;
-  justify-content: flex-end;
-  margin-block-start: auto;
-  padding-block-start: var(--rf-space-2);
-  border-block-start: 1px solid var(--rf-border);
 }
 .rf-nav-item {
   border: 1px solid transparent;

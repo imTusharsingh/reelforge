@@ -7,7 +7,19 @@ async function accessible(page: Page): Promise<void> {
 }
 async function register(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByRole("button", { name: "Create an account", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "From idea to a Short worth sharing." }),
+  ).toBeVisible();
+  await accessible(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
+  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Back to ReelForge" }).click();
+  await page.getByRole("link", { name: "Create an account", exact: true }).click();
+  await expect(page).toHaveURL(/\/create-account$/);
   await page.getByLabel("Display name").fill("V7 creator");
   await page.getByLabel("Email address").fill(`v7-${crypto.randomUUID()}@example.com`);
   await page.getByLabel("Password", { exact: true }).fill("V7-test-password-2026");
@@ -51,7 +63,7 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   await expect(page.getByRole("region", { name: "xAI", exact: true })).toBeVisible();
   expect(runCalls).toBe(0);
   await page.getByRole("button", { name: "Skip for now" }).click();
-  await expect(page.getByRole("heading", { name: "Creator studio" })).toBeVisible();
+  await enterStudio(page);
   await page.getByRole("button", { name: "Skip tour" }).click();
   await configureGemini(page);
   await page.goto("/");
@@ -74,6 +86,11 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   await reviewAndSchedule(page, { workspaceId, channelId, runId }, accessible);
   await settings(page);
 });
+
+async function enterStudio(page: Page): Promise<void> {
+  await expect(page.getByRole("heading", { name: "Creator studio" })).toBeVisible();
+  await expect(page).toHaveURL("/");
+}
 
 async function checkBriefLayout(page: Page): Promise<void> {
   const topic = page.locator("textarea#brief-topic");
@@ -163,7 +180,10 @@ async function checkSidebar(page: Page): Promise<void> {
   const sidebar = page.locator("aside.rf-sidebar");
   await expect(sidebar.getByText("Workspace", { exact: true })).toHaveCount(0);
   const expandedTop = (await schedule.boundingBox())!.y;
-  await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+  const collapse = sidebar.getByRole("button", { name: "Collapse sidebar" });
+  expect((await collapse.boundingBox())!.y).toBeLessThan(expandedTop);
+  await collapse.click();
+  await expect(sidebar.locator(".rf-sidebar-toggle-label")).toBeHidden();
   expect((await schedule.boundingBox())!.y).toBe(expandedTop);
   await expect(page.locator(".rf-sidebar")).toHaveCSS("width", "72px");
   await expect(schedule.locator(".rf-nav-label")).toBeHidden();
