@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { generating, runsFixture } from "../runs.fixture.js";
 import type { RunJob } from "../runs.types.js";
 import { consumeRunWake } from "./run-wake-consumer.js";
@@ -32,6 +32,53 @@ describe.skipIf(!process.env.DATABASE_URL)("durable queue connects to the run se
     const next = await t.db.runWake.findMany({ where: { ...where, completedAt: null } });
     expect(next).toHaveLength(1);
     expect(next[0]?.job).toMatchObject({ stage: "SCRIPTING" });
+  });
+
+  it("durably continues as the editor who resumed the run after its creator lost edit access", async () => {
+    const t = await tenant();
+    const { workspaceId } = t.context;
+    const userId = randomUUID();
+    await t.db.user.create({ data: { id: userId, email: `${userId}@resume.invalid` } });
+    try {
+      await t.db.workspaceMembership.create({ data: { workspaceId, userId, role: "EDITOR" } });
+      await t.db.workspaceMembership.update({
+        where: { workspaceId_userId: { workspaceId, userId: t.context.userId } },
+        data: { role: "VIEWER" },
+      });
+      await t.db.videoRun.update({
+        where: { id: t.run.id },
+        data: { pauseReason: "EMERGENCY_STOP" },
+      });
+      t.store.useWakeOutbox = true;
+      t.runs.queue = new WakeQueue(t.db);
+      const editor = { workspaceId, userId, role: "EDITOR" as const };
+      const followup = vi
+        .spyOn(t.runs, "enqueue")
+        .mockRejectedValueOnce(new Error("interrupted after commit"));
+      await expect(t.control.resume(editor, t.run.id)).rejects.toThrow("interrupted after commit");
+      followup.mockRestore();
+
+      const where = { workspaceId, runId: t.run.id, completedAt: null };
+      const wakes = await t.db.runWake.findMany({ where });
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]?.job).toMatchObject({ userId, stage: "PLANNING" });
+      await expect(
+        consumeRunWake(
+          t.db,
+          { v: 1, wakeId: wakes[0]!.id, workspaceId },
+          t.engine.process.bind(t.engine),
+        ),
+      ).resolves.toBe("done");
+      expect((await t.store.get(editor, t.run.id)).inputSnapshot).toMatchObject({
+        actorId: t.context.userId,
+        continuationActorId: userId,
+      });
+      const next = await t.db.runWake.findMany({ where });
+      expect(next).toHaveLength(1);
+      expect(next[0]?.job).toMatchObject({ userId, stage: "SCRIPTING" });
+    } finally {
+      await t.db.user.delete({ where: { id: userId } });
+    }
   });
 
   it("fans out each shot once and records a parent wake when a child settles", async () => {

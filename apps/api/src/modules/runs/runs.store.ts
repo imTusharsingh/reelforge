@@ -75,7 +75,7 @@ export class RunsStore {
       const result = await work(db, run, tx);
       const current = await db.videoRun.findFirstOrThrow({
         where: { id },
-        select: { state: true, pauseReason: true },
+        select: { state: true, pauseReason: true, inputSnapshot: true },
       });
       const { pauseReason } = current;
       await recordRunHold(tx, run, current, run.revision + 1);

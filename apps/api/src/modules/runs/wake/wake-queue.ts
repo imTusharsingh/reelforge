@@ -3,10 +3,12 @@ import { parseTraceparent } from "@reelforge/observability";
 import { z } from "zod";
 import type { RunQueueHealth, RunQueuePort } from "../runs.queue.js";
 import {
+  json,
   RunJobSchema,
   type Database,
   type Run,
   type RunJob,
+  type Scoped,
   type Transaction,
 } from "../runs.types.js";
 import { bestEffortRelayNudge } from "./wake-nudge.js";
@@ -20,9 +22,31 @@ const stages = z.enum([
   "ASSEMBLING",
   "CRITIC",
 ]);
-const snapshotActor = z.object({ actorId: z.uuid(), traceparent: z.string().optional() });
+const snapshotActor = z.object({
+  actorId: z.uuid().optional(),
+  continuationActorId: z.uuid().optional(),
+  traceparent: z.string().optional(),
+});
 
-/** Persist an engine continuation using the original actor unless explicitly rescheduled by an editor. */
+export async function saveResume(
+  db: Scoped,
+  run: Pick<Run, "id" | "inputSnapshot">,
+  state: Run["state"],
+  userId: string,
+): Promise<void> {
+  const prior = run.inputSnapshot;
+  const snapshot = prior && typeof prior === "object" && !Array.isArray(prior) ? prior : {};
+  await db.videoRun.updateMany({
+    where: { id: run.id },
+    data: {
+      state,
+      pauseReason: null,
+      inputSnapshot: json({ ...snapshot, continuationActorId: userId }),
+    },
+  });
+}
+
+/** Keep the original actor or the last editor who explicitly resumed the run. */
 export async function recordActiveRunWake(
   tx: Pick<Transaction, "runWake">,
   run: Pick<Run, "workspaceId" | "id" | "inputSnapshot"> & {
@@ -35,9 +59,11 @@ export async function recordActiveRunWake(
   if (!stage || run.pauseReason) return;
   const snapshot = snapshotActor.safeParse(run.inputSnapshot).data;
   if (!snapshot) return;
+  const userId = snapshot.continuationActorId ?? snapshot.actorId;
+  if (!userId) return;
   const job: RunJob = {
     workspaceId: run.workspaceId,
-    userId: snapshot.actorId,
+    userId,
     runId: run.id,
     ...(stage === "ASSEMBLING" ? { assembly: true } : stage === "GENERATING" ? {} : { stage }),
     ...(snapshot.traceparent &&

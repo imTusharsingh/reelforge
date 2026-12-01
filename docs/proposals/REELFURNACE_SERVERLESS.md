@@ -156,6 +156,21 @@ Browser -> static Studio -> same-origin HTTPS API
    without explicit approval. There is no automatic data migration from
    the desktop local storage; verify copies/restores before any cutover.
 
+## Queue cutover for an existing installation
+
+The outbox migrations are additive. They do not copy delayed jobs from Redis
+or synthesize wakes for runs already in flight. Keep Redis and its original
+workers up while pausing new generation and schedules. Drain active runs,
+pending provider submissions, and reconciliation holds before changing queue
+backends. If any cannot be drained, do not switch that installation yet.
+Never regenerate the work to manufacture an outbox entry.
+
+Apply migrations before starting outbox processes. Verify a new offline test
+run stores a wake in PostgreSQL and advances through the consumer before
+reopening admission. For rollback, stop admitting new work and drain the
+outbox and any accepted render/provider jobs first. A Redis worker cannot
+consume an SQS wake, and swapping the backend flag does not move jobs.
+
 ## Verification boundary
 
 The offline suite covers the unchanged full-motion provider interfaces
