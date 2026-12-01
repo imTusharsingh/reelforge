@@ -2,7 +2,7 @@ import type { Scoped } from "../runs/runs.types.js";
 
 const pageSize = 100;
 
-/** The cutoff fixes the workset; advancing by a stable key skips rows that leave it. */
+/** Keep slot allocation oldest-first without re-reading rows already handled this tick. */
 export async function* scheduledPublishingRuns(
   db: Scoped,
   now: Date,
@@ -15,11 +15,13 @@ export async function* scheduledPublishingRuns(
         state: "SCHEDULED",
         pauseReason: null,
         createdAt: { lte: now },
+        ...(after && { id: { not: after } }),
         ...(!dryRun ? { steps: { some: { key: "PACKAGING", state: "SUCCEEDED" as const } } } : {}),
-        ...(after && { id: { gt: after } }),
       },
       select: { id: true },
-      orderBy: { id: "asc" },
+      // Resolve the cursor timestamp in Postgres: JS Date would lose microseconds.
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      ...(after && { cursor: { id: after } }),
       take: pageSize,
     });
     for (const row of page) yield row.id;

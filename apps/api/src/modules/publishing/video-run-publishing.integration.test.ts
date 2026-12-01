@@ -253,12 +253,15 @@ it.skipIf(!process.env.DATABASE_URL)(
 );
 
 it.skipIf(!process.env.DATABASE_URL)(
-  "pages beyond one hundred waiting runs and skips paused or dry-run-only entries in live mode",
+  "pages oldest-first when the cursor leaves eligibility and skips dry-run-only entries in live mode",
   async () => {
     const { t } = await savedRun();
     const { run, context, db, store } = t;
     const now = new Date();
+    const early = new Date(now.getTime() - 1_000);
+    const prefix = randomUUID().slice(0, -4);
     const records = Array.from({ length: 103 }, (_, i) => ({
+      id: prefix + (102 - i).toString(16).padStart(4, "0"),
       workspaceId: context.workspaceId,
       channelId: run.channelId,
       channelBriefId: run.channelBriefId,
@@ -270,17 +273,23 @@ it.skipIf(!process.env.DATABASE_URL)(
       inputSnapshot: {},
       idempotencyKey: randomUUID(),
       correlationId: randomUUID(),
-      createdAt: now,
+      createdAt: i < 100 ? early : now,
     }));
     await db.videoRun.createMany({ data: records });
+    await db.$executeRaw`UPDATE video_runs SET created_at = created_at + INTERVAL '1 microsecond'
+      WHERE workspace_id = ${context.workspaceId}::uuid AND created_at = ${early}`;
     const scoped = store.scoped(context);
-    const ids = await collectCandidates(scheduledPublishingRuns(scoped, now, true));
-    expect(ids).toHaveLength(102);
-    expect(new Set(ids).size).toBe(102);
+    const expected = [...records.slice(0, 100).reverse(), records[101]!, records[100]!].map(
+      ({ id }) => id,
+    );
+    const candidates = scheduledPublishingRuns(scoped, now, true);
+    const ids = await takeFirstPage(candidates);
+    await db.videoRun.update({ where: { id: ids[99]! }, data: { pauseReason: "BLOCKED" } });
+    expect([...ids, ...(await collectCandidates(candidates))]).toEqual(expected);
     await db.videoRunStep.create({
       data: {
         workspaceId: context.workspaceId,
-        runId: ids.at(-1)!,
+        runId: expected.at(-1)!,
         key: "PACKAGING",
         state: "SUCCEEDED",
         input: {},
@@ -288,7 +297,7 @@ it.skipIf(!process.env.DATABASE_URL)(
       },
     });
     expect(await collectCandidates(scheduledPublishingRuns(scoped, now, false))).toEqual([
-      ids.at(-1),
+      expected.at(-1),
     ]);
   },
 );
@@ -296,5 +305,15 @@ it.skipIf(!process.env.DATABASE_URL)(
 async function collectCandidates(entries: AsyncIterable<string>): Promise<string[]> {
   const ids: string[] = [];
   for await (const id of entries) ids.push(id);
+  return ids;
+}
+
+async function takeFirstPage(entries: AsyncGenerator<string>): Promise<string[]> {
+  const ids: string[] = [];
+  for (let i = 0; i < 100; i++) {
+    const next = await entries.next();
+    if (next.done) throw new Error("Expected 100 candidates");
+    ids.push(next.value);
+  }
   return ids;
 }
