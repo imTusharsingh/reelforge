@@ -5,7 +5,8 @@ import { describe, expect, it, vi, type Mock } from "vitest";
 import { sha256Hex } from "../modules/asset/storage/checksum.js";
 import { LocalFilesystemStorageAdapter } from "../modules/asset/storage/local-storage.adapter.js";
 import type { MediaRenderer } from "../modules/composition/media-render.js";
-import { runRenderTask } from "./render-task.js";
+import { readStagedRender } from "./render-task-result.js";
+import { renderTaskChecksum, renderTaskSchema, runRenderTask } from "./render-task.js";
 
 const workspaceId = "8448b925-3e38-4455-9c33-91ce2302be5c";
 const runId = "dcc6f193-a20f-4368-95e1-69b191df8df9";
@@ -59,10 +60,33 @@ describe("standalone render task", () => {
       });
       const video = await storage.getObject({ workspaceId, objectKey: receipt.video.objectKey });
       expect(sha256Hex(video)).toBe(receipt.video.checksumSha256);
+      const scope = {
+        workspaceId,
+        runId,
+        attemptId,
+        inputChecksumSha256: renderTaskChecksum(renderTaskSchema.parse(manifest)),
+      };
+      await expect(readStagedRender(storage, scope, saved)).resolves.toMatchObject({
+        video,
+        duration: 30,
+      });
+      await expect(
+        readStagedRender(storage, { ...scope, attemptId: runId }, saved),
+      ).rejects.toThrow("Invalid staged render object key");
+      await expect(
+        readStagedRender(storage, { ...scope, inputChecksumSha256: "b".repeat(64) }, saved),
+      ).rejects.toThrow("does not belong to the current task");
       const retried = await runRenderTask(manifest, renderer, storage);
       expect(retried).toEqual(saved);
       const newAttempt = await runRenderTask({ ...manifest, attemptId: runId }, renderer, storage);
       expect(newAttempt.objectKey).not.toBe(saved.objectKey);
+      await storage.putObject({
+        workspaceId,
+        objectKey: receipt.video.objectKey,
+        body: Buffer.alloc(video.length, 7),
+        contentType: "video/mp4",
+      });
+      await expect(readStagedRender(storage, scope, saved)).rejects.toThrow("checksum mismatch");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

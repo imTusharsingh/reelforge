@@ -95,3 +95,9 @@ verify/adopt the output while the same attempt still owns the run.
 The opt-in FFmpeg smoke test uses local synthetic assets and fixture alignment,
 so it exercises actual encoding and storage without network or AI spend:
 `RUN_STANDALONE_RENDER_SMOKE=1 pnpm test apps/api/src/render-task`.
+
+Staging receipts carry a checksum of the validated render input as well as the
+workspace/run/attempt identifiers. The result reader verifies all four against
+the expected task and checks every object's key, size and digest. The production
+orchestrator must still persist the claim, call the reader and recheck the claim
+under the run lock when adopting the artifacts; reading is not settlement.

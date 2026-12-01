@@ -3,6 +3,7 @@ import { z } from "zod";
 import { sha256Hex } from "../modules/asset/storage/checksum.js";
 import type { StoragePort, StoragePutResult } from "../modules/asset/storage/storage.port.js";
 import type { MediaRenderer } from "../modules/composition/media-render.js";
+import { maxRenderReceiptBytes, renderResultSchema, stagingKey } from "./render-task-result.js";
 
 const renderAssetSchema = z
   .strictObject({
@@ -13,7 +14,7 @@ const renderAssetSchema = z
     message: "Render inputs must point to content-addressed objects",
   });
 
-const taskSchema = z
+export const renderTaskSchema = z
   .strictObject({
     schemaVersion: z.literal(1),
     runId: z.uuid(),
@@ -43,16 +44,10 @@ const taskSchema = z
     { message: "A Short must run 30 to 45 seconds" },
   );
 
-type RenderResult = Awaited<ReturnType<MediaRenderer["renderFromAssets"]>>;
-type RenderMetadata = Pick<RenderResult, "words" | "highlights" | "cues" | "duration">;
+type RenderTask = z.infer<typeof renderTaskSchema>;
 
-interface RenderTaskResult extends RenderMetadata {
-  schemaVersion: 1;
-  workspaceId: string;
-  runId: string;
-  attemptId: string;
-  video: StoragePutResult;
-  cover: StoragePutResult;
+export function renderTaskChecksum(task: RenderTask): string {
+  return sha256Hex(Buffer.from(JSON.stringify(task)));
 }
 
 /**
@@ -65,7 +60,7 @@ export async function runRenderTask(
   renderer: Pick<MediaRenderer, "renderFromAssets">,
   storage: Pick<StoragePort, "putObject">,
 ): Promise<StoragePutResult> {
-  const task = taskSchema.parse(input);
+  const task = renderTaskSchema.parse(input);
   const { workspaceId, runId, attemptId, clips, narration, music, transcript, language, pace } =
     task;
   const { video, cover, ...metadata } = await renderer.renderFromAssets({
@@ -82,7 +77,7 @@ export async function runRenderTask(
   }
   const write = async (body: Buffer, contentType: string): Promise<StoragePutResult> => {
     const checksumSha256 = sha256Hex(body);
-    const objectKey = `render-staging/${runId}/${attemptId}/${checksumSha256}`;
+    const objectKey = stagingKey(runId, attemptId, checksumSha256);
     const result = await storage.putObject({ workspaceId, objectKey, contentType, body });
     if (
       result.objectKey !== objectKey ||
@@ -92,16 +87,19 @@ export async function runRenderTask(
       throw new Error("Storage receipt does not match render output");
     return result;
   };
-  const result: RenderTaskResult = {
+  const result = renderResultSchema.parse({
     schemaVersion: 1,
     workspaceId,
     runId,
     attemptId,
+    inputChecksumSha256: renderTaskChecksum(task),
     ...metadata,
     video: await write(video, "video/mp4"),
     cover: await write(cover, "image/jpeg"),
-  };
+  });
   // Commit the receipt only after both objects are stored. A retry never overwrites
   // different bytes at a key, and partial writes aren't visible as completed jobs.
-  return write(Buffer.from(JSON.stringify(result)), "application/json");
+  const receipt = Buffer.from(JSON.stringify(result));
+  if (receipt.length > maxRenderReceiptBytes) throw new Error("Render receipt is too large");
+  return write(receipt, "application/json");
 }
