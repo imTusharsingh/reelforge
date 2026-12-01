@@ -5,6 +5,7 @@ import { SpawnProcessRunner } from "../modules/composition/composition.engine.js
 import { LocalWordAligner } from "../modules/composition/media-alignment.js";
 import { MediaRenderer } from "../modules/composition/media-render.js";
 import { mediaRuntimeGate } from "../modules/composition/media-runtime.js";
+import { withStoredRenderDeadline } from "./stored-render-deadline.js";
 import { runStoredRenderTask } from "./stored-render-task.js";
 import { runRenderTask } from "./render-task.js";
 
@@ -20,6 +21,12 @@ async function readTask(path: string): Promise<unknown> {
   } finally {
     await handle.close();
   }
+}
+
+function stopHungRender(): never {
+  process.stderr.write("ReelFurnace render reached its task runtime limit.\n");
+  // End the container even if a native subprocess or storage operation is stuck.
+  process.exit(1);
 }
 
 async function main(): Promise<void> {
@@ -42,10 +49,14 @@ async function main(): Promise<void> {
   const [workspaceId, runId, attemptId, inputChecksumSha256] = process.argv.slice(3);
   const result =
     path === "--stored"
-      ? await runStoredRenderTask(
-          { workspaceId, runId, attemptId, inputChecksumSha256 },
-          port,
-          storage,
+      ? await withStoredRenderDeadline(
+          () =>
+            runStoredRenderTask(
+              { workspaceId, runId, attemptId, inputChecksumSha256 },
+              port,
+              storage,
+            ),
+          stopHungRender,
         )
       : await runRenderTask(await readTask(path), port, storage);
   process.stdout.write(`${JSON.stringify(result)}\n`);

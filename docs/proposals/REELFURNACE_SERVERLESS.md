@@ -251,3 +251,17 @@ only when the application and database are ready. See the
 Do not put the buffered API image into beta before testing the upload/old-video
 limits and the CloudFront same-origin forwarding contract. The render image
 remains the default build target and has no HTTP adapter.
+
+The offline rehearsal uses the unchanged full AI provider contracts with fake
+network responses to drive a new L2 run across the durable queue from
+Planning to human approval. It redelivers each wake, loses the first fake
+Fargate acknowledgment, then renders the six real test clips with FFmpeg in
+the separate native entry path. The assertion checks the duplicate-free audio
+and shot submissions, valid 30-second 1080×1920 MP4, and bounded accounting
+manifest. It does not validate native aeneas alignment or real AWS.
+
+The storage-backed native task has a hard 30-minute process deadline, so a
+hung local encoder or storage call cannot keep that container running forever.
+This is a last-resort cap, not cancellation. Deployment still needs an
+account-level reaper for orphaned tasks and an immediate stop path for runs
+cancelled after a task is launched.
