@@ -17,6 +17,7 @@ import { RunsBoundary } from "./runs.boundary.js";
 import { RunsArtifacts } from "./runs.artifacts.js";
 import { RunsControl } from "./runs.control.js";
 import { RunsController } from "./runs.controller.js";
+import { readWakeConfig } from "./wake/wake-config.js";
 import { WakeQueue } from "./wake/wake-queue.js";
 import { RunsQueue } from "./runs.queue.js";
 import { RunsEvents } from "./runs.events.js";
@@ -54,6 +55,7 @@ export class RunsModule {
     const backend = process.env.RUN_QUEUE_BACKEND ?? "redis";
     if (backend === "outbox") {
       if (url) throw new Error("Outbox mode cannot run alongside the Redis queue");
+      readWakeConfig();
       this.runs.store.useWakeOutbox = true;
       this.runs.queue = new WakeQueue(this.runs.store.db);
     } else if (backend !== "redis") throw new Error("Unknown run queue backend");

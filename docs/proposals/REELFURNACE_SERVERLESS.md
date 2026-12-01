@@ -116,8 +116,10 @@ Browser -> static Studio -> same-origin HTTPS API
 
 1. Use the staging database, migrate once, and keep it separate from desktop
    and production. Select `RUN_QUEUE_BACKEND=outbox` without `REDIS_URL`.
-   Give `RUN_WAKE_QUEUE_URL` and `RUN_WAKE_NUDGE_QUEUE_URL` distinct standard
-   SQS queues. Configure partial failure reporting, bounded function
+   Set `AWS_REGION` and give `RUN_WAKE_QUEUE_URL` and `RUN_WAKE_NUDGE_QUEUE_URL`
+   distinct standard HTTPS SQS queues on every outbox process and on the relay.
+   The API refuses to start with incomplete or invalid outbox routing. Configure
+   partial failure reporting, bounded function
    concurrency, matching visibility timeouts and DLQ handling. The nudge
    queue wakes the relay after work is recorded and handles delays without a
    constant database probe; deploy a low-frequency repair trigger calling `repairHandler` for lost

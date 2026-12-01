@@ -1,5 +1,6 @@
 import { SendMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
 import type { Database } from "../runs.types.js";
+import { readWakeConfig, standardWakeQueueUrl } from "./wake-config.js";
 
 export async function nextRelayDue(
   db: Pick<Database, "$queryRaw">,
@@ -26,19 +27,10 @@ export async function nudgeRelay(
   delay = 0,
   timeoutMs = 1000,
 ): Promise<void> {
-  const queue = new URL(queueUrl);
-  if (
-    queue.protocol !== "https:" ||
-    queue.pathname.endsWith(".fifo") ||
-    queue.username ||
-    queue.password ||
-    queue.search ||
-    queue.hash
-  )
-    throw new Error("Relay nudges require a standard HTTPS SQS queue");
+  const queue = standardWakeQueueUrl(queueUrl, "RUN_WAKE_NUDGE_QUEUE_URL");
   const sent = await client.send(
     new SendMessageCommand({
-      QueueUrl: queue.href,
+      QueueUrl: queue,
       DelaySeconds: delay,
       MessageBody: '{"v":1,"type":"relay"}',
     }),
@@ -49,15 +41,15 @@ export async function nudgeRelay(
 
 /** A best-effort signal after a commit. A missing signal never discards the durable wake. */
 export async function bestEffortRelayNudge(): Promise<void> {
-  const queue = process.env.RUN_WAKE_NUDGE_QUEUE_URL?.trim();
-  const region = process.env.AWS_REGION?.trim();
-  if (!queue || !region || queue === process.env.RUN_WAKE_QUEUE_URL?.trim()) return;
-  const client = new SQSClient({ region, maxAttempts: 1 });
+  if (process.env.RUN_QUEUE_BACKEND !== "outbox") return;
+  let client: SQSClient | undefined;
   try {
-    await nudgeRelay(client, queue);
+    const { nudgeQueueUrl, region } = readWakeConfig();
+    client = new SQSClient({ region, maxAttempts: 1 });
+    await nudgeRelay(client, nudgeQueueUrl);
   } catch {
     // An independently deployed low-frequency repair tick recovers a lost signal.
   } finally {
-    client.destroy();
+    client?.destroy();
   }
 }

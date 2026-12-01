@@ -1,5 +1,6 @@
 import { SendMessageCommand, type SQSClient } from "@aws-sdk/client-sqs";
 import type { z } from "zod";
+import { standardWakeQueueUrl } from "./wake-config.js";
 import { wakeMessage } from "./run-wake-outbox.js";
 
 type Message = z.infer<typeof wakeMessage>;
@@ -9,14 +10,12 @@ export function sqsWakeTransport(
   client: Pick<SQSClient, "send">,
   queueUrl: string,
 ): { send(message: Message): Promise<void> } {
-  const url = new URL(queueUrl);
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash)
-    throw new Error("A secure SQS queue URL is required");
+  const url = standardWakeQueueUrl(queueUrl, "RUN_WAKE_QUEUE_URL");
   return {
     async send(message): Promise<void> {
       const accepted = await client.send(
         new SendMessageCommand({
-          QueueUrl: url.href,
+          QueueUrl: url,
           MessageBody: JSON.stringify(wakeMessage.parse(message)),
         }),
         { abortSignal: AbortSignal.timeout(8000) },
