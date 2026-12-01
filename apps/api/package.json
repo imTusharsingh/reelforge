@@ -11,6 +11,7 @@
     "typecheck": "pnpm --filter @reelforge/database db:generate && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@aws-sdk/client-ecs": "3.1180.0",
     "@aws-sdk/client-s3": "3.1180.0",
     "@aws-sdk/client-sqs": "3.1180.0",
     "@nestjs/common": "12.3.3",

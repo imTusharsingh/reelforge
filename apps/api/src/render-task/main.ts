@@ -5,6 +5,7 @@ import { SpawnProcessRunner } from "../modules/composition/composition.engine.js
 import { LocalWordAligner } from "../modules/composition/media-alignment.js";
 import { MediaRenderer } from "../modules/composition/media-render.js";
 import { mediaRuntimeGate } from "../modules/composition/media-runtime.js";
+import { runStoredRenderTask } from "./stored-render-task.js";
 import { runRenderTask } from "./render-task.js";
 
 async function readTask(path: string): Promise<unknown> {
@@ -24,19 +25,23 @@ async function readTask(path: string): Promise<unknown> {
 async function main(): Promise<void> {
   const path = process.argv[2];
   if (!path) throw new Error("A render manifest file is required");
-  const input = await readTask(path);
   const storage = createStorageAdapter();
   const renderer = new MediaRenderer(storage, new SpawnProcessRunner(), new LocalWordAligner());
-  const result = await runRenderTask(
-    input,
-    {
-      renderFromAssets: async (args): ReturnType<MediaRenderer["renderFromAssets"]> => {
-        await mediaRuntimeGate.activate();
-        return renderer.renderFromAssets(args);
-      },
+  const port: Pick<MediaRenderer, "renderFromAssets"> = {
+    renderFromAssets: async (args): ReturnType<MediaRenderer["renderFromAssets"]> => {
+      await mediaRuntimeGate.activate();
+      return renderer.renderFromAssets(args);
     },
-    storage,
-  );
+  };
+  const [workspaceId, runId, attemptId, inputChecksumSha256] = process.argv.slice(3);
+  const result =
+    path === "--stored"
+      ? await runStoredRenderTask(
+          { workspaceId, runId, attemptId, inputChecksumSha256 },
+          port,
+          storage,
+        )
+      : await runRenderTask(await readTask(path), port, storage);
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 

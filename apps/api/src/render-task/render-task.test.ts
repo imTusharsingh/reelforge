@@ -5,6 +5,11 @@ import { describe, expect, it, vi, type Mock } from "vitest";
 import { sha256Hex } from "../modules/asset/storage/checksum.js";
 import { LocalFilesystemStorageAdapter } from "../modules/asset/storage/local-storage.adapter.js";
 import type { MediaRenderer } from "../modules/composition/media-render.js";
+import {
+  readRenderCompletion,
+  runStoredRenderTask,
+  storeRenderInput,
+} from "./stored-render-task.js";
 import { readStagedRender } from "./render-task-result.js";
 import { renderTaskChecksum, renderTaskSchema, runRenderTask } from "./render-task.js";
 
@@ -126,6 +131,50 @@ describe("standalone render task", () => {
       await expect(runRenderTask(manifest, renderer, storage)).resolves.toMatchObject({
         objectKey: expect.stringContaining(`/${attemptId}/`),
       });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  it("passes an immutable manifest through shared storage and reuses a completed task", async () => {
+    const root = await mkdtemp(join(tmpdir(), "reelfurnace-stored-render-"));
+    try {
+      const caller = new LocalFilesystemStorageAdapter(root);
+      const worker = new LocalFilesystemStorageAdapter(root);
+      const renderer = rendererFixture();
+      const ref = await storeRenderInput(caller, manifest);
+      expect(Object.keys(ref).sort()).toEqual([
+        "attemptId",
+        "inputChecksumSha256",
+        "runId",
+        "workspaceId",
+      ]);
+      await expect(readRenderCompletion(caller, ref)).resolves.toBeNull();
+      const first = await runStoredRenderTask(ref, renderer, worker);
+      await expect(readRenderCompletion(caller, ref)).resolves.toEqual(first);
+      await expect(readStagedRender(caller, ref, first)).resolves.toMatchObject({ duration: 30 });
+      await expect(runStoredRenderTask(ref, renderer, worker)).resolves.toEqual(first);
+      expect(renderer.renderFromAssets).toHaveBeenCalledTimes(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects replaced manifests before running the renderer", async () => {
+    const root = await mkdtemp(join(tmpdir(), "reelfurnace-stored-render-"));
+    try {
+      const storage = new LocalFilesystemStorageAdapter(root);
+      const renderer = rendererFixture();
+      const ref = await storeRenderInput(storage, manifest);
+      await storage.putObject({
+        workspaceId,
+        objectKey: `render-staging/${runId}/${attemptId}/input-${ref.inputChecksumSha256}.json`,
+        body: Buffer.from(JSON.stringify({ ...manifest, transcript: "changed" })),
+        contentType: "application/json",
+      });
+      await expect(runStoredRenderTask(ref, renderer, storage)).rejects.toThrow(
+        "integrity validation",
+      );
+      expect(renderer.renderFromAssets).not.toHaveBeenCalled();
     } finally {
       await rm(root, { recursive: true, force: true });
     }

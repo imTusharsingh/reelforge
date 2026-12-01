@@ -166,3 +166,18 @@ media readiness before any paid work. Real AWS packaging, function timeout,
 visibility time, scheduled relay, monitoring, and an independent render-task
 dispatcher remain deployment gates. Do not enable this mode on production
 data or with live paid providers until those gates and end-to-end tests pass.
+
+The native command also accepts `--stored <workspaceId> <runId> <attemptId>
+<inputChecksumSha256>`. This mode reads a bounded, checksum-pinned manifest
+from private storage. A replacement native worker needs no database, queue,
+model keys, or transcript in command-line arguments. Completion is recorded as
+a small attempt-scoped storage marker after the media and verified receipt
+exist. A restart can collect that receipt without encoding again. The ECS
+launch/poll transport and its dispatch timeout are still separate work.
+
+The Fargate transport builds a one-task `RunTask` request with a pinned task
+definition revision, fixed command and the render attempt UUID as the
+idempotency token. It limits replay of ambiguous submission to 45 minutes,
+below ECS's minimum one-hour post-stop deduplication interval. A caller must
+store the exact configuration and admission time transactionally before calling
+the transport; an unknown task is not permission to launch a replacement.
