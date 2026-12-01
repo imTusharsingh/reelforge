@@ -1,7 +1,7 @@
 import { buffer } from "node:stream/consumers";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { S3Client } from "@aws-sdk/client-s3";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "./checksum.js";
 import { S3StorageAdapter } from "./s3-storage.adapter.js";
 import { StorageObjectNotFoundError } from "./storage.port.js";
@@ -73,6 +73,37 @@ describe("S3-compatible storage over HTTP", () => {
     await expect(readerProcess.getObject(other)).resolves.toEqual(body);
   });
 
+  it("signs only a matching storage-verified version of the object", async () => {
+    const clientSigner = vi.fn().mockResolvedValue("https://fixture.invalid/versioned");
+    const signed = new S3StorageAdapter(client, "fixtures", clientSigner);
+    const stored = await signed.putObject({ ...location, body, contentType: "video/mp4" });
+    const target = { ...location, ...stored, expiresInSeconds: 30 };
+    await expect(signed.signedVersionedDownload(target)).resolves.toBe(
+      "https://fixture.invalid/versioned",
+    );
+    expect(clientSigner).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          Bucket: "fixtures",
+          Key: `${location.workspaceId}/${location.objectKey}`,
+          VersionId: "fixture-version",
+          ResponseCacheControl: "private, no-store",
+        }),
+      }),
+      30,
+    );
+    await expect(
+      signed.signedVersionedDownload({ ...target, checksumSha256: "0".repeat(64) }),
+    ).resolves.toBeUndefined();
+    await expect(
+      signed.signedVersionedDownload({ ...target, byteSize: target.byteSize + 1 }),
+    ).resolves.toBeUndefined();
+    await expect(
+      signed.signedVersionedDownload({ ...target, expiresInSeconds: 61 }),
+    ).resolves.toBeUndefined();
+    expect(clientSigner).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects an object replaced between metadata and range read", async () => {
     await storage.putObject({ ...location, body, contentType: "video/mp4" });
     const reader = await storage.openObject(location);
@@ -139,6 +170,11 @@ async function serve(
       .end(bytes);
     return;
   }
-  response.writeHead(200, { etag: object.etag, "content-length": object.body.length });
+  response.writeHead(200, {
+    etag: object.etag,
+    "content-length": object.body.length,
+    "x-amz-version-id": "fixture-version",
+    "x-amz-checksum-sha256": Buffer.from(sha256Hex(object.body), "hex").toString("base64"),
+  });
   response.end(request.method === "HEAD" ? undefined : object.body);
 }

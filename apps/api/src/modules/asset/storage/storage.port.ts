@@ -31,7 +31,16 @@ export type StorageReader = {
   close(): Promise<void>;
 };
 
+export type VersionedDownload = Readonly<{
+  workspaceId: string;
+  objectKey: string;
+  checksumSha256: string;
+  byteSize: number;
+  expiresInSeconds: number;
+}>;
+
 export interface StoragePort {
+  signedVersionedDownload?(input: VersionedDownload): Promise<string | undefined>;
   openObject?(input: { workspaceId: string; objectKey: string }): Promise<StorageReader>;
   /** Publish a complete object atomically and remove temporary bytes on failure. */
   putObject(input: StoragePutInput): Promise<StoragePutResult>;

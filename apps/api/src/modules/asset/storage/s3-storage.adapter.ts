@@ -14,7 +14,10 @@ import {
   type StoragePutInput,
   type StoragePutResult,
   type StorageReader,
+  type VersionedDownload,
 } from "./storage.port.js";
+
+type GetSigner = (command: GetObjectCommand, expiresIn: number) => Promise<string>;
 
 type ObjectLocation = { workspaceId: string; objectKey: string };
 
@@ -22,22 +25,64 @@ export class S3StorageAdapter implements StoragePort {
   public constructor(
     private readonly client: Pick<S3Client, "send">,
     private readonly bucket: string,
+    private readonly signer?: GetSigner,
   ) {}
 
   public async putObject(input: StoragePutInput): Promise<StoragePutResult> {
     if (!input.body.byteLength) throw new Error("Refusing to store an empty object");
+    const checksumSha256 = sha256Hex(input.body);
     await this.client.send(
       new PutObjectCommand({
         ...this.location(input),
         Body: input.body,
         ContentType: input.contentType,
+        ...(this.signer && { ChecksumSHA256: sha256Base64(checksumSha256) }),
       }),
     );
     return {
       objectKey: input.objectKey,
       byteSize: input.body.byteLength,
-      checksumSha256: sha256Hex(input.body),
+      checksumSha256,
     };
+  }
+
+  public async signedVersionedDownload(input: VersionedDownload): Promise<string | undefined> {
+    if (
+      !this.signer ||
+      !Number.isSafeInteger(input.expiresInSeconds) ||
+      input.expiresInSeconds < 1 ||
+      input.expiresInSeconds > 60 ||
+      !/^[a-f0-9]{64}$/u.test(input.checksumSha256)
+    )
+      return;
+    const location = this.location(input);
+    const head = await this.client
+      .send(
+        new HeadObjectCommand({
+          ...location,
+          ChecksumMode: "ENABLED",
+        }),
+      )
+      .catch(rethrowReadError);
+    const versionId = head.VersionId;
+    if (
+      !versionId ||
+      versionId === "null" ||
+      head.ContentLength !== input.byteSize ||
+      head.ChecksumSHA256 !== sha256Base64(input.checksumSha256)
+    )
+      return;
+
+    return this.signer(
+      new GetObjectCommand({
+        ...location,
+        VersionId: versionId,
+        ResponseContentType: "video/mp4",
+        ResponseContentDisposition: 'inline; filename="run-artifact.mp4"',
+        ResponseCacheControl: "private, no-store",
+      }),
+      input.expiresInSeconds,
+    );
   }
 
   public async getObject(input: ObjectLocation): Promise<Buffer> {
@@ -109,4 +154,8 @@ async function bufferBody(response: {
 }): Promise<Buffer> {
   if (!response.Body) throw new Error("Storage returned no object body");
   return Buffer.from(await response.Body.transformToByteArray());
+}
+
+function sha256Base64(hex: string): string {
+  return Buffer.from(hex, "hex").toString("base64");
 }

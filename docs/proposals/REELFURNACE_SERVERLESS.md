@@ -218,3 +218,12 @@ constant one-minute probe of a sleeping database. A separately configured
 low-frequency repair trigger is still needed to recover a lost nudge. Queue
 leases tolerate duplicate nudges; neither queue nor trigger is provisioned
 by this branch.
+
+For an AWS **versioned** S3 media bucket, `STORAGE_S3_SIGNED_DOWNLOADS=1`
+lets the browser fetch a finished MP4 directly. The same session, workspace
+and ReelFurnace signed-link checks run first. The service verifies the S3
+version, full SHA-256 and byte size and issues a private redirect to that
+version for at most 60 seconds. An unversioned, unmatched or legacy object
+uses the existing verified streaming path instead. R2 and other custom
+endpoints do not use this opt-in. Large uploads, older files, and real mobile
+playback for this mode still need verification before serverless cutover.

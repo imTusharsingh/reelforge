@@ -268,6 +268,7 @@ export async function readVerifiedStorageObject(input: {
 }
 
 export type MediaResponseOptions = Readonly<{
+  allowStorageRedirect?: boolean | undefined;
   download?: boolean | undefined;
   head?: boolean | undefined;
   rangeHeader?: string | undefined;

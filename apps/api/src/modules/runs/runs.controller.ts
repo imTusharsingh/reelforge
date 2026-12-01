@@ -243,6 +243,7 @@ export class RunsController {
     const cancel = (): void => abort.abort();
     const options = {
       signal: abort.signal,
+      allowStorageRedirect: true,
       head: request.method === "HEAD",
       rangeHeader: singleHeaderValue(request.headers.range),
       ifRangeHeader: singleHeaderValue(request.headers["if-range"]),
@@ -260,6 +261,13 @@ export class RunsController {
         query.signature ?? "",
         options,
       );
+      if (media.redirectUrl) {
+        response.setHeader("Cache-Control", "private, no-store");
+        response.setHeader("Referrer-Policy", "no-referrer");
+        response.setHeader("Location", media.redirectUrl);
+        response.status(307).end();
+        return;
+      }
       const content = {
         ...media,
         mediaType: media.contentType,

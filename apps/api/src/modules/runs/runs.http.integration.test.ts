@@ -4,6 +4,7 @@ import type { INestApplication } from "@nestjs/common";
 import { afterAll, beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { randomBytes, randomUUID } from "node:crypto";
+import { assertFinalRedirect } from "./runs.http-media-redirect.fixture.js";
 import { assertOwnerReportedTextEvidence } from "./runs.http-text-evidence.fixture.js";
 import { TokenVault } from "../social-accounts/token-vault.js";
 import { runProviderKeyPins } from "../openai/provider-key-version.js";
@@ -209,6 +210,9 @@ describe.skipIf(!process.env.DATABASE_URL)("V3 run HTTP boundary", () => {
       .expect("Cache-Control", "private, no-store")
       .expect(200);
     expect(ok.body).toEqual({ revision: 1, quiet: false });
+  });
+  it("redirects a signed final video only after authenticating and resolving its run", async () => {
+    await assertFinalRedirect(app, t, artifactRunId, token);
   });
   it("validates SSE cursors and supports read and control controller boundaries", async () => {
     const controller = app.get(RunsController);
