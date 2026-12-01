@@ -2677,6 +2677,7 @@ model VideoRun {
   pauseReason           String?         @map("pause_reason")
   channel               Channel         @relation(fields: [workspaceId, channelId], references: [workspaceId, id], onDelete: Cascade)
   brief                 ChannelBrief    @relation(fields: [workspaceId, channelBriefId, channelBriefVersion], references: [workspaceId, id, version], onDelete: Restrict)
+  wakes                 RunWake[]
   steps                 VideoRunStep[]
   shots                 ShotSpec[]
   events                RunEvent[]
@@ -2689,6 +2690,26 @@ model VideoRun {
   @@unique([workspaceId, id])
   @@index([workspaceId, channelId, state])
   @@map("video_runs")
+}
+
+// Transactional wake intent. Application state and provider evidence remain in VideoRun/VideoRunStep.
+model RunWake {
+  id           String    @id @default(uuid()) @db.Uuid
+  workspaceId  String    @map("workspace_id") @db.Uuid
+  runId        String    @map("run_id") @db.Uuid
+  dedupeKey    String    @map("dedupe_key")
+  job          Json
+  availableAt  DateTime  @map("available_at") @db.Timestamptz(6)
+  leaseToken   String?   @map("lease_token") @db.Uuid
+  leaseUntil   DateTime? @map("lease_until") @db.Timestamptz(6)
+  failures     Int       @default(0)
+  publishedAt  DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  run          VideoRun  @relation(fields: [workspaceId, runId], references: [workspaceId, id], onDelete: Cascade, map: "run_wakes_run_fk")
+
+  @@unique([workspaceId, runId, dedupeKey], map: "run_wakes_dedupe")
+  @@index([publishedAt, availableAt, id], map: "run_wakes_due")
+  @@map("run_wakes")
 }
 
 model VideoRunStep {

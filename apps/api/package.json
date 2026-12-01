@@ -7,10 +7,12 @@
     "build": "node ../../scripts/build-swc.mjs",
     "start": "node dist/main.js",
     "start:render": "node dist/render-task/main.js",
+    "start:wake-relay": "node dist/modules/runs/wake/run-wake-relay.cli.js",
     "typecheck": "pnpm --filter @reelforge/database db:generate && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1180.0",
+    "@aws-sdk/client-sqs": "3.1180.0",
     "@nestjs/common": "12.3.3",
     "@nestjs/core": "12.3.3",
     "@nestjs/platform-express": "12.3.3",

@@ -1,0 +1,102 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import { runsFixture } from "../runs.fixture.js";
+import { recordRunWake, relayRunWakes, wakeMessage } from "./run-wake-outbox.js";
+
+describe.skipIf(!process.env.DATABASE_URL)("Postgres run wake outbox", () => {
+  const { tenant } = runsFixture();
+
+  it("commits the intent with the run mutation and deduplicates exact retries", async () => {
+    const t = await tenant();
+    const job = t.runs.job(t.context, t.run.id);
+    const key = "initial:1";
+    const record = (): Promise<{ value: string; event: unknown }> =>
+      t.store.mutate(t.context, t.run.id, "wake_fixture", async (_db, _run, tx) => ({
+        value: await recordRunWake(tx, job, key),
+        payload: {},
+      }));
+    await expect(
+      t.store.mutate(t.context, t.run.id, "wake_fixture_rollback", async (_db, _run, tx) => {
+        await recordRunWake(tx, job, key);
+        throw new Error("abort transaction");
+      }),
+    ).rejects.toThrow("abort transaction");
+    const where = { workspaceId: t.context.workspaceId, runId: t.run.id };
+    expect(await t.db.runWake.count({ where })).toBe(0);
+    const first = await record(),
+      second = await record();
+    expect(first.value).toBe(second.value);
+    expect(await t.db.runWake.count({ where })).toBe(1);
+    await expect(recordRunWake(t.db, { ...job, assembly: true }, key)).rejects.toThrow(
+      "different job",
+    );
+    const foreign = { ...job, workspaceId: randomUUID() };
+    await expect(recordRunWake(t.db, foreign, "invalid foreign workspace")).rejects.toThrow();
+    await t.db.runWake.deleteMany({ where });
+  });
+
+  it("leases due rows to one relay, defers failures, and leaves future rows untouched", async () => {
+    const t = await tenant();
+    const job = t.runs.job(t.context, t.run.id);
+    const due = await recordRunWake(t.db, job, "due", new Date(0));
+    const future = await recordRunWake(t.db, job, "future", new Date(Date.now() + 3_600_000));
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockResolvedValue(undefined);
+    const outcomes = await Promise.all([
+      relayRunWakes(t.db, { send }),
+      relayRunWakes(t.db, { send }),
+    ]);
+    expect(outcomes.reduce((sum, outcome) => sum + outcome.deferred, 0)).toBe(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(wakeMessage.parse(send.mock.calls[0]?.[0])).toEqual({
+      v: 1,
+      workspaceId: t.context.workspaceId,
+      wakeId: due,
+    });
+    await expect(relayRunWakes(t.db, { send })).resolves.toEqual({
+      sent: 0,
+      deferred: 0,
+      stale: 0,
+    });
+    await t.db.runWake.update({ where: { id: due }, data: { availableAt: new Date(0) } });
+    await expect(relayRunWakes(t.db, { send })).resolves.toEqual({
+      sent: 1,
+      deferred: 0,
+      stale: 0,
+    });
+    expect(await t.db.runWake.findUniqueOrThrow({ where: { id: due } })).toMatchObject({
+      failures: 1,
+      publishedAt: expect.any(Date),
+      leaseToken: null,
+    });
+    expect(await t.db.runWake.findUniqueOrThrow({ where: { id: future } })).toMatchObject({
+      publishedAt: null,
+      leaseToken: null,
+    });
+  });
+
+  it("reclaims an expired relay lease and ignores the old transport response", async () => {
+    const t = await tenant();
+    const id = await recordRunWake(t.db, t.runs.job(t.context, t.run.id), "expired", new Date(0));
+    const pending = Promise.withResolvers<void>();
+    const sent = Promise.withResolvers<void>();
+    const old = relayRunWakes(t.db, {
+      send: async (): Promise<void> => {
+        sent.resolve();
+        return pending.promise;
+      },
+    });
+    await sent.promise;
+    try {
+      await t.db.runWake.update({ where: { id }, data: { leaseUntil: new Date(0) } });
+      await expect(
+        relayRunWakes(t.db, { send: vi.fn().mockResolvedValue(undefined) }),
+      ).resolves.toEqual({ sent: 1, deferred: 0, stale: 0 });
+    } finally {
+      pending.resolve();
+    }
+    await expect(old).resolves.toEqual({ sent: 0, deferred: 0, stale: 1 });
+  });
+});

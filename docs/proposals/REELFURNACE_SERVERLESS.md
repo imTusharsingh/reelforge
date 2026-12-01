@@ -126,3 +126,21 @@ mixed with existing clips and require no new AI video generation. The task
 manifest includes the motion choice in the input digest. Existing manifests
 without it take the original video path. The first beta still needs a picker
 for approved assets and an estimate; this is not an enabled product mode yet.
+
+## Durable wake transport
+
+A run wake can be recorded in the same Postgres transaction as the state change
+that needs it. The wake ID is stable within a run and a logical dispatch key;
+reusing a key with different job parameters fails. The database enforces the
+workspace/run pair. A one-shot relay leases a bounded batch with
+`FOR UPDATE SKIP LOCKED`, sends only versioned workspace/wake identifiers to a
+standard SQS queue, and acknowledges only its current lease. Failed deliveries
+back off; a crash before recording SQS acceptance can redeliver the same ID.
+The message is a wakeup, not authority to create an AI job.
+
+The relay can be packaged as `pnpm --filter @reelforge/api start:wake-relay`.
+It uses the database connection, an IAM role with permission to send to exactly
+one queue, `AWS_REGION` and `RUN_WAKE_QUEUE_URL`; it never starts Nest,
+Redis or a renderer. This branch does not run the relay by default or provision
+the queue. Consumer settlement, durable continuation, and worker/API cutover
+must be wired and tested before enabling the hosted mode.
