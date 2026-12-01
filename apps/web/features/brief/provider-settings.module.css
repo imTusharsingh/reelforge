@@ -1,0 +1,118 @@
+.grid,
+.modelGrid,
+.catalog {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: var(--rf-space-4);
+  align-items: stretch;
+}
+
+.grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18.25rem), 1fr));
+}
+
+.header,
+.cardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--rf-space-2) var(--rf-space-3);
+}
+
+.header > * {
+  min-width: 0;
+}
+
+.header h2 + p,
+.cardHeader h3 {
+  margin-block-start: var(--rf-space-1);
+}
+
+.header p {
+  max-width: 62ch;
+}
+
+.keyCard,
+.capability {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rf-space-3);
+  padding: var(--rf-space-4);
+  border: 1px solid var(--rf-border);
+  border-radius: var(--rf-radius);
+  background: var(--rf-raised);
+}
+
+.description {
+  color: var(--rf-muted);
+}
+
+.keyCard > form {
+  margin-block-start: auto;
+}
+
+.actions,
+.footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--rf-space-2);
+}
+
+.footer {
+  justify-content: space-between;
+  padding-block-start: var(--rf-space-3);
+  border-block-start: 1px solid var(--rf-border);
+}
+
+.modelGrid > *,
+.catalog > * {
+  min-width: 0;
+}
+
+.catalog {
+  list-style: none;
+  padding: 0;
+}
+
+.modelName {
+  overflow-wrap: anywhere;
+}
+
+.specs,
+.rates {
+  display: grid;
+  gap: var(--rf-space-2) var(--rf-space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+}
+
+.specs dt,
+.rates dt {
+  color: var(--rf-muted);
+  font-size: var(--rf-type-sm);
+}
+
+.specs dd,
+.rates dd {
+  margin-inline-start: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.pricing {
+  padding-block-start: var(--rf-space-3);
+  border-block-start: 1px solid var(--rf-border);
+}
+
+.pricing h4 {
+  margin-block-end: var(--rf-space-2);
+}
+
+.features {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rf-space-1) var(--rf-space-2);
+  list-style: none;
+  padding: 0;
+}

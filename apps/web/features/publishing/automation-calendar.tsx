@@ -45,8 +45,14 @@ function Schedule({ workspaceId }: { workspaceId: string }): JSX.Element {
             Approval alone does not reserve a time. Check the YouTube connection, saved cadence, and
             publishing settings.
           </p>
-          <StudioLink href="/publishing/accounts">Check YouTube connection</StudioLink>
-          <StudioLink href="/approvals">Open review queue</StudioLink>
+          <div className="rf-action-row" style={{ justifyContent: "center" }}>
+            <StudioLink className="rf-button rf-button--secondary" href="/publishing/accounts">
+              Check YouTube connection
+            </StudioLink>
+            <StudioLink className="rf-button rf-button--secondary" href="/approvals">
+              Open review queue
+            </StudioLink>
+          </div>
         </EmptyState>
       )}
       {slots && slots.length > 0 && (

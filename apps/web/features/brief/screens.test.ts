@@ -263,13 +263,25 @@ describe("V7 mounted screens", () => {
       expect(stub.calls.every(({ method }) => method === "GET")).toBe(true);
     },
   );
-  it("renders registry health without provider probes and handles an unavailable service", async () => {
+  it("renders model capabilities and exact rates without suggesting a live provider check", async () => {
     await render(createElement(ProviderHealth));
     expect(container.textContent).toContain("gemini-omni");
+    expect(container.textContent).toContain(
+      "does not test credentials or check live provider status",
+    );
+    expect(container.textContent).toContain("$0.069504");
+    expect(container.textContent).toContain("Pinned first and last frames");
+    expect(container.textContent).not.toContain("NOT_CONFIGURED");
     expect(stub.calls.every((call) => call.path.endsWith("/providers/health"))).toBe(true);
     stub.fail = true;
     await render(createElement(ProviderHealth, { key: "reload" }));
-    expect(container.textContent).toContain("Health unavailable");
+    expect(container.textContent).toContain("Model catalog unavailable");
+    stub.fail = false;
+    const retry = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Retry catalog",
+    )!;
+    await act(async () => retry.click());
+    expect(container.textContent).toContain("$0.069504");
   });
   it("saves an unrelated topic edit with a valid fractional narrator pace", async () => {
     stub.versions[0]!.narratorVoice!.pace = 0.875;

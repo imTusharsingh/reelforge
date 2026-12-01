@@ -17,12 +17,28 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.stubGlobal("HTMLDialogElement", window.HTMLDialogElement);
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement): void {
+        this.setAttribute("open", "");
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement): void {
+        this.removeAttribute("open");
+      },
+    },
+  });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   sessionStorage.clear();
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -74,6 +90,8 @@ it.each(["stale", "reconnected"] as const)(
     await mount();
     expect(host.textContent).toContain("Fixture YouTube");
     await click("Disconnect");
+    expect(host.querySelector("dialog")?.open).toBe(true);
+    await click("Disconnect YouTube");
     expect(host.textContent).not.toContain("Fixture YouTube");
     await act(async () =>
       refreshing.resolve(Response.json({ message: "offline" }, { status: 503 })),
@@ -102,6 +120,8 @@ it("does not hide or report a disconnect when the mutation has not been confirme
   );
   await mount();
   await click("Disconnect");
+  expect(host.querySelector("dialog")?.open).toBe(true);
+  await click("Disconnect YouTube");
   expect(host.textContent).toContain("Fixture YouTube");
   expect(host.textContent).toContain("Account action failed");
   expect(host.textContent).toContain("Previous account action may still be pending");
@@ -112,7 +132,7 @@ it.each([
   {
     studio: "DRY_RUN",
     legacy: "DRY_RUN",
-    studioCopy: "Dry run only. Nothing will be uploaded.",
+    studioCopy: "Scheduled Shorts are simulated. Nothing is uploaded to YouTube.",
     legacyCopy: "Dry run only",
   },
   {
@@ -150,11 +170,98 @@ it.each([
     );
     await mount();
     expect(host.textContent).toContain("Fixture YouTube");
-    expect(host.textContent).toContain("HEALTHY");
-    expect(host.textContent).toContain("CONNECTED");
-    expect(host.textContent).toContain("Connection available");
-    expect(host.textContent).toContain(`Studio Shorts: ${studioCopy}`);
+    expect(host.querySelector(".rf-badge--success")?.textContent).toBe("Connected");
+    expect(host.textContent).not.toMatch(/HEALTHY| · CONNECTED|A healthy connection/);
+    expect(host.textContent).toContain(studioCopy);
     expect(host.textContent).toContain(`Legacy render uploads: ${legacyCopy}`);
     expect(host.textContent).not.toContain("publishable");
   },
 );
+
+it("preserves the connection when the themed disconnect confirmation is dismissed", async () => {
+  const fetcher = vi.fn(async (url: string): Promise<Response> =>
+    Response.json(url.endsWith("/social-accounts") ? accounts : []),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  await mount();
+  await click("Disconnect");
+  expect(host.querySelector("dialog")?.open).toBe(true);
+  await click("Keep connected");
+  expect(host.querySelector("dialog")?.open).toBe(false);
+  expect(host.textContent).toContain("Fixture YouTube");
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith("/revoke"))).toBe(false);
+});
+
+it("leads with reconnect for a channel that has lost authorization", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string): Promise<Response> => {
+      if (url.endsWith("/social-accounts"))
+        return Response.json([
+          { ...accounts[0], status: "REAUTH_REQUIRED", health: "AUTH_REQUIRED" },
+        ]);
+      if (url.endsWith("/publishing/platforms"))
+        return Response.json([
+          { platform: "YOUTUBE", connectable: true, publishable: false, reasonCode: null },
+        ]);
+      if (url.endsWith("/channels"))
+        return Response.json([
+          {
+            id: accounts[0]?.channelId,
+            workspaceId,
+            name: "Fixture ReelForge Channel",
+            status: "ACTIVE",
+          },
+        ]);
+      return Response.json([]);
+    }),
+  );
+  await mount();
+  expect(host.textContent).toContain("Linked to Fixture ReelForge Channel in ReelForge");
+  expect(host.querySelector(".rf-badge--warning")?.textContent).toBe("Reconnect needed");
+  const reconnect = Array.from(host.querySelectorAll("button")).find(
+    (button) => button.textContent === "Reconnect YouTube",
+  );
+  expect(reconnect?.disabled).toBe(false);
+  expect(reconnect?.closest("details")).toBeNull();
+});
+
+it("offers a read-only retry on initial load failure instead of claiming there are no connections", async () => {
+  let attemptedAccounts = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, request: RequestInit): Promise<Response> => {
+      expect(request.method).toBe("GET");
+      if (url.endsWith("/social-accounts")) {
+        if (attemptedAccounts++ === 0) return Response.json({}, { status: 503 });
+        return Response.json(accounts);
+      }
+      return Response.json([]);
+    }),
+  );
+  await mount();
+  expect(host.textContent).toContain("Couldn’t load your YouTube connections.");
+  expect(host.textContent).not.toMatch(/No YouTube channels|not configured|isn’t available/);
+  await click("Retry loading connections");
+  expect(host.textContent).toContain("Fixture YouTube");
+  expect(host.textContent).not.toContain("Couldn’t load your YouTube connections.");
+  expect(attemptedAccounts).toBe(2);
+});
+
+it("makes an expired OAuth return actionable without printing its raw code", async () => {
+  const previous = window.location.href;
+  window.history.replaceState(null, "", "?oauthError=STATE_EXPIRED");
+  try {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (): Promise<Response> => Response.json([])),
+    );
+    await mount();
+    expect(host.textContent).toContain(
+      "This connection request expired. Start a new connection from this page.",
+    );
+    expect(host.textContent).not.toContain("STATE_EXPIRED");
+  } finally {
+    window.history.replaceState(null, "", previous);
+  }
+});

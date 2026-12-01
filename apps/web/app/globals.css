@@ -618,9 +618,6 @@ meter {
   margin-block-start: 0;
 }
 .rf-review-decision > .rf-eyebrow + h2,
-.rf-provider-card .rf-eyebrow + h3 {
-  margin-block-start: var(--rf-space-1);
-}
 .rf-review-policy {
   padding-top: var(--rf-space-3);
   border-top: 1px solid var(--rf-border);

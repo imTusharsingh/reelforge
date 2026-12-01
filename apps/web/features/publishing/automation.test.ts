@@ -13,8 +13,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: (): URLSearchParams => new URLSearchParams(window.location.search),
 }));
 vi.mock("../../components/studio-link", () => ({
-  StudioLink: ({ href, children }: { href: string; children: ReactNode }): ReactNode =>
-    createElement("a", { href }, children),
+  StudioLink: (props: object): ReactNode => createElement("a", props),
 }));
 const uuid = "11111111-1111-4111-8111-111111111111";
 const slot = {
@@ -83,6 +82,19 @@ const reloadDetails = "Reload publishing details";
 const getTitle = (): string | undefined => host.querySelector("input")?.value;
 
 describe("V9 automatic calendar and prefilled composer with fake HTTP", () => {
+  it("groups the two empty-schedule actions as separate button-style links", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json([])),
+    );
+    await renderInWorkspace(createElement(AutomationCalendar));
+    const links = Array.from(host.querySelectorAll(".rf-empty .rf-action-row a"));
+    expect(links.map((link) => [link.getAttribute("href"), link.textContent])).toEqual([
+      ["/publishing/accounts", "Check YouTube connection"],
+      ["/approvals", "Open review queue"],
+    ]);
+    expect(links.every((link) => link.classList.contains("rf-button"))).toBe(true);
+  });
   it("shows the channel-zone slot and packaged title", async () => {
     vi.stubGlobal(
       "fetch",

@@ -68,12 +68,25 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   await expect(page.getByRole("heading", { name: "Channel Brief", exact: true })).toBeVisible();
   await expect(page.locator('option[value="L3"]')).toBeDisabled();
   await accessible(page);
-  await page.getByLabel("Topic", { exact: true }).fill("Space exploration");
+  await checkBriefLayout(page);
   await page.getByRole("button", { name: "Save new version" }).click();
   await expect(page.getByText("Channel brief saved.")).toBeVisible();
   await reviewAndSchedule(page, { workspaceId, channelId, runId }, accessible);
   await settings(page);
 });
+
+async function checkBriefLayout(page: Page): Promise<void> {
+  const topic = page.locator("textarea#brief-topic");
+  const expandedTopic = "Space exploration for curious viewers. ".repeat(7).trim();
+  await topic.fill(expandedTopic);
+  await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Schedule and budget", exact: true }).click();
+  await expect(page.locator("#brief-section-schedule")).toBeFocused();
+  await expect(topic).toHaveValue(expandedTopic);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
+}
 
 async function settings(page: Page): Promise<void> {
   await page.goto("/account");
@@ -88,8 +101,18 @@ async function settings(page: Page): Promise<void> {
   await expect(models.getByRole("combobox")).toHaveCount(6);
   await expect(models.getByRole("button", { name: "Save models" })).toBeDisabled();
   await accessible(page);
-  await page.goto("/settings/providers");
-  await expect(page.getByRole("table")).toBeVisible();
+  await page.getByRole("link", { name: "View model capabilities and rates" }).click();
+  const catalog = page.getByRole("region", { name: "Model capabilities and rates" });
+  await expect(
+    catalog.getByRole("heading", { name: capability.modelId, exact: true }),
+  ).toBeVisible();
+  await expect(catalog.getByText("$0.069504", { exact: true })).toBeVisible();
+  await expect(
+    catalog.getByText(/does not test credentials or check live provider status/),
+  ).toBeVisible();
+  expect(
+    await catalog.evaluate((panel) => panel.scrollWidth - panel.clientWidth),
+  ).toBeLessThanOrEqual(1);
   await accessible(page);
 }
 
