@@ -252,3 +252,30 @@ it("retries only the read if the details refresh fails after reconciliation", as
   expect(button(reconcile)).toBeUndefined();
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
 });
+
+it("labels a queued native slot as simulation only before it completes", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        ...slot,
+        status: "QUEUED",
+        scheduledPostId: null,
+        lastError: null,
+        package: {
+          source: "video_run",
+          videoChecksumSha256: "f".repeat(64),
+          title: "Native Short",
+          description: "Original story",
+          tags: ["science"],
+          coverFrameTimestampMs: 1000,
+          containsSyntheticMedia: true,
+        },
+      }),
+    ),
+  );
+  await navigateTo(uuid);
+  expect(getTitle()).toBe("Native Short");
+  expect(host.textContent).toContain("Dry-run slot. This Short will not be uploaded or published.");
+  expect(host.textContent).not.toContain("Private until");
+});

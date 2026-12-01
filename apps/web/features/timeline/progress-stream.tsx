@@ -3,7 +3,7 @@ import { VideoRunStateSchema } from "../../../../packages/contracts/src/foundati
 import type { RunDetailView } from "../../../../packages/contracts/src/run-experience";
 import { Badge, Card } from "../../components/ui/primitives";
 import { StepHistory } from "./step-history";
-import { stateLabel } from "./view-model";
+import { runStateLabel, stateLabel } from "./view-model";
 
 export function ProgressStream({
   detail,
@@ -38,7 +38,9 @@ export function ProgressStream({
               ? state === "ASSEMBLING"
                 ? "Assembly paused"
                 : "Critic paused"
-              : stateLabel(state);
+              : current
+                ? runStateLabel(detail.run)
+                : stateLabel(state);
             return (
               <li key={state} aria-current={current ? "step" : undefined}>
                 {!current && completed.has(state) && "✓ "}

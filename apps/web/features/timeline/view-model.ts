@@ -116,6 +116,12 @@ export function dollars(minor: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(minor / 100);
 }
 
+export function runStateLabel(run: RunSummary): string {
+  return run.state === "SCHEDULED" && run.publishingSlotReserved === false
+    ? "Approved · awaiting slot"
+    : stateLabel(run.state);
+}
+
 export function stateLabel(state: string): string {
   return state
     .toLowerCase()

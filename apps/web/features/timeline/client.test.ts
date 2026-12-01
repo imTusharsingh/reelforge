@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runClient, runRequest, watchRun } from "./client";
 import { detail, FakeEventSource, runId, workspaceId } from "./timeline.fixture";
-import { dollars, latestCritic, pauseLabel } from "./view-model";
+import { dollars, latestCritic, pauseLabel, runStateLabel } from "./view-model";
 afterEach(() => {
   vi.unstubAllGlobals();
   FakeEventSource.instances = [];
@@ -93,4 +93,14 @@ describe("V8 V3 HTTP and SSE clients on fakes", () => {
     expect(latestCritic(detail())?.recommendation).toBe("APPROVE");
     expect(latestCritic({ ...detail(), steps: [] })).toBeNull();
   });
+});
+
+it("distinguishes approval from a reserved publishing slot", () => {
+  const run = detail().run;
+  expect(runStateLabel({ ...run, state: "SCHEDULED", publishingSlotReserved: false })).toBe(
+    "Approved · awaiting slot",
+  );
+  expect(runStateLabel({ ...run, state: "SCHEDULED", publishingSlotReserved: true })).toBe(
+    "Scheduled",
+  );
 });

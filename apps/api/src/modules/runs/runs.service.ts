@@ -235,7 +235,7 @@ export class RunsService {
     await this.artifacts.refreshManifests(context, id);
     const run = await this.store.get(context, id),
       db = this.store.scoped(context);
-    const [steps, envelope, requests, completed] = await Promise.all([
+    const [steps, envelope, requests, completed, slot] = await Promise.all([
       db.videoRunStep.findMany({
         where: { runId: id },
         orderBy: [{ key: "asc" }, { attempt: "asc" }],
@@ -243,10 +243,16 @@ export class RunsService {
       db.budgetEnvelope.findFirst({ where: { runId: id } }),
       shotReshoots(db, id),
       completedStages(db, id, run.revision),
+      run.state === "SCHEDULED"
+        ? this.store.db.v9PublishSlot.findFirst({
+            where: { workspaceId: context.workspaceId, runId: id },
+            select: { id: true },
+          })
+        : null,
     ]);
     const cap = pinnedBudget(run).hardCapMinor;
     return {
-      run,
+      run: { ...run, publishingSlotReserved: slot !== null },
       steps: await this.stepViews(context, run, steps),
       envelope,
       pinnedHardCapMinor: cap,

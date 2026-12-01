@@ -1,10 +1,21 @@
-import { ConflictException, ForbiddenException, Inject, Injectable } from "@nestjs/common";
-import { PublishingPackageSchema, type PublishingPackage } from "@reelforge/contracts";
+import {
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Optional,
+} from "@nestjs/common";
+import {
+  PublishingPackageSchema,
+  VideoRunPublishingPackageSchema,
+  type PublishingPackage,
+} from "@reelforge/contracts";
 import type { PrismaClient } from "@reelforge/database";
 import { RunsStore } from "../runs/runs.store.js";
 import type { Context, Run } from "../runs/runs.types.js";
 import { reconnectRequired } from "./automation-client.js";
 import { PublishingService } from "./publishing.service.js";
+import { VideoRunPublishingSource } from "./video-run-publishing-source.js";
 import { AutomationSlots, type AutoSlot } from "./automation-slots.js";
 
 @Injectable()
@@ -14,8 +25,16 @@ export class PublishingAutomation {
     private readonly runs: RunsStore,
     private readonly slots: AutomationSlots,
     private readonly publishing: PublishingService,
+    @Optional() private readonly native?: VideoRunPublishingSource,
   ) {}
   public async prepare(context: Context, id: string, now = new Date()): Promise<AutoSlot> {
+    return (await this.prepareSlot(context, id, now)).slot;
+  }
+  private async prepareSlot(
+    context: Context,
+    id: string,
+    now = new Date(),
+  ): Promise<{ slot: AutoSlot; nativeRevision?: number }> {
     this.editor(context);
     const run = await this.runs.get(context, id);
     await this.approval(context, run);
@@ -23,12 +42,26 @@ export class PublishingAutomation {
       where: { runId: id, key: "PACKAGING", state: "SUCCEEDED" },
       orderBy: { attempt: "desc" },
     });
-    const output = step?.output;
+    if (!step) {
+      if (!this.native || process.env.PUBLISH_DRY_RUN?.trim().toLowerCase() !== "true")
+        throw new ConflictException({
+          code: "VIDEO_RUN_LIVE_PUBLISHING_UNAVAILABLE",
+          message:
+            "This Short can be exported. Native YouTube scheduling is available only in explicit dry-run mode.",
+        });
+      const packaged = await this.native.package(context, run);
+      const slot = await this.slots.reserve(context, run, packaged, now);
+      const pinned = VideoRunPublishingPackageSchema.safeParse(slot.package);
+      if (!pinned.success || pinned.data.videoChecksumSha256 !== packaged.videoChecksumSha256)
+        throw new ConflictException("The approved video differs from its reserved slot");
+      return { slot, nativeRevision: run.revision };
+    }
+    const output = step.output;
     const packaged = PublishingPackageSchema.parse(
       output && typeof output === "object" && !Array.isArray(output) ? output.result : null,
     );
     const slot = await this.slots.reserve(context, run, packaged, now);
-    if (slot.scheduledPostId) return slot;
+    if (slot.scheduledPostId) return { slot };
     const post = await this.publishing.createScheduledPost(
       context,
       this.postInput(run, slot, PublishingPackageSchema.parse(slot.package)),
@@ -37,7 +70,7 @@ export class PublishingAutomation {
       where: { workspaceId: context.workspaceId, id: slot.id, scheduledPostId: null },
       data: { scheduledPostId: post.id },
     });
-    return { ...slot, scheduledPostId: post.id };
+    return { slot: { ...slot, scheduledPostId: post.id } };
   }
   private postInput(run: Run, slot: AutoSlot, packaged: PublishingPackage): unknown {
     const disclosureText = "This Short contains AI-generated video and audio.";
@@ -87,7 +120,17 @@ export class PublishingAutomation {
     this.editor(context);
     let slot: AutoSlot | null = null;
     try {
-      slot = await this.prepare(context, id);
+      const prepared = await this.prepareSlot(context, id);
+      slot = prepared.slot;
+      if (prepared.nativeRevision !== undefined) {
+        if (
+          process.env.PUBLISH_DRY_RUN?.trim().toLowerCase() === "true" &&
+          !slot.scheduledPostId &&
+          ["QUEUED", "WAITING"].includes(slot.status)
+        )
+          await this.recordDryRun(context, id, slot.id, prepared.nativeRevision);
+        return;
+      }
       if (
         !slot.scheduledPostId ||
         ["COMPLETE", "DRY_RUN"].includes(slot.status) ||
@@ -121,18 +164,33 @@ export class PublishingAutomation {
       await this.failure(context, id, slot, error);
     }
   }
-  private async recordDryRun(context: Context, id: string, slotId: string): Promise<void> {
+  private async recordDryRun(
+    context: Context,
+    id: string,
+    slotId: string,
+    revision?: number,
+  ): Promise<void> {
     await this.runs.mutate(context, id, "publish_dry_run", async (db, current, tx) => {
-      if (current.state === "SCHEDULED") {
-        await db.videoRun.updateMany({
-          where: { id },
-          data: { state: "PUBLISHED", pauseReason: "PUBLISH_DRY_RUN" },
-        });
-      }
-      await tx.v9PublishSlot.updateMany({
-        where: { workspaceId: context.workspaceId, id: slotId },
+      if (
+        current.state !== "SCHEDULED" ||
+        current.pauseReason ||
+        (revision !== undefined && current.revision !== revision)
+      )
+        throw new ConflictException("Run changed before dry-run completion");
+      await db.videoRun.updateMany({
+        where: { id },
+        data: { state: "PUBLISHED", pauseReason: "PUBLISH_DRY_RUN" },
+      });
+      const slot = await tx.v9PublishSlot.updateMany({
+        where: {
+          workspaceId: context.workspaceId,
+          id: slotId,
+          runId: id,
+          status: { notIn: ["COMPLETE", "DRY_RUN"] },
+        },
         data: { status: "DRY_RUN", lastError: null },
       });
+      if (slot.count !== 1) throw new ConflictException("The publishing slot already changed");
       return { value: null, payload: { dryRun: true } };
     });
   }
@@ -145,7 +203,11 @@ export class PublishingAutomation {
     const reconnect = reconnectRequired(error);
     if (slot)
       await this.db.v9PublishSlot.updateMany({
-        where: { workspaceId: context.workspaceId, id: slot.id },
+        where: {
+          workspaceId: context.workspaceId,
+          id: slot.id,
+          status: { notIn: ["COMPLETE", "DRY_RUN"] },
+        },
         data: {
           status: reconnect ? "NEEDS_HUMAN" : "WAITING",
           lastError: reconnect ? "RECONNECT_YOUTUBE" : "PREFLIGHT_OR_RECONCILE_REQUIRED",

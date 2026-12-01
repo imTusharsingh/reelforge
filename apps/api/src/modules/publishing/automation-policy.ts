@@ -62,7 +62,7 @@ export class AutomationPolicy {
       .update(process.env.YOUTUBE_OAUTH_CLIENT_ID ?? "unconfigured")
       .digest("hex");
     return this.db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`v9:quota:${projectKey}:${quotaDay}`}))`;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`v9:quota:${projectKey}:${quotaDay}`}))::text`;
       const slot = await this.slot(context, tx);
       if (!slot) throw new ConflictException("Publishing slot disappeared");
       const existing = await tx.v9InsertLease.findFirst({
