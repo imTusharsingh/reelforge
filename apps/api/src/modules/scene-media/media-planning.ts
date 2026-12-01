@@ -1,3 +1,4 @@
+import { runProviderModels } from "../openai/run-provider-models.js";
 import { materializeDirectorShots } from "../script/director-shots.js";
 import { pendingTextReask } from "../usage-budget/text-reask.js";
 import type { PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
@@ -113,7 +114,7 @@ export class MediaPlanning {
           ports.image,
           { prompt: input.prompt, references },
           reservationCents({ currency: "USD", microUsd: MEDIA_OVERHEAD.imageMicroUsd }),
-          process.env.GEMINI_IMAGE_MODEL ?? "",
+          runProviderModels(run.inputSnapshot).image,
           "art-director:v2",
           0,
           input.assertLocked,
@@ -241,7 +242,7 @@ export class MediaPlanning {
       input = { ...input, prompt: saved.prompt, promptVersion: saved.promptVersion };
     }
     const cost = textCallCents();
-    const modelId = process.env.GEMINI_TEXT_MODEL?.trim() ?? "";
+    const modelId = runProviderModels(run.inputSnapshot).text;
     const pending =
       previous &&
       !pendingTextReask(previous) &&
@@ -249,7 +250,6 @@ export class MediaPlanning {
       !(await this.accounts.recoverUndispatched(context, previous))
         ? previous
         : null;
-    if (!pending && !modelId) throw new ConflictException("Planning text model is not configured");
     const step =
       pending ??
       (await this.accounts.begin(
@@ -344,7 +344,13 @@ export class MediaPlanning {
       );
       if (shots.some((shot) => !Number.isInteger(shot.durationSeconds)))
         throw new Error("Omni requires integer-second shots");
-      runEstimate(shots, false, pinnedBudget(run).hardCapMinor);
+      runEstimate(
+        shots,
+        false,
+        pinnedBudget(run).hardCapMinor,
+        undefined,
+        runProviderModels(run.inputSnapshot),
+      );
     }
   }
   private async textReceipt(

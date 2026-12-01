@@ -3,6 +3,7 @@ import type {
   ChannelBrief,
   ProviderCapability,
 } from "../../../../packages/contracts/src/foundations";
+import type { WorkspaceModels } from "./provider-models";
 export const workspaceId = "11111111-1111-4111-8111-111111111111";
 export const channelId = "22222222-2222-4222-8222-222222222222";
 export const brief: ChannelBrief = {
@@ -47,6 +48,27 @@ export const capability: ProviderCapability = {
   regions: [],
   cost: { currency: "USD", unit: "second", estimateMinor: null },
 };
+const fixtureDefaults = {
+  video: "fixture-video",
+  image: "fixture-image",
+  text: "fixture-text",
+  tts: "fixture-narration",
+  music: "fixture-music",
+  xaiVideo: "fixture-fallback",
+};
+export const fixtureModels: WorkspaceModels = {
+  selected: fixtureDefaults,
+  defaults: fixtureDefaults,
+  options: {
+    video: [fixtureDefaults.video, "fixture-video-alternate"],
+    image: [fixtureDefaults.image],
+    text: [fixtureDefaults.text],
+    tts: [fixtureDefaults.tts],
+    music: [fixtureDefaults.music],
+    xaiVideo: [fixtureDefaults.xaiVideo],
+  },
+};
+
 export const runId = "55555555-5555-4555-8555-555555555555";
 
 /** Explicit test-only V2/V3 stub. It stores configuration booleans, never secret values. */
@@ -102,6 +124,7 @@ export function setupStub(): SetupStub {
       }
       return Response.json(state.versions);
     }
+    if (path.endsWith("/providers/models")) return Response.json(fixtureModels);
     if (path.endsWith("/providers/keys")) return Response.json(state.keys);
     if (path.endsWith("/key")) {
       const provider = path.split("/").at(-2);

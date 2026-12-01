@@ -4,7 +4,7 @@ import type { VideoGenPort } from "../orchestration/video-run.handlers.js";
 import { pendingCorrection } from "./run-pending-receipt.js";
 import { readReceiptBudget } from "./run-shot-receipt.js";
 import { ConflictException } from "@nestjs/common";
-import { reservationCents } from "@reelforge/ai-providers";
+import { reservationCents, type ProviderModels } from "@reelforge/ai-providers";
 import { clipMoney, plannedRunOverheadCents } from "../scene-media/media-prices.js";
 import {
   BudgetPolicySchema,
@@ -78,6 +78,7 @@ export function shotReceiptBufferMinor(estimateMinor: number): number {
 function clipCoverage(
   shots: readonly PlanShot[],
   fallback: boolean,
+  models?: ProviderModels,
 ): {
   clipsMinor: number;
   receiptBufferMinor: number;
@@ -85,7 +86,7 @@ function clipCoverage(
   let clipsMinor = 0;
   let receiptBufferMinor = 0;
   for (const shot of shots) {
-    const quote = reservationCents(clipMoney(shot, fallback));
+    const quote = reservationCents(clipMoney(shot, fallback, models));
     clipsMinor += quote;
     receiptBufferMinor += shotReceiptBufferMinor(quote);
   }
@@ -97,8 +98,9 @@ export function runEstimate(
   fallback = false,
   hardCapMinor = 800,
   planningSpentMinor?: number,
+  models?: ProviderModels,
 ): Estimate & { expectedSpendMinor: number; receiptBufferMinor: number } {
-  const { clipsMinor, receiptBufferMinor } = clipCoverage(shots, fallback);
+  const { clipsMinor, receiptBufferMinor } = clipCoverage(shots, fallback, models);
   const expectedSpendMinor = clipsMinor + plannedRunOverheadCents(shots, planningSpentMinor);
   const baseEstimateMinor = expectedSpendMinor + receiptBufferMinor;
   if (baseEstimateMinor > hardCapMinor)
@@ -120,8 +122,9 @@ export function fallbackEstimate(
   remaining: readonly PlanShot[],
   overheadRemaining = 0,
   hardCapMinor = 800,
+  models?: ProviderModels,
 ): Estimate {
-  const { clipsMinor, receiptBufferMinor } = clipCoverage(remaining, true);
+  const { clipsMinor, receiptBufferMinor } = clipCoverage(remaining, true, models);
   const baseEstimateMinor =
     envelope.spentMinor +
     envelope.reservedMinor +

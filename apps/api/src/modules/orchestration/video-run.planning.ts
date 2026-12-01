@@ -1,3 +1,4 @@
+import { runProviderModels } from "../openai/run-provider-models.js";
 import { isRenderStage, pendingRenderEdit } from "../runs/run-render-stage.js";
 import { Prisma } from "@reelforge/database";
 import { fitsAssemblyDuration } from "../script/planning-validation.js";
@@ -173,13 +174,13 @@ export class RunPlanning {
       context,
       run.id,
       "budget_estimated",
-      async (db, _, tx) => {
+      async (db, current, tx) => {
         if (await db.budgetEnvelope.findFirst({ where: { runId: run.id } }))
           return { value: null, payload: json({ replay: true }) };
         const planningSpentMinor = await settledMediaSpend(db, run.id, true);
         const reservedMinor = await heldTextCost(tx, run);
         const planningCost = planningSpentMinor + reservedMinor;
-        const estimate = runEstimate(shots, false, hardCapMinor, planningCost);
+        const estimate = estimatePreparedRun(current, shots, hardCapMinor, planningCost);
         await db.budgetEnvelope.create({
           data: {
             workspaceId: context.workspaceId,
@@ -260,4 +261,19 @@ async function heldTextCost(tx: Transaction, run: Run): Promise<number> {
     _sum: { reservedMinor: true },
   });
   return holds._sum.reservedMinor ?? 0;
+}
+
+function estimatePreparedRun(
+  run: Run,
+  shots: Parameters<typeof runEstimate>[0],
+  hardCapMinor: number,
+  planningCost: number,
+): ReturnType<typeof runEstimate> {
+  return runEstimate(
+    shots,
+    false,
+    hardCapMinor,
+    planningCost,
+    runProviderModels(run.inputSnapshot),
+  );
 }

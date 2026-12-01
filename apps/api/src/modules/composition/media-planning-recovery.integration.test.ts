@@ -4,8 +4,8 @@ import { CriticStep } from "../quality/critic.step.js";
 import type { RunCritic } from "../quality/run-critic.js";
 import { criticTextPort } from "../quality/critic-text-port.js";
 import { existsSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Interactions, ProviderHttp } from "@reelforge/ai-providers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { defaultProviderModels, Interactions, ProviderHttp } from "@reelforge/ai-providers";
 import { RunsQueue } from "../runs/runs.queue.js";
 import { AssemblyManifestSchema, ShotSpecSchema } from "@reelforge/contracts";
 import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
@@ -36,11 +36,6 @@ describe.skipIf(
     !existsSync(process.env.FFPROBE_PATH ?? "/usr/bin/ffprobe"),
 )("V5 real offline video assembly on fake providers", () => {
   const fixture = runsFixture();
-  beforeEach(() => {
-    for (const key of ["VIDEO", "IMAGE", "TEXT", "TTS", "MUSIC"])
-      vi.stubEnv(`GEMINI_${key}_MODEL`, `fixture-${key}`);
-    vi.stubEnv("XAI_VIDEO_MODEL", "fixture-fallback");
-  });
   afterEach(() => vi.unstubAllEnvs());
   it("plans, generates six real clips, chains frames, assembles voice/music/captions and writes a complete <=$8 manifest", async () => {
     const t = await fixture.tenant("L2", 30, narrator, false);
@@ -80,12 +75,17 @@ describe.skipIf(
     const writer = await t.db.videoRunStep.findFirstOrThrow({
       where: { runId: t.run.id, key: "media:text:scriptwriter" },
     });
-    vi.stubEnv("GEMINI_TEXT_MODEL", "changed-text-model");
+    await t.db.workspace.update({
+      where: { id: t.context.workspaceId },
+      data: { providerModels: { ...defaultProviderModels, text: "invalid-current-selection" } },
+    });
     bindMedia(t, native);
     await t.engine.process(job);
     await t.engine.process(job);
     const savedWriter = await t.db.videoRunStep.findUniqueOrThrow({ where: { id: writer.id } });
-    expect(savedWriter.output).toMatchObject({ result: { receipt: { modelId: "fixture-TEXT" } } });
+    expect(savedWriter.output).toMatchObject({
+      result: { receipt: { modelId: defaultProviderModels.text } },
+    });
     const steps = await t.store.scoped(t.context).videoRunStep.findMany({
       where: { runId: t.run.id, key: { startsWith: "shot-" } },
       orderBy: { key: "asc" },

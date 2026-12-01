@@ -10,7 +10,7 @@ afterEach(() => {
 describe("V10 V2 grounding and YouTube fakes", () => {
   it("uses the landed V2 TextPort with grounding and validates structured output", async () => {
     const text = { complete: vi.fn() },
-      ports = vi.fn().mockResolvedValue({ text, assertKey: vi.fn() });
+      ports = vi.fn().mockResolvedValue({ text, textModel: "workspace-text", assertKey: vi.fn() });
     const reserve = vi.fn().mockResolvedValue(true),
       youtube = { sources: vi.fn().mockResolvedValue([]) };
     const complete = vi.fn(
@@ -27,14 +27,19 @@ describe("V10 V2 grounding and YouTube fakes", () => {
       youtube as never,
       { complete } as never,
     );
-    expect(await scout.discover(context, briefFixture(), [], [], "key", now)).toEqual([
+    const prepared = await scout.prepareText(context);
+    expect(prepared).toEqual({ port: text, model: "workspace-text" });
+    expect(await scout.discover(context, briefFixture(), [], [], "key", now, prepared)).toEqual([
       candidateFixture(),
     ]);
     expect(complete.mock.calls[0]?.[3]).toMatchObject({ grounding: true });
     expect(reserve).toHaveBeenCalledWith(context.workspaceId, "grounding", now);
     reserve.mockResolvedValue(false);
-    expect(await scout.discover(context, briefFixture(), [], [], "next", now)).toEqual([]);
+    expect(await scout.discover(context, briefFixture(), [], [], "next", now, prepared)).toEqual(
+      [],
+    );
     expect(complete).toHaveBeenCalledOnce();
+    expect(ports).toHaveBeenCalledOnce();
   });
   it("uses fake charts/search and reserves the search bucket before search.list", async () => {
     vi.stubEnv("NODE_ENV", "development");

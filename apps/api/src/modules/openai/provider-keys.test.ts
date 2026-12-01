@@ -1,3 +1,4 @@
+import { defaultProviderModels } from "@reelforge/ai-providers";
 import type { ProvidersRuntime } from "./providers.runtime.js";
 import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -75,7 +76,7 @@ describe("write-only provider credentials", () => {
       ).write(context, "gemini", { key }),
     ).rejects.toThrow();
     expect(delegate.upsert).not.toHaveBeenCalled();
-    expect(() => parseVendor("openai")).toThrow();
+    expect(() => parseVendor("unsupported")).toThrow();
     expect(parseVendor("xai")).toBe("xai");
     expect(await keys.resolve(context, "gemini")).toBeUndefined();
     delegate.findUnique.mockResolvedValue({ keyVersion: "future" });
@@ -113,11 +114,10 @@ describe("write-only provider credentials", () => {
     expect(delegate.upsert).not.toHaveBeenCalled();
   });
   it.each(["development", "production"])(
-    "ignores server keys in %s even with the retired opt-in",
+    "requires workspace credentials in %s even when server keys exist",
     async (mode) => {
       const { keys, delegate } = setup();
       vi.stubEnv("NODE_ENV", mode);
-      vi.stubEnv("REELFORGE_ALLOW_LOCAL_AI_KEYS", "true");
       vi.stubEnv("GEMINI_API_KEY", key);
       vi.stubEnv("XAI_API_KEY", "xai-" + "bC2".repeat(12));
       expect(await keys.configured(context)).toEqual({ gemini: false, xai: false });
@@ -142,7 +142,10 @@ describe("write-only provider credentials", () => {
     const controller = new ProvidersController(
       keys,
       workspaces as unknown as WorkspaceService,
-      { videoState: () => new Map() } as unknown as ProvidersRuntime,
+      {
+        videoState: () => new Map(),
+        modelSelection: () => defaultProviderModels,
+      } as unknown as ProvidersRuntime,
     );
     const request = { principal: { userId: "owner" } } as AuthenticatedRequest;
     for (const name of ["VIDEO", "IMAGE", "TEXT", "TTS", "MUSIC"])

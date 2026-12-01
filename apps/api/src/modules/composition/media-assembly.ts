@@ -1,3 +1,4 @@
+import { runProviderModels } from "../openai/run-provider-models.js";
 import { assemblyOutput, saveAssemblyOutput } from "./assembly-archive.js";
 import {
   assertSavedCaptionFit,
@@ -222,7 +223,7 @@ export class MediaAssembly {
           durationSeconds: seconds,
         },
         costs.music,
-        process.env.GEMINI_MUSIC_MODEL ?? "",
+        runProviderModels(run.inputSnapshot).music,
         "instrumental-bed:v1",
         seconds,
       ),

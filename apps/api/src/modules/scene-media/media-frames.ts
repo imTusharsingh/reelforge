@@ -1,3 +1,4 @@
+import { runProviderModels } from "../openai/run-provider-models.js";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -30,7 +31,7 @@ export class MediaFrames {
       ports.image,
       { prompt: shot.keyframePrompt, references: refs },
       reservationCents({ currency: "USD", microUsd: MEDIA_OVERHEAD.imageMicroUsd }),
-      process.env.GEMINI_IMAGE_MODEL ?? "",
+      runProviderModels(run.inputSnapshot).image,
       "art-director:v2",
     );
     if (!frame) return null;

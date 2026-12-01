@@ -46,7 +46,7 @@ export class DiscoveryService {
       console.error("[discovery-worker] discovery requires applicable USD budgets", channelId);
       throw new Error("Discovery requires applicable USD budgets");
     }
-    const text = await this.scout.textPort(context).catch(() => {
+    const text = await this.scout.prepareText(context).catch(() => {
       console.error(
         "[discovery-worker] check Gemini credentials and model configuration",
         channelId,
@@ -81,7 +81,7 @@ export class DiscoveryService {
         state,
         now,
       ).map((idea) => ({ ...idea, id: randomUUID() }));
-      await this.store.finish(context, brief, slot, ranked, now);
+      await this.store.finish(context, brief, slot, ranked, now, text.model);
       return ranked;
     } catch (error) {
       await this.store.failure(context, channelId, slot);

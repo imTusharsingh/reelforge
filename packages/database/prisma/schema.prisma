@@ -254,6 +254,7 @@ model Workspace {
   budgetEnvelopeRows              BudgetEnvelope[]
   runEventRows                    RunEvent[]
   providerKeyRows                 ProviderKey[]
+  providerModels                  Json?                         @map("provider_models")
   providerCredentialVersions      ProviderKeyVersion[]
   providerCapabilityRows          ProviderCapability[]
   providerVideoHealth             ProviderVideoHealth[]

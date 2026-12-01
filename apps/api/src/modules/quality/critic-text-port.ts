@@ -1,3 +1,4 @@
+import { runProviderModels } from "../openai/run-provider-models.js";
 import { pendingTextReask } from "../usage-budget/text-reask.js";
 import { QualityRubricSchema } from "@reelforge/contracts";
 import { ConflictException } from "@nestjs/common";
@@ -118,8 +119,7 @@ async function submitCritic<T>(
   spec: TextSpec<T>,
 ): Promise<{ output: T; providerJobId: string; usage: Record<string, unknown> }> {
   const db = access.runs.store.scoped(context);
-  const modelId = process.env.GEMINI_TEXT_MODEL?.trim();
-  if (!modelId) throw new ConflictException("Critic text model is not configured");
+  const modelId = runProviderModels(run.inputSnapshot).text;
   const budget = await db.budgetEnvelope.findFirst({ where: { runId: run.id } });
   if (!budget) throw new ConflictException("Critic budget envelope is unavailable");
   const native = await ports.forRun(context, run);

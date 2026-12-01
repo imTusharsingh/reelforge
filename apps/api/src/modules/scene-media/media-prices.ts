@@ -1,5 +1,6 @@
 import {
   capabilityCatalog,
+  defaultProviderModels,
   reservationCents,
   secondsCost,
   GrokVideo,
@@ -35,22 +36,15 @@ export const MEDIA_OVERHEAD = Object.freeze({
   ttsPerTenSecondsMicroUsd: 2250,
   musicMicroUsd: 80000,
 });
-const models = (): ProviderModels => ({
-  video: process.env.GEMINI_VIDEO_MODEL ?? "",
-  image: process.env.GEMINI_IMAGE_MODEL ?? "",
-  text: process.env.GEMINI_TEXT_MODEL ?? "",
-  tts: process.env.GEMINI_TTS_MODEL ?? "",
-  music: process.env.GEMINI_MUSIC_MODEL ?? "",
-  xaiVideo: process.env.XAI_VIDEO_MODEL ?? "",
-});
 export function mediaCatalog(
   workspaceId = "00000000-0000-4000-8000-000000000000",
+  models: ProviderModels = defaultProviderModels,
 ): ReturnType<typeof capabilityCatalog> {
   // Catalog-only pricing does not require secrets or dispatch a model. Runtime ports require configuration.
-  return capabilityCatalog(workspaceId, models(), { gemini: false, xai: false });
+  return capabilityCatalog(workspaceId, models, { gemini: false, xai: false });
 }
-export function imageSurcharge(): number {
-  const capability = mediaCatalog().find(
+export function imageSurcharge(models: ProviderModels = defaultProviderModels): number {
+  const capability = mediaCatalog(undefined, models).find(
     (row) => row.providerId === "xai" && row.kind === "VIDEO",
   )!;
   const port = new GrokVideo(
@@ -96,8 +90,9 @@ export function clipMoney(
   shot: Pick<ShotSpec, "durationSeconds"> &
     Partial<Pick<ShotSpec, "references" | "firstFrameFrom">>,
   fallback: boolean,
+  models: ProviderModels = defaultProviderModels,
 ): Money {
-  const cap = mediaCatalog().find(
+  const cap = mediaCatalog(undefined, models).find(
     (row) => row.kind === "VIDEO" && row.providerId === (fallback ? "xai" : "gemini"),
   )!;
   const cost = secondsCost(
@@ -106,7 +101,7 @@ export function clipMoney(
   );
   // One generated keyframe, or first + last pinned frames for a continuity shot, plus channel refs.
   const images = (shot.references?.length ?? 0) + (shot.firstFrameFrom ? 2 : 1);
-  return { ...cost, microUsd: cost.microUsd + (fallback ? images * imageSurcharge() : 0) };
+  return { ...cost, microUsd: cost.microUsd + (fallback ? images * imageSurcharge(models) : 0) };
 }
 export function imageCallCents(): number {
   return reservationCents({ currency: "USD", microUsd: MEDIA_OVERHEAD.imageMicroUsd });

@@ -1,5 +1,4 @@
 export type ProviderKind = "llm" | "image" | "video" | "tts";
-export type ProviderEnvironment = "development" | "test" | "staging" | "production";
 export type CostModel = Readonly<{
   currency: string;
   unit: "request" | "second" | "token" | "megapixel" | "character";
@@ -135,74 +134,6 @@ export class ProviderError extends Error {
     this.providerJobId = details.providerJobId;
   }
 }
-export type ProviderCredential = Readonly<{
-  providerId: string;
-  environment: ProviderEnvironment;
-  secret: string;
-}>;
-export type ProviderRegistration = Readonly<{
-  capability: CapabilityMetadata;
-  credential: ProviderCredential;
-  healthCheck?: () => Promise<Readonly<{ healthy: boolean; latencyMs: number }>>;
-}>;
-export class ProviderRegistry {
-  private readonly registrations = new Map<string, ProviderRegistration>();
-  public register(registration: ProviderRegistration): void {
-    if (!registration.credential.secret.trim())
-      throw new ProviderError("NOT_CONFIGURED", "Provider credential is empty", "registry");
-    this.registrations.set(
-      `${registration.capability.providerId}:${registration.capability.capabilityId}`,
-      registration,
-    );
-  }
-  public get(providerId: string, capabilityId: string): ProviderRegistration {
-    const result = this.registrations.get(`${providerId}:${capabilityId}`);
-    if (!result)
-      throw new ProviderError(
-        "CAPABILITY_NOT_REGISTERED",
-        "Provider capability is not registered",
-        "registry",
-      );
-    return result;
-  }
-  public list(): ReadonlyArray<
-    Omit<ProviderRegistration, "credential"> & { credential: Omit<ProviderCredential, "secret"> }
-  > {
-    return [...this.registrations.values()].map((registration) => ({
-      ...registration,
-      credential: {
-        providerId: registration.credential.providerId,
-        environment: registration.credential.environment,
-      },
-    }));
-  }
-  public assertReady(
-    capability: CapabilityMetadata,
-    environment: ProviderEnvironment,
-  ): ProviderRegistration {
-    const registration = this.get(capability.providerId, capability.capabilityId);
-    if (registration.credential.environment !== environment)
-      throw new ProviderError(
-        "NOT_CONFIGURED",
-        "Provider credential is not configured for this environment",
-        "registry",
-      );
-    return registration;
-  }
-  public async healthCheck(
-    providerId: string,
-    capabilityId: string,
-  ): Promise<Readonly<{ healthy: boolean; latencyMs: number }>> {
-    const registration = this.get(providerId, capabilityId);
-    if (registration.healthCheck === undefined)
-      throw new ProviderError(
-        "NOT_CONFIGURED",
-        "Provider health check is not configured",
-        "health",
-      );
-    return registration.healthCheck();
-  }
-}
 export type UsageLedgerEntry = Readonly<{
   providerId: string;
   capabilityId: string;
@@ -219,31 +150,6 @@ export type UsageLedgerEntry = Readonly<{
 export interface UsageLedger {
   record(entry: UsageLedgerEntry): Promise<void>;
 }
-export type Budget = Readonly<{
-  workspaceId: string;
-  channelId?: string;
-  dailyLimit: number;
-  currency: string;
-}>;
-export class SpendGuard {
-  public constructor(
-    private readonly spentToday: (workspaceId: string, channelId?: string) => Promise<number>,
-  ) {}
-  public async preflight(budget: Budget, estimate: number): Promise<void> {
-    if (!Number.isFinite(estimate) || estimate < 0)
-      throw new ProviderError("INVALID_REQUEST", "Invalid cost estimate", "budget");
-    if (
-      (await this.spentToday(budget.workspaceId, budget.channelId)) + estimate >
-      budget.dailyLimit
-    )
-      throw new ProviderError("BUDGET_EXCEEDED", "Daily spend limit would be exceeded", "budget");
-  }
-}
-export const PROVIDER_REGISTRY = Symbol("PROVIDER_REGISTRY");
-export const IMAGE_PROVIDER = Symbol("IMAGE_PROVIDER");
-export const VIDEO_PROVIDER = Symbol("VIDEO_PROVIDER");
-export const TTS_PROVIDER = Symbol("TTS_PROVIDER");
-
 export * from "./v2/ports.js";
 export * from "./v2/money.js";
 export * from "./v2/http.js";
