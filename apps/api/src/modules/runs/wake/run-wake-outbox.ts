@@ -33,9 +33,14 @@ export async function recordRunWake(
     update: {},
     select: { id: true, job: true },
   });
-  if (JSON.stringify(RunJobSchema.parse(row.job)) !== JSON.stringify(payload))
+  if (jobIdentity(RunJobSchema.parse(row.job)) !== jobIdentity(payload))
     throw new Error("Run wake key already has a different job");
   return row.id;
+}
+
+function jobIdentity(job: RunJob): string {
+  const { traceparent: _trace, ...stable } = job;
+  return JSON.stringify(stable);
 }
 
 /**

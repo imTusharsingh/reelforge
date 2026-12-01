@@ -153,3 +153,16 @@ lease longer than the function's hard timeout, configure queue visibility and
 redrive for crash recovery, and preserve the run engine's provider locks and
 evidence checks. The worker entry point and live producer routing are not yet
 enabled.
+
+The experimental application queue can use `RUN_QUEUE_BACKEND=outbox` with
+`REDIS_URL` absent. Run creation and active transitions now write the next wake
+in the same transaction; fan-out persists shot wakes, and a settled child
+schedules a parent check in the same transaction as its wake completion. The
+existing Redis mode is unchanged and the two modes cannot run together.
+
+The SQS function export is `dist/modules/runs/wake/run-wake-lambda.handler`
+relative to the API package. It boots the existing engine and requires native
+media readiness before any paid work. Real AWS packaging, function timeout,
+visibility time, scheduled relay, monitoring, and an independent render-task
+dispatcher remain deployment gates. Do not enable this mode on production
+data or with live paid providers until those gates and end-to-end tests pass.

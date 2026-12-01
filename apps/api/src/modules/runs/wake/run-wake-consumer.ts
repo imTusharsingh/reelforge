@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { RunJobSchema, type Database, type RunJob } from "../runs.types.js";
-import { wakeMessage } from "./run-wake-outbox.js";
+import { recordRunWake, wakeMessage } from "./run-wake-outbox.js";
 
-type ConsumerDb = Pick<Database, "runWake" | "$queryRaw" | "$executeRaw">;
+type ConsumerDb = Pick<Database, "runWake" | "$queryRaw" | "$transaction">;
 type Message = z.infer<typeof wakeMessage>;
 type Status = "done" | "rescheduled" | "ignored" | "busy" | "superseded";
 type Claimed = { runId: string; job: unknown };
@@ -31,7 +31,7 @@ export async function consumeRunWake(
     if (job.workspaceId !== message.workspaceId || job.runId !== row.runId)
       throw new Error("Stored wake job does not match its run");
     const delay = nextDelay.parse(await process(job));
-    return await finish(db, message, token, delay);
+    return await finish(db, message, token, delay, job);
   } catch (error) {
     await db.runWake.updateMany({
       where: { id: message.wakeId, workspaceId: message.workspaceId, processingToken: token },
@@ -63,10 +63,12 @@ async function finish(
   message: Message,
   token: string,
   delay: number | null,
+  job: RunJob,
 ): Promise<Status> {
   // The next relay can start immediately after this commit. Its predecessor's
   // late ACK cannot overwrite the retry because its lease token is cleared here.
-  const count = await db.$executeRaw`
+  return db.$transaction(async (tx) => {
+    const count = await tx.$executeRaw`
     UPDATE run_wakes
        SET processing_token = NULL, processing_until = NULL,
            lease_token = NULL, lease_until = NULL,
@@ -78,6 +80,30 @@ async function finish(
      WHERE id = ${message.wakeId}::uuid AND workspace_id = ${message.workspaceId}::uuid
        AND processing_token = ${token}::uuid AND completed_at IS NULL
   `;
-  if (count !== 1) return "superseded";
-  return delay === null ? "done" : "rescheduled";
+    if (count !== 1) return "superseded";
+    if (delay !== null) return "rescheduled";
+    if (job.stepId && !job.collectOnly) {
+      const child = await tx.videoRunStep.findFirst({
+        where: {
+          id: job.stepId,
+          workspaceId: job.workspaceId,
+          runId: job.runId,
+          key: { startsWith: "shot-" },
+          state: { in: ["SUCCEEDED", "FAILED"] },
+          run: { state: "GENERATING", pauseReason: null },
+        },
+        select: { id: true },
+      });
+      if (child) {
+        const parent = {
+          workspaceId: job.workspaceId,
+          runId: job.runId,
+          userId: job.userId,
+          ...(job.traceparent && { traceparent: job.traceparent }),
+        };
+        await recordRunWake(tx, parent, `settled-shot:${child.id}:${job.userId}`);
+      }
+    }
+    return "done";
+  });
 }

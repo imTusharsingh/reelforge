@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runsFixture } from "../runs/runs.fixture.js";
+import { runWakeBatch } from "../runs/wake/run-wake-batch.js";
+import { WakeQueue } from "../runs/wake/wake-queue.js";
 import { json } from "../runs/runs.types.js";
 import { readManifest, readReceipt } from "./historical-text-receipt.fixture.js";
 import { setupAssembly } from "./media-assembly.fixture.js";
@@ -143,6 +145,35 @@ describe.skipIf(!process.env.DATABASE_URL)("opt-in staged assembly flow", () => 
     expect(manifest.receipts.some((receipt) => receipt.providerJobId === "replacement-job")).toBe(
       true,
     );
+    expect(narration).toHaveBeenCalledTimes(1);
+    expect(music).toHaveBeenCalledTimes(1);
+  });
+  it("reaches critic after one durable assembly delivery without Redis or duplicate audio", async () => {
+    const { t, run, bindings, native } = await setup(fixture);
+    t.store.useWakeOutbox = true;
+    t.runs.queue = new WakeQueue(t.db);
+    const narration = vi.spyOn(native.tts, "submit");
+    const music = vi.spyOn(native.music, "submit");
+    vi.spyOn(bindings.renderer, "renderFromAssets").mockResolvedValue(result);
+    await t.runs.enqueue(t.context, run);
+    const where = { workspaceId: t.context.workspaceId, runId: run.id };
+    const wake = await t.db.runWake.findFirstOrThrow({ where });
+    const event = {
+      Records: [
+        {
+          messageId: "assembly-delivery",
+          body: JSON.stringify({ v: 1, workspaceId: where.workspaceId, wakeId: wake.id }),
+        },
+      ],
+    };
+    const engine = t.engine.process.bind(t.engine);
+    await expect(runWakeBatch(t.db, event, engine)).resolves.toEqual({ batchItemFailures: [] });
+    await expect(runWakeBatch(t.db, event, engine)).resolves.toEqual({ batchItemFailures: [] });
+    expect((await t.store.get(t.context, run.id)).state).toBe("CRITIC");
+    expect(await bindings.assembly.artifacts(t.context, run)).toHaveLength(4);
+    const next = await t.db.runWake.findMany({ where: { ...where, completedAt: null } });
+    expect(next).toHaveLength(1);
+    expect(next[0]?.job).toMatchObject({ stage: "CRITIC" });
     expect(narration).toHaveBeenCalledTimes(1);
     expect(music).toHaveBeenCalledTimes(1);
   });

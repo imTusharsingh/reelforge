@@ -30,11 +30,12 @@ import {
   type Json,
   type Transaction,
 } from "./runs.types.js";
-import type { RunQueueHealth, RunsQueue } from "./runs.queue.js";
+import type { RunQueueHealth, RunQueuePort } from "./runs.queue.js";
 import type { ProviderKeyPins } from "../openai/provider-key-version.js";
 import { defaultProviderModels, type ProviderModels } from "@reelforge/ai-providers";
 import { WorkspaceModels } from "../openai/workspace-models.js";
 import { ProviderKeys } from "../openai/provider-keys.js";
+import { recordActiveRunWake } from "./wake/wake-queue.js";
 import type { RunsEvents } from "./runs.events.js";
 
 @Injectable()
@@ -43,7 +44,7 @@ export class RunsService {
     return this.queue?.health() ?? "NOT_CONFIGURED";
   }
 
-  public queue: RunsQueue | null = null;
+  public queue: RunQueuePort | null = null;
   public events: RunsEvents | null = null;
   public constructor(
     public readonly store: RunsStore,
@@ -99,16 +100,7 @@ export class RunsService {
             }),
           },
         });
-        await scoped.runEvent.create({
-          data: {
-            workspaceId: context.workspaceId,
-            runId: run.id,
-            sequence: 1,
-            type: "created",
-            correlationId: run.correlationId,
-            payload: { state: "PLANNING" },
-          },
-        });
+        await this.recordCreation(scoped, tx, run);
         return run;
       });
     } catch (error) {
@@ -116,6 +108,23 @@ export class RunsService {
       if (winner) return this.replay(winner, briefId);
       throw error;
     }
+  }
+  private async recordCreation(
+    scoped: ReturnType<RunsStore["scoped"]>,
+    tx: Transaction,
+    run: Run,
+  ): Promise<void> {
+    await scoped.runEvent.create({
+      data: {
+        workspaceId: run.workspaceId,
+        runId: run.id,
+        sequence: 1,
+        type: "created",
+        correlationId: run.correlationId,
+        payload: { state: "PLANNING" },
+      },
+    });
+    if (this.store.useWakeOutbox) await recordActiveRunWake(tx, run, run.revision);
   }
   private async providerSnapshot(
     context: Context,

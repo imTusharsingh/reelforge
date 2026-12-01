@@ -2,6 +2,7 @@ import { ConflictException, Inject, Injectable, NotFoundException } from "@nestj
 import { foundationWorkspaceGuard } from "@reelforge/database";
 import { VIDEO_RUN_TRANSITIONS, type VideoRunState } from "@reelforge/contracts";
 import { recordRunHold } from "../notifications/run-hold-notification.js";
+import { recordActiveRunWake } from "./wake/wake-queue.js";
 import { scopedTransaction } from "./runs.transaction.js";
 import {
   type Context,
@@ -15,6 +16,7 @@ import {
 
 @Injectable()
 export class RunsStore {
+  public useWakeOutbox = false;
   public constructor(@Inject("DATABASE") public readonly db: Database) {}
   public listRecoveryWorkspaces(): Promise<{ id: string }[]> {
     return this.db.workspace.findMany({ where: { archivedAt: null }, select: { id: true } });
@@ -77,6 +79,9 @@ export class RunsStore {
       });
       const { pauseReason } = current;
       await recordRunHold(tx, run, current, run.revision + 1);
+      if (this.useWakeOutbox && (run.state !== current.state || (run.pauseReason && !pauseReason)))
+        await recordActiveRunWake(tx, { ...run, ...current }, run.revision + 1);
+
       // A sibling can place a hold while this step settles. Preserve both causes.
       const hold =
         pauseReason !== run.pauseReason && pauseReason?.startsWith("RECONCILE_REQUIRED")
