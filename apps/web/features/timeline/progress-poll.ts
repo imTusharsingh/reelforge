@@ -1,8 +1,11 @@
 import { RunProgressProbeSchema } from "../../../../packages/contracts/src/run-experience";
 const activeMs = 2_000;
 const quietMs = 30_000;
+// Run detail includes artifact links signed for five minutes. Renew them through
+// the same authorized probe even when the run itself has not changed.
+const renewDetailMs = 4 * 60_000;
 
-/** A single in-flight progress probe. Fetch the larger run detail only when its revision moves. */
+/** A single in-flight progress probe, with bounded renewal of signed artifact links. */
 export function watchRunPolling(
   workspaceId: string,
   id: string,
@@ -14,6 +17,7 @@ export function watchRunPolling(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let sequence = -1;
   let delay = activeMs;
+  let lastRefresh = 0;
   const schedule = (): void => {
     if (controller.signal.aborted) return;
     const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
@@ -35,11 +39,16 @@ export function watchRunPolling(
       const data = RunProgressProbeSchema.parse(await response.json());
       if (controller.signal.aborted) return;
       connection("Live");
-      if (data.revision > sequence) {
+      const changed = data.revision > sequence;
+      if (changed) {
         sequence = data.revision;
-        update();
         delay = activeMs;
       } else delay = Math.min(15_000, delay * 2);
+      const now = Date.now();
+      if (changed || now - lastRefresh >= renewDetailMs) {
+        lastRefresh = now;
+        update();
+      }
       if (data.quiet) delay = quietMs;
     } catch {
       if (controller.signal.aborted) return;

@@ -128,6 +128,10 @@ const eventTypes = [
   "critic_packaged",
   "critic_assembly_invalidated",
 ];
+export function usesRunProgressPolling(): boolean {
+  return process.env.NEXT_PUBLIC_REELFURNACE_PROGRESS_POLLING === "1";
+}
+
 /** V3 emits named SSE events. Native EventSource reconnects using Last-Event-ID. */
 export function watchRun(
   workspaceId: string,
@@ -135,8 +139,7 @@ export function watchRun(
   update: () => void,
   connection: (state: string) => void,
 ): () => void {
-  if (process.env.NEXT_PUBLIC_REELFURNACE_PROGRESS_POLLING === "1")
-    return watchRunPolling(workspaceId, id, update, connection);
+  if (usesRunProgressPolling()) return watchRunPolling(workspaceId, id, update, connection);
   const source = new EventSource(
     `/api/v1/runs/${id}/events?workspaceId=${encodeURIComponent(workspaceId)}`,
     { withCredentials: true },
