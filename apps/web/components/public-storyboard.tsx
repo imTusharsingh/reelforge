@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useState, type JSX, type PointerEvent } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type JSX,
+  type PointerEvent,
+  type Ref,
+} from "react";
 import { Icon } from "./ui/icon";
 import styles from "./public-home.module.css";
 
@@ -44,10 +52,41 @@ function resetPointer(event: PointerEvent<HTMLElement>): void {
   event.currentTarget.style.removeProperty("--look-y");
 }
 
-export function StoryboardPreview(): JSX.Element {
+export type PreviewHandle = { play: () => void };
+
+function usePreviewAction(
+  controls: Ref<PreviewHandle>,
+  start: () => void,
+): React.RefObject<HTMLElement | null> {
+  const preview = useRef<HTMLElement>(null);
+  useImperativeHandle(
+    controls,
+    () => ({
+      play(): void {
+        start();
+        const figure = preview.current;
+        if (!figure) return;
+        figure.focus({ preventScroll: true });
+        const { top, bottom } = figure.getBoundingClientRect();
+        if (top < 0 || bottom > window.innerHeight) {
+          const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          figure.scrollIntoView({ behavior: reduce ? "instant" : "smooth", block: "start" });
+        }
+      },
+    }),
+    [start],
+  );
+  return preview;
+}
+
+export function StoryboardPreview({ controls }: { controls: Ref<PreviewHandle> }): JSX.Element {
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const scene = scenes[index]!;
+  const preview = usePreviewAction(controls, () => {
+    setIndex(0);
+    setPlaying(true);
+  });
   useEffect(() => {
     if (!playing) return;
     const timer = window.setTimeout(() => {
@@ -63,6 +102,8 @@ export function StoryboardPreview(): JSX.Element {
   return (
     <figure
       id="public-preview"
+      ref={preview}
+      tabIndex={-1}
       className={styles.preview}
       onPointerMove={trackPointer}
       onPointerLeave={resetPointer}
@@ -78,29 +119,44 @@ export function StoryboardPreview(): JSX.Element {
           </button>
           <span className={styles.time}>{scene.stamp} / 00:30</span>
         </div>
-        <div className={styles.timeline} role="group" aria-label="Storyboard scenes">
-          {scenes.map((item, position) => (
-            <button
-              key={item.id}
-              className={styles.clip}
-              type="button"
-              aria-pressed={index === position}
-              data-cut={item.id}
-              onClick={() => {
-                setPlaying(false);
-                setIndex(position);
-              }}
-            >
-              <span className={styles.clipNumber} aria-hidden="true">{`0${position + 1}`}</span>
-              {item.name}
-            </button>
-          ))}
-        </div>
+        <DemoTimeline
+          index={index}
+          choose={(position) => {
+            setPlaying(false);
+            setIndex(position);
+          }}
+        />
         <span className={styles.visuallyHidden} role="status">
           {scene.title}
         </span>
       </div>
     </figure>
+  );
+}
+
+function DemoTimeline({
+  index,
+  choose,
+}: {
+  index: number;
+  choose: (index: number) => void;
+}): JSX.Element {
+  return (
+    <div className={styles.timeline} role="group" aria-label="Storyboard scenes">
+      {scenes.map((item, position) => (
+        <button
+          key={item.id}
+          className={styles.clip}
+          type="button"
+          aria-pressed={index === position}
+          data-cut={item.id}
+          onClick={() => choose(position)}
+        >
+          <span className={styles.clipNumber} aria-hidden="true">{`0${position + 1}`}</span>
+          {item.name}
+        </button>
+      ))}
+    </div>
   );
 }
 

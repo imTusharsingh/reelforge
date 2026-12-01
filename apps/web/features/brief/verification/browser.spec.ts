@@ -8,7 +8,9 @@ async function accessible(page: Page): Promise<void> {
 async function register(page: Page): Promise<void> {
   await page.goto("/");
   await expect(page).toHaveTitle("ReelFurnace");
-  await expect(page.getByRole("img", { name: "ReelFurnace", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("banner").getByRole("img", { name: "ReelFurnace", exact: true }),
+  ).toBeVisible();
   await expect(page.getByRole("heading", { name: "Make ideas move." })).toBeVisible();
   await accessible(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -77,7 +79,8 @@ test("public hero previews a Short on mobile and desktop", async ({ page }) => {
   await final.click();
   await expect(final).toHaveAttribute("aria-pressed", "true");
   await expect(frame).toHaveAttribute("data-scene", "final");
-  await studio.getByRole("button", { name: "Play demo" }).click();
+  await page.getByRole("button", { name: "Explore the demo" }).click();
+  await expect(studio.getByRole("button", { name: "Pause demo" })).toBeVisible();
   await expect(frame).toHaveAttribute("data-scene", "hook");
   await expect(frame).toHaveAttribute("data-scene", "story");
   await studio.getByRole("button", { name: "Pause demo" }).click();
@@ -86,11 +89,34 @@ test("public hero previews a Short on mobile and desktop", async ({ page }) => {
   await expect(studio).toHaveAttribute("style", /--look-x:/);
   await page.getByRole("heading", { name: "Make ideas move." }).hover();
   await expect(studio).not.toHaveAttribute("style", /--look-x:/);
+  const rail = page.locator('[data-hero-rail="first"]');
+  await page.evaluate(() => scrollTo(0, 0));
+  const beforeScroll = await rail.evaluate((node) => getComputedStyle(node).transform);
+  await page.evaluate(() => scrollTo(0, 320));
+  await expect
+    .poll(() => rail.evaluate((node) => getComputedStyle(node).transform))
+    .not.toBe(beforeScroll);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await frame.hover();
   await expect(studio).not.toHaveAttribute("style", /--look-x:/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     page.viewportSize()!.width,
+  );
+  expect(
+    (await page.locator("section[aria-labelledby=public-home-heading]").boundingBox())!.height,
+  ).toBeGreaterThanOrEqual(page.viewportSize()!.height);
+  await page.getByRole("link", { name: "FAQ", exact: true }).click();
+  const question = page.getByText("Can I try ReelFurnace without API keys?", { exact: true });
+  await question.click();
+  await expect(
+    page.getByText("The homepage demo is a sample edit", { exact: false }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Set the budget. Keep the final say." }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Set up your studio" })).toHaveAttribute(
+    "href",
+    "/create-account",
   );
   await accessible(page);
 });

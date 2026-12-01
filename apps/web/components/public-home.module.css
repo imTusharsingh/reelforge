@@ -10,6 +10,7 @@
 }
 .header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: var(--rf-space-4);
@@ -20,11 +21,74 @@
   text-decoration: none;
 }
 .hero {
+  position: relative;
+  isolation: isolate;
+  min-block-size: 100vh;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr);
   align-items: center;
   gap: clamp(1.5rem, 5.5vw, 5.25rem);
   padding-block: clamp(2.5rem, 6vw, 5.5rem);
+}
+.heroBackdrop {
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(-1 * clamp(1rem, 3vw, 3rem));
+  overflow: clip;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 76% 50%, var(--rf-accent-dim), transparent 65%),
+    linear-gradient(110deg, transparent 55%, color-mix(in srgb, var(--rf-accent) 7%, transparent));
+  mask-image: linear-gradient(transparent, #000 10% 86%, transparent);
+}
+.filmRail {
+  --rail-angle: -14deg;
+  --rail-shift: -118px;
+  position: absolute;
+  display: grid;
+  gap: 7px;
+  inline-size: clamp(100px, 13vw, 188px);
+  padding: 11px;
+  border: 1px solid var(--rf-input-border);
+  border-radius: 16px;
+  transform: rotate(var(--rail-angle));
+  inset: 2% 11% auto auto;
+  color: var(--rf-accent);
+  background: var(--rf-raised);
+  opacity: 0.35;
+}
+.filmRail[data-hero-rail="second"] {
+  --rail-angle: 20deg;
+  --rail-shift: 120px;
+  inset: auto 1% 1% auto;
+}
+.filmRail span {
+  display: grid;
+  min-block-size: 66px;
+  place-items: center;
+  border-inline: 4px dotted var(--rf-input-border);
+  background: linear-gradient(130deg, var(--rf-accent-dim), var(--rf-surface));
+}
+.filmRail svg {
+  inline-size: 25px;
+  block-size: 25px;
+}
+@supports (animation-timeline: scroll()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .filmRail {
+      animation: reel-scroll linear both;
+      animation-timeline: scroll(root block);
+      animation-range: 0px 850px;
+    }
+  }
+}
+@keyframes reel-scroll {
+  from {
+    transform: translateY(0) rotate(var(--rail-angle));
+  }
+  to {
+    transform: translateY(var(--rail-shift)) rotate(var(--rail-angle));
+  }
 }
 .copy {
   display: grid;
@@ -388,40 +452,12 @@
     opacity: 1;
   }
 }
-.workflow {
-  padding-block: var(--rf-space-5) clamp(2rem, 7vw, 5rem);
-  border-block-start: 1px solid var(--rf-border);
-}
-.workflow ol {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--rf-space-4);
-  margin: var(--rf-space-4) 0 0;
-  padding: 0;
-  list-style: none;
-}
-.workflow li {
-  display: flex;
-  gap: var(--rf-space-3);
-  align-items: flex-start;
-  padding: var(--rf-space-4);
-  border-radius: var(--rf-radius-sm);
-  border: 1px solid var(--rf-border);
-  background: var(--rf-surface);
-}
-.workflow li p {
-  margin-block-start: var(--rf-space-1);
-  font-size: var(--rf-type-sm);
-}
-.stepNumber {
-  color: var(--rf-accent);
-  font-size: var(--rf-type-sm);
-  font-weight: 700;
-}
 @media (max-width: 760px) {
-  .hero,
-  .workflow ol {
+  .hero {
     grid-template-columns: 1fr;
+  }
+  .filmRail[data-hero-rail="first"] {
+    inset-block-start: 32%;
   }
   .preview {
     inline-size: min(100%, 33rem);
