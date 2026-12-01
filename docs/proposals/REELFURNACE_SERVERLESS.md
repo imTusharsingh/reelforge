@@ -192,3 +192,18 @@ and returns a delayed durable wake instead of waiting in-process. It adopts a
 completion only after rechecking the current claim and all saved media. Native
 task image, roles, outbound networking, task stop/reaping, and real AWS smoke
 validation are still required before enabling the mode for users.
+
+Build the dedicated Fargate renderer with
+`docker build -f infra/Dockerfile.render -t reelfurnace-render .`. Its
+allowlisted build context excludes environment files, local fixtures, and
+credentials. At runtime it uses a non-root user and receives only a scoped
+object-store identity; do not give this image a DB URL or provider keys.
+The ECS task definition should use its exact image digest after the build and
+native alignment smoke pass. The render image is not the Lambda consumer
+runtime image.
+
+The one-shot relay can also run as the Lambda export
+`dist/modules/runs/wake/run-wake-relay.handler`. It exits after one bounded
+batch and does not need the native renderer image. A deployment must supply
+a short bounded trigger for due work plus a missed-wake repair path; none is
+provisioned here and the handler has no internal polling loop.

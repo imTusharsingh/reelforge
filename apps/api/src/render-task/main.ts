@@ -24,6 +24,12 @@ async function readTask(path: string): Promise<unknown> {
 
 async function main(): Promise<void> {
   const path = process.argv[2];
+  if (path === "--check-native") {
+    await mediaRuntimeGate.activate();
+    process.stdout.write("ReelFurnace native media is ready.\n");
+    return;
+  }
+
   if (!path) throw new Error("A render manifest file is required");
   const storage = createStorageAdapter();
   const renderer = new MediaRenderer(storage, new SpawnProcessRunner(), new LocalWordAligner());
