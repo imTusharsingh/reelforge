@@ -307,7 +307,7 @@ export class VideoRunEngine {
         step.run.revision,
       );
   }
-  public async recover(): Promise<void> {
+  public async recover(options: { settlementsOnly?: boolean } = {}): Promise<void> {
     // Enumerate tenant roots only. Every run/step/event/envelope access uses the ADR-003 guard.
     const workspaces = await this.runs.store.listRecoveryWorkspaces();
     for (const workspace of workspaces) {
@@ -345,7 +345,7 @@ export class VideoRunEngine {
           run.pauseReason
         ) {
           await this.enqueueAdmitted(context, db, run);
-        } else await this.runs.enqueue(context, run);
+        } else if (!options.settlementsOnly) await this.runs.enqueue(context, run);
       }
     }
   }

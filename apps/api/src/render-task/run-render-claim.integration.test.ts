@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { saveAssemblyOutput } from "../modules/composition/assembly-archive.js";
 import { runsFixture, type Tenant } from "../modules/runs/runs.fixture.js";
@@ -159,6 +160,12 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
     });
     expect(publish).not.toHaveBeenCalled();
     status.mockResolvedValue("stopped");
+    await expect(reapRenderTasks(t.db, transport, t.context.workspaceId)).resolves.toEqual({
+      closed: 0,
+      pending: 0,
+    });
+    await t.db
+      .$executeRaw`UPDATE run_render_tasks SET next_reap_at = clock_timestamp() WHERE attempt_id = ${scope.attemptId}::uuid`;
     await expect(reapRenderTasks(t.db, transport, t.context.workspaceId)).resolves.toMatchObject({
       closed: 1,
       pending: 0,
@@ -166,6 +173,44 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
     const snapshot = await t.store.get(t.context, run.id);
     const next = await claimAssemblyRender(t.store, t.context, snapshot, stageId, inputs);
     expect(next.scope.attemptId).not.toBe(scope.attemptId);
+  });
+
+  it("lets later stopped tasks overtake ten failing cleanup attempts", async () => {
+    const t = await tenant();
+    const { run, stageId } = await preparing(t);
+    const { scope } = await claimAssemblyRender(t.store, t.context, run, stageId, inputs);
+    await admitFargateRender(t.store, t.context, scope, aws);
+    const sample = await t.db.runRenderTask.findUniqueOrThrow({
+      where: { attemptId: scope.attemptId },
+    });
+    const siblings = Array.from({ length: 10 }, () => ({
+      ...sample,
+      launch: { ...aws, admittedAt: sample.admittedAt.toISOString() },
+      attemptId: randomUUID(),
+      reapAfter: new Date(0),
+    }));
+    await t.db.runRenderTask.createMany({ data: siblings });
+    await t.store.scoped(t.context).videoRun.updateMany({
+      where: { id: run.id },
+      data: { state: "CANCELED" },
+    });
+    await t.db.runRenderTask.updateMany({
+      where: { attemptId: scope.attemptId },
+      data: { taskArn: arn },
+    });
+    const transport = (): Pick<FargateRenderTransport, "stop" | "status" | "activeTasks"> => ({
+      activeTasks: vi.fn().mockRejectedValue(new Error("unavailable")),
+      stop: vi.fn(),
+      status: vi.fn<FargateRenderTransport["status"]>().mockResolvedValue("stopped"),
+    });
+    expect(await reapRenderTasks(t.db, transport, t.context.workspaceId)).toEqual({
+      closed: 0,
+      pending: 10,
+    });
+    expect(await reapRenderTasks(t.db, transport, t.context.workspaceId)).toEqual({
+      closed: 1,
+      pending: 0,
+    });
   });
 
   it("finds an unacknowledged cancelled task only by its admitted attempt token", async () => {

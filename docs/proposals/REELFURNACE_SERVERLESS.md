@@ -43,7 +43,11 @@ Browser -> static Studio -> same-origin HTTPS API
   or credentials. A lease protects relay and consumption; duplicate messages
   cannot replace provider admission, evidence or budget checks. Poll delays
   persist in Postgres. Report partial SQS batch failures without retrying
-  successful messages.
+  successful messages. The scheduled repair export resends an unfinished
+  wake with the same ID after one hour, only after the consumer lease ends.
+  Automatic repair is capped at two resends per delivery. Keep a DLQ alarm:
+  repeated poison jobs require investigation before operator redrive, not a
+  new paid run.
 - **Render handoff.** Initial assembly pins the original video/audio inputs,
   exact launch configuration and one render attempt. A retry reuses the
   stable ECS token; ambiguous launch replay is bounded to 45 minutes. The
@@ -57,6 +61,8 @@ Browser -> static Studio -> same-origin HTTPS API
   The storage-backed renderer also has a 30-minute process deadline after
   it starts. That cap does not apply to Gemini/Grok, video duration, or queue
   time, and is not a substitute for triggering the cleanup handler.
+  The reaper defers each picked row for two minutes so a batch of failing
+  ECS calls cannot monopolize subsequent scans.
 - **Large initial assets.** Optionally use a separate, private S3 scratch
   bucket for a short, size/type-scoped POST form. Completion checks the
   uploader/workspace, content type, declared size, checksum and rights.
@@ -76,17 +82,35 @@ Browser -> static Studio -> same-origin HTTPS API
   Dockerfile target, runs non-root, and executes a real native readiness check
   at build time. Deploy an exact tested image digest to ECS. The native task
   needs only scoped object storage, not a database or model/API credentials.
-- HTTP API image:
+- Full HTTP API image (default for hosted beta):
+  `docker build -f infra/Dockerfile.render --target api-http -t reelfurnace-api-http .`.
+  Route all `/api/v1/*` to this origin. It keeps full-size asset and replacement
+  uploads, legacy media downloads, range requests, and SSE on the existing Nest
+  HTTP stack. The HTTP origin and worker use the same database, storage
+  configuration and stable secret keys. Run migrations separately.
+- Experimental buffered HTTP API image:
   `docker build -f infra/Dockerfile.render --target api-lambda -t reelfurnace-api .`.
   Uses the existing Nest HTTP routes and auth/CSRF logic through the
   [AWS Lambda Web Adapter](https://github.com/aws/aws-lambda-web-adapter).
   It requires application and database readiness. It is not the SQS handler.
+  It refuses startup unless `REELFURNACE_BUFFERED_MEDIA_ROUTING=verified`.
+  Do not set that for beta. First verify a separate native origin handles every
+  asset upload/download, run artifact and SSE path, including historical media.
+  Keep auth, cookie/CSRF checks and no-cache behavior identical on both origins.
 - Lambda event exports relative to the built API package:
-  `dist/modules/runs/wake/run-wake-relay.handler`,
+  `dist/modules/runs/wake/run-wake-relay.handler` (nudge events),
+  `dist/modules/runs/wake/run-wake-relay.repairHandler` (low-frequency schedule),
   `dist/modules/runs/wake/run-wake-lambda.handler`, and
   `dist/render-task/render-task-reaper.lambda.handler`. Package the queue
   consumer with the native runtime and the correct Lambda runtime interface;
   the CLI and adapter containers are not a substitute for that packaging.
+- Keep one existing worker in outbox mode, with no `REDIS_URL`. It still
+  runs publishing, discovery, notifications and a five-minute collect-only
+  recovery sweep. It does not consume VideoRun messages or re-enqueue active
+  runs. The event consumer is not a replacement for this worker. Include
+  this process and its database traffic in the beta cost estimate.
+- For a no-AWS local start, use the [Compose setup](../../README.md#one-command-local-stack-docker-compose).
+  It runs the unchanged Redis worker flow, not an SQS or ECS emulator.
 
 ## Hosted configuration gates
 
@@ -96,8 +120,10 @@ Browser -> static Studio -> same-origin HTTPS API
    SQS queues. Configure partial failure reporting, bounded function
    concurrency, matching visibility timeouts and DLQ handling. The nudge
    queue wakes the relay after work is recorded and handles delays without a
-   constant database probe; deploy a low-frequency repair trigger for lost
-   nudges. None of those services are provisioned by the branch.
+   constant database probe; deploy a low-frequency repair trigger calling `repairHandler` for lost
+   nudges, expired deliveries and jobs sent to the DLQ. Monitor delivery age
+   and the DLQ. An unfinished row becomes eligible for repair after one hour;
+   do not rely on that as a fast user-facing retry. None of those services are provisioned by the branch.
 2. Serve static files privately through the same public domain as the API.
    `infra/static-studio-routing.js` is the CloudFront Functions JavaScript
    2.0 viewer-request handler for the static behavior. Forward
@@ -114,8 +140,8 @@ Browser -> static Studio -> same-origin HTTPS API
    abilities. Observe real ECS cancellation and recovery before beta.
 4. For AWS S3 signed finals enable `STORAGE_S3_SIGNED_DOWNLOADS=1` only with
    actual versioning and checksum reads. Configure lifecycle retention so
-   superseded versions do not grow forever, and verify old or incompatible
-   objects before enabling the buffered Lambda API. For initial uploads,
+   superseded versions do not grow forever. Route old or incompatible
+   objects through the full HTTP origin, not the buffered Lambda API. For initial uploads,
    `STORAGE_S3_UPLOAD_BUCKET` must point to a separate private scratch bucket
    with exact-origin CORS and object expiration. Send metadata to
    `POST /api/v1/workspaces/:workspaceId/assets/direct-uploads`, POST the
@@ -138,7 +164,7 @@ submission, and the existing final human approval gate. The offline
 FFmpeg suite uses fixture alignment. Local static-browser smoke used the
 same-origin handler and fake authorized and anonymous sessions.
 
-Still required: build both native images under Docker, run real aeneas/eSpeak
+Still required: run Compose and build the deployment images under Docker, run real aeneas/eSpeak
 preflight and smoke, stage IAM/CloudFront/S3/SQS/ECS behavior, exercise
 interruption and restore with disposable data, and verify cloud cost and
 cancellation timing. Keep the live paid generation test separate and obtain

@@ -2703,6 +2703,7 @@ model RunWake {
   leaseToken   String?   @map("lease_token") @db.Uuid
   leaseUntil   DateTime? @map("lease_until") @db.Timestamptz(6)
   failures     Int       @default(0)
+  repairAttempts Int     @default(0) @map("repair_attempts")
   publishedAt  DateTime? @map("published_at") @db.Timestamptz(6)
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   processingToken String? @map("processing_token") @db.Uuid
@@ -2761,6 +2762,7 @@ model RunRenderTask {
   taskArn        String?   @map("task_arn")
   reapAfter      DateTime  @map("reap_after") @db.Timestamptz(6)
   stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz(6)
+  nextReapAt     DateTime? @map("next_reap_at") @db.Timestamptz(6)
   reapedAt       DateTime? @map("reaped_at") @db.Timestamptz(6)
   stage          VideoRunStep @relation(fields: [workspaceId, runId, stageId], references: [workspaceId, runId, id], onDelete: Cascade, map: "run_render_tasks_stage_fk")
 

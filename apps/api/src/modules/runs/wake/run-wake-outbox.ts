@@ -50,7 +50,7 @@ function jobIdentity(job: RunJob): string {
 export async function relayRunWakes(
   db: Pick<Database, "$queryRaw" | "$executeRaw">,
   transport: Transport,
-  options: { take?: number; workspaceId?: string } = {},
+  options: { take?: number; workspaceId?: string; repair?: boolean } = {},
 ): Promise<{ sent: number; deferred: number; stale: number }> {
   const cap = z
     .int()
@@ -59,18 +59,26 @@ export async function relayRunWakes(
     .parse(options.take ?? 10);
   const tenant = options.workspaceId === undefined ? null : z.uuid().parse(options.workspaceId);
   const token = randomUUID();
+  // A separate low-frequency repair tick recovers expired or dead-lettered
+  // messages, without making every normal nudge wake a sleeping database.
+  const repair = options.repair === true;
   const rows = await db.$queryRaw<Claim[]>`
     WITH due AS (
       SELECT id FROM run_wakes
-      WHERE published_at IS NULL AND completed_at IS NULL AND available_at <= statement_timestamp()
+      WHERE completed_at IS NULL AND available_at <= statement_timestamp()
+        AND (published_at IS NULL OR (
+          ${repair} AND repair_attempts < 2
+          AND published_at <= statement_timestamp() - interval '1 hour'
+        ))
         AND (${tenant}::uuid IS NULL OR workspace_id = ${tenant}::uuid)
         AND (processing_until IS NULL OR processing_until <= statement_timestamp())
         AND (lease_until IS NULL OR lease_until <= statement_timestamp())
-      ORDER BY available_at, id
+      ORDER BY greatest(available_at, published_at), id
       LIMIT ${cap} FOR UPDATE SKIP LOCKED
     )
     UPDATE run_wakes AS wake
-    SET lease_token = ${token}::uuid,
+    SET repair_attempts = repair_attempts + CASE WHEN wake.published_at IS NULL THEN 0 ELSE 1 END,
+        published_at = NULL, lease_token = ${token}::uuid,
         lease_until = statement_timestamp() + make_interval(secs => ${leaseSeconds})
     FROM due WHERE wake.id = due.id
     RETURNING wake.id, wake.workspace_id AS "workspaceId", wake.failures

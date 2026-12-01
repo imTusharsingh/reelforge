@@ -71,6 +71,7 @@ async function finish(
     const count = await tx.$executeRaw`
     UPDATE run_wakes
        SET processing_token = NULL, processing_until = NULL,
+           repair_attempts = CASE WHEN ${delay}::integer IS NULL THEN repair_attempts ELSE 0 END,
            lease_token = NULL, lease_until = NULL,
            completed_at = CASE WHEN ${delay}::integer IS NULL THEN statement_timestamp() ELSE NULL END,
            available_at = CASE WHEN ${delay}::integer IS NULL THEN available_at

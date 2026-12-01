@@ -11,6 +11,7 @@
         "src/render-task/main.ts",
         "src/render-task/render-task-reaper.lambda.ts",
         "src/modules/runs/wake/run-wake-relay.cli.ts",
+        "src/modules/runs/wake/run-wake-relay.ts",
         "src/modules/runs/wake/run-wake-lambda.ts",
         "src/modules/usage-budget/legacy-text-import.cli.ts",
         "src/modules/usage-budget/text-attempt-ops.cli.ts",

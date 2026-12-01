@@ -39,7 +39,25 @@ flowchart LR
 - **FFmpeg and FFprobe** with a build that includes the `libx264` and `aac` encoders and the `subtitles` filter (libass). Install fonts that cover your caption languages.
 - **Python 3** with **aeneas 1.7.3.0** and **eSpeak** with voice data on `PATH` for local forced alignment. Set `ALIGNMENT_PYTHON_PATH` to the interpreter that has aeneas installed if it differs from `python3`. For a tested installation use a Python 3.10 venv, NumPy 1.26.4, setuptools 59.8.0 and the no-build-isolation recipe in the media runtime guide. The API and worker check the local media tools at startup. [Media runtime details](apps/api/src/modules/scene-media/MEDIA_PIPELINE.md)
 
-## Quick start
+## One-command local stack (Docker Compose)
+
+From the repository root with Docker running:
+
+```sh
+docker compose --env-file /dev/null up --build --wait
+```
+
+Open **http://localhost:3000** (or set `REELFURNACE_WEB_PORT` before starting).
+The stack starts private Postgres and Redis, applies migrations, then starts the
+API, worker and Studio. Only Studio is published, on loopback. No host `.env`
+is needed. Named volumes retain local database state, media and generated
+development keys. Publishing is dry-run, discovery and paid text are off, and
+no AI keys are loaded. Register a local test account.
+
+Stop with `docker compose --env-file /dev/null down`. This keeps test data.
+Only remove the volumes if you intentionally want to erase the local stack.
+
+## Quick start without Compose
 
 Run these steps from the repository root.
 

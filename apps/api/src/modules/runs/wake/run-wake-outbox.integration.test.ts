@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { runsFixture } from "../runs.fixture.js";
+import { consumeRunWake } from "./run-wake-consumer.js";
 import { nextRelayDue } from "./wake-nudge.js";
 import { recordRunWake, relayRunWakes, wakeMessage } from "./run-wake-outbox.js";
 
@@ -109,6 +110,45 @@ describe.skipIf(!process.env.DATABASE_URL)("Postgres run wake outbox", () => {
     }
     await expect(old).resolves.toEqual({ sent: 0, deferred: 0, stale: 1 });
   });
+  it("repairs a lost SQS delivery using the same pointer without stealing live work", async () => {
+    const t = await tenant();
+    const job = t.runs.job(t.context, t.run.id);
+    const options = { workspaceId: job.workspaceId };
+    const stale = new Date(Date.now() - 7_200_000);
+    const [lost, active, finished, fresh] = await Promise.all([
+      recordRunWake(t.db, job, "lost", stale),
+      recordRunWake(t.db, job, "active", stale),
+      recordRunWake(t.db, job, "finished", stale),
+      recordRunWake(t.db, job, "fresh", stale),
+    ]);
+    await t.db.runWake.updateMany({
+      where: { workspaceId: job.workspaceId },
+      data: { publishedAt: stale },
+    });
+    await t.db.runWake.updateMany({
+      where: { id: active },
+      data: { processingToken: randomUUID(), processingUntil: new Date(Date.now() + 60_000) },
+    });
+    await t.db.runWake.updateMany({ where: { id: finished }, data: { completedAt: stale } });
+    await t.db.runWake.updateMany({ where: { id: fresh }, data: { publishedAt: new Date() } });
+    const exhausted = await recordRunWake(t.db, job, "exhausted", stale);
+    await t.db
+      .$executeRaw`UPDATE run_wakes SET published_at = ${stale}, repair_attempts = 2 WHERE id = ${exhausted}::uuid`;
+    const send = vi.fn().mockResolvedValue(undefined);
+    expect(await relayRunWakes(t.db, { send }, options)).toMatchObject({ sent: 0 });
+    const attempts = await Promise.all([
+      relayRunWakes(t.db, { send }, { ...options, repair: true }),
+      relayRunWakes(t.db, { send }, { ...options, repair: true }),
+    ]);
+    expect(attempts.reduce((n, result) => n + result.sent, 0)).toBe(1);
+    const pointer = { v: 1, workspaceId: job.workspaceId, wakeId: lost };
+    expect(send).toHaveBeenCalledExactlyOnceWith(pointer);
+    const process = vi.fn().mockResolvedValue(null);
+    expect(await consumeRunWake(t.db, pointer, process)).toBe("done");
+    expect(await consumeRunWake(t.db, pointer, process)).toBe("ignored");
+    expect(process).toHaveBeenCalledOnce();
+  });
+
   it("sleeps until the first pending row can actually be claimed and does not wake an empty tenant", async () => {
     const t = await tenant();
     const job = t.runs.job(t.context, t.run.id);

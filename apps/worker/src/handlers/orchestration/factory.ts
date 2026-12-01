@@ -5,6 +5,7 @@ import { AppModule } from "@reelforge/api/app-module";
 export type OrchestrationRuntime = Readonly<{
   app: Awaited<ReturnType<typeof NestFactory.createApplicationContext>>;
   videoRuns?: VideoRunsConsumer;
+  recoverSettlements?: () => Promise<void>;
   close: () => Promise<void>;
 }>;
 
@@ -16,8 +17,15 @@ export async function createOrchestrationRuntime(
   try {
     const redisUrl = env.REDIS_URL?.trim();
     const videoRuns = redisUrl ? await createVideoRunsConsumer(app, redisUrl) : undefined;
+    const engine =
+      env.RUN_QUEUE_BACKEND === "outbox"
+        ? app.get<{ recover(options: { settlementsOnly: boolean }): Promise<void> }>(
+            "VIDEO_RUN_RUNTIME",
+          )
+        : undefined;
     return {
       app,
+      ...(engine && { recoverSettlements: () => engine.recover({ settlementsOnly: true }) }),
       ...(videoRuns ? { videoRuns } : {}),
       close: async (): Promise<void> => {
         try {
