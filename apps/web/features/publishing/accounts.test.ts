@@ -107,3 +107,54 @@ it("does not hide or report a disconnect when the mutation has not been confirme
   expect(host.textContent).toContain("Previous account action may still be pending");
   expect(host.textContent).not.toContain("Account disconnected.");
 });
+
+it.each([
+  {
+    studio: "DRY_RUN",
+    legacy: "DRY_RUN",
+    studioCopy: "Dry run only. Nothing will be uploaded.",
+    legacyCopy: "Dry run only",
+  },
+  {
+    studio: "UNAVAILABLE",
+    legacy: "LIVE",
+    studioCopy: "You can export Shorts. Live uploads from Studio are unavailable.",
+    legacyCopy: "Live upload configured",
+  },
+  {
+    studio: undefined,
+    legacy: undefined,
+    studioCopy: "You can export Shorts. Live uploads from Studio are unavailable.",
+    legacyCopy: "Mode not reported",
+  },
+])(
+  "separates a healthy connection, Studio mode and legacy mode ($legacy)",
+  async ({ studio, legacy, studioCopy, legacyCopy }) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string): Promise<Response> => {
+        if (url.endsWith("/social-accounts")) return Response.json(accounts);
+        if (url.endsWith("/publishing/platforms"))
+          return Response.json([
+            {
+              platform: "YOUTUBE",
+              connectable: true,
+              publishable: true,
+              reasonCode: null,
+              studioShortsMode: studio,
+              legacyUploadMode: legacy,
+            },
+          ]);
+        return Response.json([]);
+      }),
+    );
+    await mount();
+    expect(host.textContent).toContain("Fixture YouTube");
+    expect(host.textContent).toContain("HEALTHY");
+    expect(host.textContent).toContain("CONNECTED");
+    expect(host.textContent).toContain("Connection available");
+    expect(host.textContent).toContain(`Studio Shorts: ${studioCopy}`);
+    expect(host.textContent).toContain(`Legacy render uploads: ${legacyCopy}`);
+    expect(host.textContent).not.toContain("publishable");
+  },
+);

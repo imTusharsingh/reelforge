@@ -230,7 +230,7 @@ interface VideoGenPort {
 
 - Existing M04 StoragePort (local driver today; S3-compatible adapter added in T2 for hosting), content-addressed by checksum
 - Artifacts: refs, keyframes, clips, narration, music, captions, final, manifest
-- Drafts kept 14 days, finals and manifests kept forever
+- Drafts expire after 14 days. Final videos, their rendered covers, and manifests do not auto-expire. Older cover records stored as draft references retain their original expiry; this does not restore missing thumbnails.
 - Signed URLs for the web; no provider URLs stored
 
 #### Observability

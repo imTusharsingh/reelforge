@@ -5,6 +5,7 @@ import {
 import { api, type Workspace } from "../../lib/api";
 
 export type SetupAction = "create" | "queue";
+export type PendingSetup = { action: SetupAction; checkpointAction: SetupAction | undefined };
 
 export type Progress = {
   checkpointKey?: string;

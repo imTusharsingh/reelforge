@@ -33,12 +33,15 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   );
   await register(page);
   await accessible(page);
-  expect(await page.locator("form input,form select").count()).toBe(3);
+  expect(await page.locator("form input,form select").count()).toBe(4);
+  await page.getByLabel("Channel name").fill("ReelForge Testing");
   await page.getByLabel("Niche or topic").fill("Science explainers");
   await page.getByLabel("Audience", { exact: true }).fill("Curious adults");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Narrator voice").selectOption("Puck");
   await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByText("Channel name: ReelForge Testing", { exact: true })).toBeVisible();
+  await expect(page.getByText("Niche or topic: Science explainers", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Create channel and start first Short" }),
   ).toBeDisabled();
@@ -62,7 +65,7 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   await accessible(page);
   await page.getByLabel("Topic", { exact: true }).fill("Space exploration");
   await page.getByRole("button", { name: "Save new version" }).click();
-  await expect(page.getByText("Saved immutable Brief version 2.")).toBeVisible();
+  await expect(page.getByText("Channel brief saved.")).toBeVisible();
   await reviewAndSchedule(page, { workspaceId, channelId, runId }, accessible);
   await settings(page);
 });

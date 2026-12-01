@@ -21,7 +21,7 @@ export function AuthForm({
 }
 type AuthFormState = {
   mode: AuthMode;
-  setMode: (v: AuthMode) => void;
+  switchMode: (v: AuthMode) => void;
   email: string;
   setEmail: (v: string) => void;
   password: string;
@@ -32,7 +32,6 @@ type AuthFormState = {
   setVisible: (v: boolean) => void;
   busy: boolean;
   error: string;
-  setError: (v: string) => void;
   submit: (e: FormEvent<HTMLFormElement>) => Promise<void>;
 };
 function useAuthFormState({
@@ -68,9 +67,16 @@ function useAuthFormState({
     }
   };
 
+  const switchMode = (next: AuthMode): void => {
+    setMode(next);
+    setPassword("");
+    setVisible(false);
+    setError("");
+  };
+
   return {
     mode,
-    setMode,
+    switchMode,
     email,
     setEmail,
     password,
@@ -81,12 +87,11 @@ function useAuthFormState({
     setVisible,
     busy,
     error,
-    setError,
     submit,
   };
 }
 function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Element {
-  const { mode, setMode, setError, error, notice } = state;
+  const { mode, switchMode, error, notice } = state;
   const [reset, setReset] = useState(false);
   return (
     <main className="rf-auth-page rf-auth-page--split">
@@ -107,7 +112,10 @@ function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Elemen
             </p>
             {mode === "signin" && notice}
             {error && (
-              <Alert tone="danger" title="Unable to continue">
+              <Alert
+                tone="danger"
+                title={mode === "register" ? "Couldn’t create an account" : "Unable to sign in"}
+              >
                 {error}
               </Alert>
             )}
@@ -116,18 +124,22 @@ function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Elemen
               <button
                 type="button"
                 className="rf-text-button"
-                onClick={() => {
-                  setMode(mode === "signin" ? "register" : "signin");
-                  setError("");
-                }}
+                disabled={state.busy}
+                onClick={() => switchMode(mode === "signin" ? "register" : "signin")}
               >
                 {mode === "signin" ? "Create an account" : "I already have an account"}
               </button>
-              {mode === "signin" && (
-                <button type="button" className="rf-text-button" onClick={() => setReset(true)}>
-                  Forgot password?
-                </button>
-              )}
+              <button
+                type="button"
+                className="rf-text-button"
+                disabled={state.busy}
+                onClick={() => {
+                  switchMode("signin");
+                  setReset(true);
+                }}
+              >
+                Forgot password?
+              </button>
             </div>
           </>
         )}

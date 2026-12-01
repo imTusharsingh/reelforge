@@ -40,6 +40,7 @@ it("never sends a paid retry when create-only uncovers a saved queue attempt", a
 it("restores create-only success from the saved Brief even if no final checkpoint exists", async () => {
   const workspace = { id: workspaceId, name: "Science", role: "OWNER" as const };
   await render(createElement(Onboarding, { workspace }));
+  await change("#setup-channel-name", "ReelForge Testing");
   await change("#setup-niche", "Science");
   await change("#setup-audience", "Adults");
   await submit();
@@ -77,6 +78,7 @@ it("restores create-only success from the saved Brief even if no final checkpoin
 
 it("lets a new workspace save the channel without making a paid request", async () => {
   await render(createElement(Onboarding, {}));
+  await change("#setup-channel-name", "ReelForge Testing");
   await change("#setup-niche", "Science");
   await change("#setup-audience", "Adults");
   await submit();

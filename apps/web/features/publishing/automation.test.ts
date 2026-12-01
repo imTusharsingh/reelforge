@@ -248,7 +248,7 @@ it("retries only the read if the details refresh fails after reconciliation", as
   expect(button(reconcile)).toBeUndefined();
   expect(host.textContent).toContain("Publishing details unavailable");
   await act(async () => button(reloadDetails)!.click());
-  expect(host.textContent).toContain("WAITING");
+  expect(host.textContent).toContain("Waiting");
   expect(button(reconcile)).toBeUndefined();
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
 });
@@ -278,4 +278,33 @@ it("labels a queued native slot as simulation only before it completes", async (
   expect(getTitle()).toBe("Native Short");
   expect(host.textContent).toContain("Dry-run slot. This Short will not be uploaded or published.");
   expect(host.textContent).not.toContain("Private until");
+});
+
+it("calls completed native slots dry runs rather than scheduled YouTube uploads", async () => {
+  const simulation = {
+    ...slot,
+    status: "DRY_RUN",
+    scheduledPostId: null,
+    lastError: null,
+    package: {
+      source: "video_run",
+      videoChecksumSha256: "a".repeat(64),
+      title: "Offline simulation",
+      description: "This does not upload",
+      tags: [],
+      coverFrameTimestampMs: 0,
+      containsSyntheticMedia: true,
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url) => Response.json(String(url).endsWith(uuid) ? simulation : [simulation])),
+  );
+  await renderInWorkspace(createElement(AutomationCalendar));
+  expect(host.textContent).toContain("Studio Short · No upload");
+  expect(host.textContent).toContain("Dry run complete");
+  await navigateTo(uuid);
+  expect(host.textContent).toContain("Dry run complete");
+  expect(host.textContent).toContain("Nothing was uploaded or published.");
+  expect(host.textContent).not.toContain("Private until the scheduled slot.");
 });

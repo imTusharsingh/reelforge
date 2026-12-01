@@ -347,6 +347,8 @@ describe.skipIf(databaseUrl === undefined)("M27 persisted publishing behavior", 
       platform: "INSTAGRAM",
       connectable: false,
       publishable: false,
+      studioShortsMode: "UNAVAILABLE",
+      legacyUploadMode: "UNAVAILABLE",
       reasonCode: "INSTAGRAM_NOT_VERIFIED",
     });
   });

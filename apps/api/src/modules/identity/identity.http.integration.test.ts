@@ -57,6 +57,33 @@ describe.skipIf(databaseUrl === undefined)("C5 authenticated account HTTP routes
       .send({ currentPassword: "current-password-123", newPassword: "new-password-12345" })
       .expect(401);
   });
+  it("returns neutral signup guidance for an existing normalized email without changing its account", async () => {
+    const email = `${userId}@account-http.invalid`;
+    const duplicatePassword = "replacement-password-12345";
+    const client = request(app.getHttpServer() as never);
+    const failed = await client
+      .post("/api/v1/auth/register")
+      .send({ email: `  ${email.toUpperCase()}  `, password: duplicatePassword })
+      .expect(409);
+    expect(failed.headers["set-cookie"]).toBeUndefined();
+    expect(failed.body).toMatchObject({
+      code: "REGISTRATION_UNAVAILABLE",
+      message: "Try signing in, resetting your password, or using a different email address.",
+    });
+    expect(JSON.stringify(failed.body)).not.toContain(email);
+    expect(JSON.stringify(failed.body)).not.toMatch(/already|unique|constraint/i);
+    expect(await db?.user.count({ where: { email } })).toBe(1);
+    expect(await db?.session.count({ where: { userId } })).toBe(1);
+    await client
+      .post("/api/v1/auth/login")
+      .send({ email, password: duplicatePassword })
+      .expect(401);
+    await client
+      .post("/api/v1/auth/login")
+      .send({ email, password: "current-password-123" })
+      .expect(201);
+  });
+
   it("exposes only profile fields and rejects invalid or unknown body fields", async () => {
     const result = await request(app.getHttpServer() as never)
       .get("/api/v1/auth/me")

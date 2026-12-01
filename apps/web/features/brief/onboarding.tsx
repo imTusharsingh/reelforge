@@ -3,8 +3,6 @@ import { useEffect, useRef, useState, type FormEvent, type JSX } from "react";
 import {
   defaultBudgetPolicy,
   type BriefInput,
-  OnboardingInputSchema,
-  type OnboardingInput,
 } from "../../../../packages/contracts/src/channel-brief";
 import {
   AudienceFields,
@@ -29,10 +27,13 @@ import {
   SubmissionCheckpointError,
   type Progress,
   type SetupAction,
+  type PendingSetup,
 } from "./wizard-attempt";
 import { submitSetup } from "./wizard-submission";
-const audienceStep = OnboardingInputSchema.pick({ niche: true, audience: true, language: true });
-const cadenceStep = OnboardingInputSchema.pick({ voiceId: true, cadence: true });
+import { WizardInputSchema, channelNameLimit, type WizardInput } from "./wizard-input";
+
+const audienceStep = WizardInputSchema.omit({ voiceId: true, cadence: true });
+const cadenceStep = WizardInputSchema.pick({ voiceId: true, cadence: true });
 const normalizedLanguage = (language: string): string => language.trim().toLowerCase();
 
 export function Onboarding({
@@ -47,9 +48,10 @@ export function Onboarding({
 }
 type OnboardingState = {
   workspace: Workspace | undefined;
-  input: OnboardingInput;
-  setInput: (value: OnboardingInput) => void;
+  input: WizardInput;
+  setInput: (value: WizardInput) => void;
   busy: boolean;
+  pending: PendingSetup | undefined;
   error: string;
   languageError: string;
   queued: boolean;
@@ -62,8 +64,9 @@ type OnboardingState = {
   back: () => void;
   submit: (event: FormEvent) => Promise<void>;
 };
-function initialInput(): OnboardingInput {
+function initialInput(): WizardInput {
   return {
+    channelName: "",
     niche: "",
     audience: "",
     language: "English",
@@ -110,7 +113,7 @@ function useOnboardingState({
     setBudget,
   );
   const progress = useRef<Progress>({ key: "", ...(workspace ? { workspace } : {}) });
-  const { busy, error, queued, createdOnly, finish, setError } = useSetupSubmission(
+  const { busy, pending, error, queued, createdOnly, finish, setError } = useSetupSubmission(
     progress,
     budget,
     workspace?.id,
@@ -141,6 +144,7 @@ function useOnboardingState({
     attempted,
     createdOnly,
     busy,
+    pending,
     error,
     queued,
     progress,
@@ -155,16 +159,16 @@ function useSetupSubmission(
   scope: string | undefined,
   onComplete: ((workspace: Workspace) => void) | undefined,
   repair: (message: string) => void,
-): Pick<OnboardingState, "busy" | "error" | "queued" | "createdOnly"> &
+): Pick<OnboardingState, "busy" | "pending" | "error" | "queued" | "createdOnly"> &
   Pick<SubmitState, "finish" | "setError"> {
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<PendingSetup>();
   const inFlight = useRef(false);
   const { restoring, completed, setCompleted } = useRestoredSubmission(progress, scope);
   const [error, setError] = useState("");
-  const finish = async (input: OnboardingInput, queue: boolean): Promise<void> => {
+  const finish = async (input: WizardInput, queue: boolean): Promise<void> => {
     if (inFlight.current || restoring) return;
     inFlight.current = true;
-    setBusy(true);
+    setPending({ action: queue ? "queue" : "create", checkpointAction: progress.current.action });
     try {
       const workspace = await submitSetup(input, progress.current, budget, queue, scope);
       setCompleted(progress.current.action);
@@ -184,11 +188,12 @@ function useSetupSubmission(
       }
     } finally {
       inFlight.current = false;
-      setBusy(false);
+      setPending(undefined);
     }
   };
   return {
-    busy: busy || restoring,
+    busy: !!pending || restoring,
+    pending,
     error,
     queued: completed !== undefined,
     createdOnly: completed === "create",
@@ -227,16 +232,21 @@ function useRestoredSubmission(
 }
 function stepError(
   step: number,
-  { niche, audience, language, voiceId, cadence }: OnboardingInput,
+  { channelName, niche, audience, language, voiceId, cadence }: WizardInput,
   progress: Progress,
 ): { language: boolean; message: string } | undefined {
   const result =
     step === 0
-      ? audienceStep.safeParse({ niche, audience, language })
+      ? audienceStep.safeParse({ channelName, niche, audience, language })
       : cadenceStep.safeParse({ voiceId, cadence });
   if (!result.success) {
     if (result.error.issues.some((issue) => issue.path[0] === "language"))
       return { language: true, message: "Enter a narration language." };
+    if (result.error.issues.some((issue) => issue.path[0] === "channelName"))
+      return {
+        language: false,
+        message: `Enter a channel name (up to ${channelNameLimit} characters).`,
+      };
     return {
       language: false,
       message:
@@ -288,6 +298,7 @@ function OnboardingForm({
   input,
   setInput,
   busy,
+  pending,
   languageError,
   budget,
   setBudget,
@@ -316,6 +327,8 @@ function OnboardingForm({
             setInput={setInput}
             languageError={languageError}
             attempted={attempted}
+            namesNewWorkspace={!workspace && !progress.current.workspaceId}
+            channelCreated={!!progress.current.channelId}
           />
         )}
         {step === 1 && <CadenceFields input={input} setInput={setInput} />}
@@ -329,7 +342,7 @@ function OnboardingForm({
         />
       )}
       <WizardActions
-        {...{ step, busy, editingLocked, progress, back }}
+        {...{ step, busy, pending, editingLocked, progress, back }}
         canQueue={retrying || canQueue}
       />
     </form>
@@ -340,7 +353,7 @@ type SubmitState = Pick<
   OnboardingState,
   "input" | "step" | "progress" | "budget" | "busy" | "queued"
 > & {
-  finish: (input: OnboardingInput, queue: boolean) => Promise<void>;
+  finish: (input: WizardInput, queue: boolean) => Promise<void>;
   setStep: (value: number) => void;
   setLanguageError: (value: string) => void;
   setError: (value: string) => void;
@@ -374,7 +387,7 @@ function wizardSubmit({
       }
       return;
     }
-    const validated = OnboardingInputSchema.safeParse(input);
+    const validated = WizardInputSchema.safeParse(input);
     if (!validated.success) {
       setError(validated.error.issues.map((issue) => issue.message).join(" "));
       return;

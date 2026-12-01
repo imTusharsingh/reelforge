@@ -100,11 +100,22 @@ describe("authentication and Channel Brief setup", () => {
     await click("Create an account");
     expect(container.textContent).not.toContain("Sign-in notice");
     await fill("display-name", "Creator");
+    expect(container.querySelector<HTMLInputElement>("#password")!.value).toBe("");
+    await fill("password", "long-password-2026");
     await submit();
     expect(register).toHaveBeenCalledOnce();
-    register.mockRejectedValue(new ApiError(409, "Already registered"));
+    const signupGuidance =
+      "Try signing in, resetting your password, or using a different email address.";
+    register.mockRejectedValue(new ApiError(409, signupGuidance, "REGISTRATION_UNAVAILABLE"));
     await submit();
-    expect(container.textContent).toContain("Already registered");
+    expect(container.textContent).toContain("Couldn’t create an account");
+    expect(container.textContent).toContain(signupGuidance);
+    await click("Forgot password?");
+    expect(container.querySelector("h1")?.textContent).toBe("Reset password");
+    await click("Back to sign in");
+    expect(container.querySelector("h1")?.textContent).toBe("Welcome back.");
+    await click("Create an account");
+    await fill("password", "long-password-2026");
     register.mockRejectedValue(new Error("unsafe"));
     await submit();
     expect(container.textContent).toContain("Something went wrong");
@@ -120,6 +131,7 @@ describe("authentication and Channel Brief setup", () => {
     await fill("password", "long-password-2026");
     await submit();
     expect([...container.querySelectorAll("form input,form select")].map((el) => el.id)).toEqual([
+      "setup-channel-name",
       "setup-niche",
       "setup-audience",
       "setup-language",
@@ -185,6 +197,7 @@ describe("authentication and Channel Brief setup", () => {
     await click("Switch workspace");
     await click("Set up a new channel");
     expect([...container.querySelectorAll("form input,form select")].map((el) => el.id)).toEqual([
+      "setup-channel-name",
       "setup-niche",
       "setup-audience",
       "setup-language",

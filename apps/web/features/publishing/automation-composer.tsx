@@ -8,6 +8,7 @@ import { PageHeading } from "../../components/ui/page-heading";
 import { Alert, Button, Card, Field, TextAreaField } from "../../components/ui/primitives";
 import { EmptyState, Skeleton } from "../../components/ui/studio";
 import { useAutomationSlot } from "./use-automation-slot";
+import { stateLabel } from "../timeline/view-model";
 export function PublishingComposer(): JSX.Element {
   const id = useSearchParams().get("autoSlot");
   return id ? (
@@ -106,7 +107,8 @@ function PackagedMetadata({ slot }: { slot: AutoSlotView }): JSX.Element {
   return (
     <Card>
       <p>
-        {slot.status} · {slot.timezone} · {slot.scheduledAt}
+        {slot.status === "DRY_RUN" ? "Dry run complete" : stateLabel(slot.status)} · {slot.timezone}{" "}
+        · {slot.scheduledAt}
       </p>
       <Field id="packaged-title" label="Packaged title" readOnly value={slot.package.title} />
       <TextAreaField

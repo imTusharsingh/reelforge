@@ -84,7 +84,7 @@ function useEditorState({ workspaceId, channelId, editable }: EditorScope): Edit
       );
       accept(value);
       setVersion(saved.version);
-      setMessage(`Saved immutable Brief version ${saved.version}.`);
+      setMessage("Channel brief saved.");
     } catch {
       setError(
         "Brief was not saved. Check the fields and reload if another editor saved a version.",
@@ -156,7 +156,7 @@ function EditorView({
   return (
     <Panel>
       <h2>Channel Brief</h2>
-      <p>Version {version}. Edits create a new immutable version.</p>
+      <p>Version {version}. Saving keeps a copy of the previous version.</p>
       {error && (
         <Alert tone="danger" title="Brief needs attention">
           {error}

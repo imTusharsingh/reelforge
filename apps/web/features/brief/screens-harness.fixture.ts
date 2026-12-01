@@ -42,6 +42,7 @@ export async function submit(selector = "form"): Promise<void> {
   );
 }
 export async function submitOnboardingConfirm(): Promise<void> {
+  await change("#setup-channel-name", "ReelForge Testing");
   await change("#setup-niche", "Science");
   await change("#setup-audience", "Adults");
   for (let step = 0; step < 3; step++) await submit();

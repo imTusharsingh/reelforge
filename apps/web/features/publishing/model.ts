@@ -9,6 +9,8 @@ export type PlatformAvailability = {
   platform: Platform;
   connectable: boolean;
   publishable: boolean;
+  studioShortsMode: "DRY_RUN" | "UNAVAILABLE" | null;
+  legacyUploadMode: "LIVE" | "DRY_RUN" | "UNAVAILABLE" | null;
   reasonCode: string | null;
 };
 export type SocialAccount = {
@@ -128,6 +130,14 @@ export function parsePlatforms(value: unknown): PlatformAvailability[] {
       platform: platform(row.platform),
       connectable: boolean(row.connectable),
       publishable: boolean(row.publishable),
+      studioShortsMode:
+        row.studioShortsMode === undefined
+          ? null
+          : oneOf(row.studioShortsMode, ["DRY_RUN", "UNAVAILABLE"] as const),
+      legacyUploadMode:
+        row.legacyUploadMode === undefined
+          ? null
+          : oneOf(row.legacyUploadMode, ["LIVE", "DRY_RUN", "UNAVAILABLE"] as const),
       reasonCode: nullableText(row.reasonCode),
     };
   });

@@ -269,9 +269,7 @@ function RunTile({
         <div className="rf-run-caption">
           <strong data-tour-anchor={inbox ? "review-item" : undefined}>{title}</strong>
           <span className="rf-cluster">
-            <Badge tone={runBadgeTone(run)}>
-              {run.pauseReason === "PUBLISH_DRY_RUN" ? "Dry run" : runStateLabel(run)}
-            </Badge>
+            <Badge tone={runBadgeTone(run)}>{runStateLabel(run)}</Badge>
             <span>
               {detail?.envelope
                 ? dollars(detail.envelope.spentMinor)

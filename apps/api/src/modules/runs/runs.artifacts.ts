@@ -5,7 +5,7 @@ import {
   readMediaBody,
   type MediaResponseOptions,
 } from "../asset/content-delivery.js";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   ForbiddenException,
   Inject,
@@ -23,11 +23,15 @@ import {
   type Step,
 } from "./runs.types.js";
 import { verifyLargeLegacyArtifact, type VerifiedArtifactFile } from "./legacy-artifact.js";
+import { runArtifactSigningKey } from "./run-artifact-signing.js";
 import { RunsStore } from "./runs.store.js";
+
+const signedLinkTtlMs = 5 * 60_000;
+const replicaClockSkewMs = 5_000;
 
 @Injectable()
 export class RunsArtifacts {
-  private readonly signingKey = randomBytes(32);
+  private readonly signingKey = runArtifactSigningKey();
   public constructor(
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     private readonly store: RunsStore,
@@ -38,11 +42,29 @@ export class RunsArtifacts {
     body: Buffer,
     contentType: string,
   ): Promise<Artifact> {
+    return this.storeArtifact(
+      context,
+      kind,
+      body,
+      contentType,
+      kind === "final" || kind === "manifest",
+    );
+  }
+  public async putCover(context: Context, body: Buffer): Promise<Artifact> {
+    // Keep the persisted descriptor readable by older API replicas during rollout.
+    return this.storeArtifact(context, "refs", body, "image/jpeg", true);
+  }
+  private async storeArtifact(
+    context: Context,
+    kind: Artifact["kind"],
+    body: Buffer,
+    contentType: string,
+    permanent: boolean,
+  ): Promise<Artifact> {
     if (body.byteLength > maxDeliveryBytes)
       throw new PayloadTooLargeException("Run artifact exceeds 128 MiB");
     const checksumSha256 = createHash("sha256").update(body).digest("hex");
     // Distinct retention namespaces prevent draft cleanup deleting a final with identical bytes.
-    const permanent = kind === "final" || kind === "manifest";
     const expiresAt = permanent ? null : new Date(Date.now() + 14 * 86400000).toISOString();
     const objectKey = `runs/${permanent ? "permanent" : `draft/${Date.parse(expiresAt!)}`}/${checksumSha256}`;
     const artifact = ArtifactSchema.parse({
@@ -87,7 +109,7 @@ export class RunsArtifacts {
     await this.storage.deleteObject({ workspaceId: context.workspaceId, objectKey });
   }
   public sign(context: Context, runId: string, stepId: string, artifact: Artifact): string {
-    const expires = Date.now() + 5 * 60000;
+    const expires = Date.now() + signedLinkTtlMs;
     const path = `/api/v1/runs/${runId}/artifacts/${stepId}/${artifact.checksumSha256}`;
     const signature = this.mac(`${context.workspaceId}:${path}:${expires}`);
     return `${path}?workspaceId=${context.workspaceId}&expires=${expires}&signature=${signature}`;
@@ -109,10 +131,11 @@ export class RunsArtifacts {
   }> {
     const path = `/api/v1/runs/${runId}/artifacts/${stepId}/${checksum}`;
     const expected = this.mac(`${context.workspaceId}:${path}:${expires}`);
+    const now = Date.now();
     if (
       !Number.isSafeInteger(expires) ||
-      expires < Date.now() ||
-      expires > Date.now() + 5 * 60000 ||
+      expires < now ||
+      expires > now + signedLinkTtlMs + replicaClockSkewMs ||
       signature.length !== expected.length ||
       !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
     )

@@ -22,8 +22,8 @@ function Schedule({ workspaceId }: { workspaceId: string }): JSX.Element {
   return (
     <section className="rf-stack">
       <PageHeading label="03 / Delivery" title="Publishing schedule" tourAnchor="schedule">
-        Approved Shorts fill the next available channel slot. YouTube keeps them private until the
-        scheduled time.
+        Review reserved slots and delivery status. Studio Shorts can use dry-run slots only. Legacy
+        renders with live uploads enabled stay private on YouTube until the scheduled time.
       </PageHeading>
       {error && (
         <Alert
@@ -88,7 +88,7 @@ function ScheduleSlot({ slot }: { slot: AutoSlotView }): JSX.Element {
         <h2>
           <StudioLink href={`/publishing/new?autoSlot=${slot.id}`}>{slot.package.title}</StudioLink>
         </h2>
-        <p>YouTube Shorts</p>
+        <p>{"source" in slot.package ? "Studio Short · No upload" : "YouTube Shorts"}</p>
         {slot.lastError && (
           <p>
             {slot.lastError === "RECONNECT_YOUTUBE"
@@ -98,7 +98,7 @@ function ScheduleSlot({ slot }: { slot: AutoSlotView }): JSX.Element {
         )}
       </div>
       <Badge tone={slot.lastError ? "warning" : "neutral"}>
-        {slot.status === "DRY_RUN" ? "Dry run" : stateLabel(slot.status)}
+        {slot.status === "DRY_RUN" ? "Dry run complete" : stateLabel(slot.status)}
       </Badge>
     </Card>
   );

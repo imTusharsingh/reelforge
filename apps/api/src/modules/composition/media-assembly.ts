@@ -180,7 +180,7 @@ export class MediaAssembly {
   ): Promise<Artifact[]> {
     return Promise.all([
       this.access.artifacts.put(context, "final", rendered.video, "video/mp4"),
-      this.access.artifacts.put(context, "refs", rendered.cover, "image/jpeg"),
+      this.access.artifacts.putCover(context, rendered.cover),
       this.access.artifacts.put(
         context,
         "captions",

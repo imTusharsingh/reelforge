@@ -1,15 +1,13 @@
-import {
-  defaultBrief,
-  type BriefInput,
-  type OnboardingInput,
-} from "../../../../packages/contracts/src/channel-brief";
+import { defaultBrief, type BriefInput } from "../../../../packages/contracts/src/channel-brief";
 import { ensureCsrfToken } from "../../lib/csrf";
 import { api, type Workspace } from "../../lib/api";
 import { BriefClient, UnsupportedNarrationLanguageError } from "./client";
 import { submissionCheckpoint, SubmissionCheckpointError, type Progress } from "./wizard-attempt";
 
+import type { WizardInput } from "./wizard-input";
+
 export async function submitSetup(
-  input: OnboardingInput,
+  { channelName, ...input }: WizardInput,
   progress: Progress,
   budgetPolicy: BriefInput["budgetPolicy"],
   queue: boolean,
@@ -27,7 +25,7 @@ export async function submitSetup(
   progress.action = action;
   checkpoint();
   if (!progress.workspace) {
-    progress.workspaceId ??= (await api.createWorkspace(input.niche)).id;
+    progress.workspaceId ??= (await api.createWorkspace(channelName)).id;
     checkpoint();
     const authorized = (await api.listWorkspaces()).find(
       (item) => item.id === progress.workspaceId,
@@ -37,7 +35,7 @@ export async function submitSetup(
   }
   if (progress.completed) return progress.workspace;
   const client = new BriefClient(progress.workspace.id);
-  progress.channelId ??= await client.createChannel(input.niche);
+  progress.channelId ??= await client.createChannel(channelName);
   checkpoint();
   if (!progress.brief || progress.needsLanguageRepair) {
     progress.brief = await client.save(progress.channelId, {

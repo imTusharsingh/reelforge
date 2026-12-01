@@ -20,7 +20,7 @@ vi.mock("../../components/studio-link", () => ({
   StudioLink: (props: object): ReactNode => createElement("a", props),
 }));
 describe("V7 mounted screens", () => {
-  it("queues a Short with five inputs and reuses saved objects when run-create fails", async () => {
+  it("queues a Short with a named channel and reuses saved objects when run-create fails", async () => {
     const completed = vi.fn();
     stub.failRun = true;
     await render(
@@ -29,7 +29,8 @@ describe("V7 mounted screens", () => {
         onComplete: completed,
       }),
     );
-    expect(container.querySelectorAll("input,select")).toHaveLength(3);
+    expect(container.querySelectorAll("input,select")).toHaveLength(4);
+    await change("#setup-channel-name", "ReelForge Testing");
     await change("#setup-niche", "Science");
     await change("#setup-audience", "Adults");
     await change("#setup-language", "Hindi");
@@ -128,6 +129,7 @@ describe("V7 mounted screens", () => {
         onComplete: completed,
       }),
     );
+    await change("#setup-channel-name", "ReelForge Testing");
     await change("#setup-niche", "Science");
     await change("#setup-audience", "Adults");
     await change("#setup-language", "Klingon");
@@ -169,6 +171,7 @@ describe("V7 mounted screens", () => {
     await render(createElement(Onboarding));
     await submit();
     expect(container.querySelector("#setup-audience")?.getAttribute("aria-invalid")).toBe("true");
+    await change("#setup-channel-name", "ReelForge Testing");
     await change("#setup-niche", "Science");
     await change("#setup-audience", "Adults");
     await submit();
@@ -212,6 +215,7 @@ describe("V7 mounted screens", () => {
   });
   it("checks the audience step before advancing or writing setup data", async () => {
     await render(createElement(Onboarding));
+    await change("#setup-channel-name", "ReelForge Testing");
     await change("#setup-niche", "Science");
     await change("#setup-audience", "Adults");
     await change("#setup-language", "   ");
@@ -336,7 +340,7 @@ describe("V7 mounted screens", () => {
     expect(container.querySelector<HTMLTextAreaElement>("#palette")!.value).toBe("red\n");
     await change("#palette", "red\nblue");
     await submit();
-    expect(container.textContent).toContain("Saved immutable Brief version 2");
+    expect(container.textContent).toContain("Channel brief saved.");
     expect(stub.versions).toHaveLength(2);
     expect(stub.versions[1]).toEqual(brief);
     expect(stub.versions[0]).toMatchObject({

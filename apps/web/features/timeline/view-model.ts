@@ -119,6 +119,7 @@ export function dollars(minor: number): string {
 }
 
 export function runStateLabel(run: RunSummary): string {
+  if (run.pauseReason === "PUBLISH_DRY_RUN") return "Dry run";
   if (run.pauseReason === "PUBLISHING_PACKAGE_INVALID") return "Publishing blocked";
   return run.state === "SCHEDULED" && run.publishingSlotReserved === false
     ? "Approved · awaiting slot"

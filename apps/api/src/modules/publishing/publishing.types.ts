@@ -74,7 +74,10 @@ export type PublishedPostExport = PublishedPostRecord;
 export type PublishingPlatformView = Readonly<{
   platform: SocialPlatform;
   connectable: boolean;
+  /** Whether the legacy live transport is configured, regardless of the active mode. */
   publishable: boolean;
+  studioShortsMode: "DRY_RUN" | "UNAVAILABLE";
+  legacyUploadMode: "LIVE" | "DRY_RUN" | "UNAVAILABLE";
   reasonCode:
     | "PLATFORM_NOT_CONFIGURED"
     | "PUBLISHING_NOT_CONFIGURED"

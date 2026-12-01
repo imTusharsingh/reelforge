@@ -110,6 +110,12 @@ The API and worker use only the current workspace’s saved AI provider keys, in
 
 **Upgrade from environment-based credentials:** Pause incoming generation (including scheduled discovery) while keeping the old workers and credentials available to finish existing runs and settle already submitted jobs. Check that none are waiting on a provider or on manual reconciliation before replacing the workers. Do not move an unresolved job to a different provider account or retry it as a new job. Keep `PROVIDER_KEY_ENCRYPTION_KEY` stable between deploys. Runs queued after the upgrade pin encrypted credential versions. Replacing or removing a key in Settings changes future runs without changing those versions. Let pre-upgrade runs settle before rotating their credentials. Do not revoke an original key at the provider until accepted jobs using it have been reconciled. Once the old workers are drained, deploy the API and worker together, and let workspace owners add their own keys before starting new paid work.
 
+### Staging and production
+
+- Set `NODE_ENV=production` for the API and worker, and `STORAGE_LOCAL_ROOT` to an absolute path on the same persistent volume in both processes. Database health checks don't verify this mount or prove a worker is consuming jobs. Verify a real queue-to-download smoke test and rehearse a restore of PostgreSQL **and** the media volume.
+- Set the same `RUN_ARTIFACT_SIGNING_KEY` on every API and worker instance. Use a dedicated random 32-byte key encoded as unpadded base64url and store it in your secret manager. Keep it stable across releases; replacing it invalidates outstanding signed download URLs, which normally last five minutes. Local development can omit it if cross-process links are not needed.
+- Use UTC for the API, worker, and PostgreSQL session timezone. Set the HTTPS browser origin for OAuth and request-origin checks, then verify account email and a test alert from staging before inviting users. Keep YouTube in dry-run until live publication has been validated separately.
+
 ## Generation costs and discovery
 
 The media pipeline enforces a 30–45 second target. Example primary-route estimates for 30 and 45 seconds are $3.05 and $4.13 respectively, with base budgets around $3.62 and $4.93 including receipt headroom. Shot count, routing and reshoots change the total. New Briefs start at 45 seconds with a $5 target and $5.50 hard cap. Workspace and Brief daily/monthly limits both apply.

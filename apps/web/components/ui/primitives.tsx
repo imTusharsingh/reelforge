@@ -14,12 +14,14 @@ type ButtonTone = "primary" | "secondary" | "ghost" | "danger";
 type ButtonProps = ComponentPropsWithRef<"button"> & {
   tone?: ButtonTone;
   loading?: boolean;
+  loadingLabel?: string;
   children: ReactNode;
 };
 
 export function Button({
   tone = "primary",
   loading = false,
+  loadingLabel = "Working…",
   disabled,
   children,
   className = "",
@@ -34,7 +36,7 @@ export function Button({
       disabled={disabled || loading}
       aria-busy={loading || undefined}
     >
-      {loading ? "Working…" : children}
+      {loading ? loadingLabel : children}
     </button>
   );
 }

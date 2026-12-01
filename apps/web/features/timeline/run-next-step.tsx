@@ -137,7 +137,9 @@ function RunPhases({ detail }: { detail: TimelineDetail }): JSX.Element {
           <li key={label} aria-current={index === active ? "step" : undefined}>
             <Badge tone={complete ? "success" : index === active ? "info" : "neutral"}>
               {complete ? "✓ " : `${index + 1}. `}
-              {label}
+              {label === "Publish" && detail.run.pauseReason === "PUBLISH_DRY_RUN"
+                ? "Simulate upload"
+                : label}
             </Badge>
           </li>
         );

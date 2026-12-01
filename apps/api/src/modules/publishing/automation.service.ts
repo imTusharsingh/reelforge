@@ -21,6 +21,7 @@ import {
   VideoRunPublishingSource,
 } from "./video-run-publishing-source.js";
 import { AutomationSlots, type AutoSlot } from "./automation-slots.js";
+import { studioDryRunEnabled } from "./publishing-mode.js";
 
 @Injectable()
 export class PublishingAutomation {
@@ -48,7 +49,7 @@ export class PublishingAutomation {
       orderBy: { attempt: "desc" },
     });
     if (!step) {
-      if (!this.native || !publishingDryRun())
+      if (!this.native || !studioDryRunEnabled())
         throw new ConflictException({
           code: "VIDEO_RUN_LIVE_PUBLISHING_UNAVAILABLE",
           message:
@@ -141,7 +142,7 @@ export class PublishingAutomation {
       slot = prepared.slot;
       if (prepared.nativeRevision !== undefined) {
         if (
-          publishingDryRun() &&
+          studioDryRunEnabled() &&
           !slot.scheduledPostId &&
           ["QUEUED", "WAITING"].includes(slot.status)
         )
@@ -300,7 +301,7 @@ export class PublishingAutomation {
       for await (const id of scheduledPublishingRuns(
         this.runs.scoped(context),
         now,
-        publishingDryRun(),
+        studioDryRunEnabled(),
       ))
         await this.dispatch(context, id).catch((error: unknown) => {
           console.warn(
@@ -314,8 +315,4 @@ export class PublishingAutomation {
   private editor(context: Context): void {
     if (context.role === "VIEWER") throw new ForbiddenException("Editor required");
   }
-}
-
-function publishingDryRun(): boolean {
-  return process.env.PUBLISH_DRY_RUN?.trim().toLowerCase() === "true";
 }

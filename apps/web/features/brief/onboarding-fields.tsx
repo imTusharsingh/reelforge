@@ -1,17 +1,36 @@
 import { BudgetFields } from "./fields";
 import { useEffect, useRef, type JSX } from "react";
-import type { OnboardingInput, BriefInput } from "../../../../packages/contracts/src/channel-brief";
-import type { Progress } from "./wizard-attempt";
+import type { BriefInput } from "../../../../packages/contracts/src/channel-brief";
+import type { PendingSetup, Progress } from "./wizard-attempt";
+import { channelNameLimit, type WizardInput } from "./wizard-input";
 import { Button, Field, SelectField } from "../../components/ui/primitives";
-type Fields = { input: OnboardingInput; setInput: (value: OnboardingInput) => void };
+type Fields = { input: WizardInput; setInput: (value: WizardInput) => void };
 export function AudienceFields({
   input,
   setInput,
   languageError,
   attempted,
-}: Fields & { languageError: string; attempted: boolean }): JSX.Element {
+  namesNewWorkspace,
+  channelCreated,
+}: Fields & {
+  languageError: string;
+  attempted: boolean;
+  namesNewWorkspace: boolean;
+  channelCreated: boolean;
+}): JSX.Element {
   return (
     <>
+      <Field
+        id="setup-channel-name"
+        label="Channel name"
+        {...(namesNewWorkspace && { hint: "This also names your new workspace." })}
+        error={attempted && !input.channelName.trim() ? "Enter a channel name." : ""}
+        maxLength={channelNameLimit}
+        readOnly={channelCreated}
+        required
+        value={input.channelName}
+        onChange={(e) => setInput({ ...input, channelName: e.target.value })}
+      />
       <Field
         id="setup-niche"
         error={attempted && !input.niche.trim() ? "Enter a niche." : ""}
@@ -118,6 +137,7 @@ export function WizardProgress({ step }: { step: number }): JSX.Element {
 export function WizardActions({
   step,
   busy,
+  pending,
   editingLocked,
   canQueue,
   progress,
@@ -125,11 +145,13 @@ export function WizardActions({
 }: {
   step: number;
   busy: boolean;
+  pending: PendingSetup | undefined;
   back: () => void;
   progress: { current: Pick<Progress, "action" | "brief" | "needsLanguageRepair"> };
   editingLocked: boolean;
   canQueue: boolean;
 }): JSX.Element {
+  const action = pending ? pending.checkpointAction : progress.current.action;
   return (
     <div className="rf-actions">
       {step > 0 && !editingLocked && (
@@ -137,24 +159,30 @@ export function WizardActions({
           Back
         </Button>
       )}
-      {step === 2 && progress.current.action !== "queue" && (
-        <Button type="submit" loading={busy}>
+      {step === 2 && action !== "queue" && (
+        <Button
+          type="submit"
+          disabled={busy}
+          loading={pending?.action === "create"}
+          loadingLabel="Creating channel…"
+        >
           Create channel
         </Button>
       )}
-      {(step < 2 || progress.current.action !== "create") && (
+      {(step < 2 || action !== "create") && (
         <Button
           type="submit"
           value="queue"
-          disabled={step === 2 && !canQueue}
+          disabled={busy || (step === 2 && !canQueue)}
           tone={step === 2 ? "secondary" : "primary"}
-          loading={busy}
+          loading={pending?.action === "queue"}
+          loadingLabel="Starting first Short…"
         >
           {step < 2
             ? "Continue"
             : progress.current.needsLanguageRepair
               ? "Save corrected Brief and start first Short"
-              : progress.current.action === "queue" && progress.current.brief
+              : action === "queue" && progress.current.brief
                 ? "Retry first Short"
                 : "Create channel and start first Short"}
         </Button>
@@ -168,15 +196,21 @@ export function ConfirmationFields({
   budget,
   setBudget,
 }: {
-  input: OnboardingInput;
+  input: WizardInput;
   budget: BriefInput["budgetPolicy"];
   setBudget: (policy: BriefInput["budgetPolicy"]) => void;
 }): JSX.Element {
   return (
     <>
       <p>
-        {input.niche} · {input.audience} · {input.language} · {input.voiceId} ·{" "}
-        {input.cadence.localTime} ({input.cadence.timezone})
+        <strong>Channel name:</strong> {input.channelName}
+      </p>
+      <p>
+        <strong>Niche or topic:</strong> {input.niche}
+      </p>
+      <p>
+        {input.audience} · {input.language} · {input.voiceId} · {input.cadence.localTime} (
+        {input.cadence.timezone})
       </p>
       <p>
         A typical 45-second Short is estimated at $4.13, with about $4.93 needed for the base

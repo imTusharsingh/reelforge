@@ -304,6 +304,8 @@ describe.skipIf(
     await t.engine.process(t.runs.job(t.context, t.run.id));
     await t.engine.process(t.runs.job(t.context, t.run.id));
     const original = await assembly.artifacts(t.context, t.run);
+    const cover = original.find((artifact) => artifact.contentType === "image/jpeg");
+    expect(cover).toMatchObject({ kind: "refs", expiresAt: null });
     const read = async (
       artifacts: Artifact[],
     ): Promise<ReturnType<typeof AssemblyManifestSchema.parse>> => {

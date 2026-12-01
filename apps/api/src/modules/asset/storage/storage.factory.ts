@@ -1,5 +1,5 @@
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { LocalFilesystemStorageAdapter } from "./local-storage.adapter.js";
 import type { StoragePort } from "./storage.port.js";
 
@@ -13,6 +13,8 @@ export function createStorageAdapter(env: NodeJS.ProcessEnv = process.env): Stor
   const driver = (env.STORAGE_DRIVER ?? "local").trim().toLowerCase();
   if (driver === "local") {
     const configuredRoot = env.STORAGE_LOCAL_ROOT?.trim();
+    if (env.NODE_ENV === "production" && (!configuredRoot || !isAbsolute(configuredRoot)))
+      throw new Error("STORAGE_LOCAL_ROOT must be an absolute path in production");
     return new LocalFilesystemStorageAdapter(
       configuredRoot && configuredRoot.length > 0
         ? configuredRoot

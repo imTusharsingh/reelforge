@@ -291,11 +291,9 @@ function RunHeading({ detail, review }: { detail: TimelineDetail; review: boolea
         title={review ? "Review Short" : title}
         actions={
           <Badge tone="info">
-            {detail.run.pauseReason === "PUBLISH_DRY_RUN"
-              ? "Dry run"
-              : detail.run.pauseReason?.startsWith("RECONCILE_REQUIRED")
-                ? "Awaiting reconciliation"
-                : runStateLabel(detail.run)}
+            {detail.run.pauseReason?.startsWith("RECONCILE_REQUIRED")
+              ? "Awaiting reconciliation"
+              : runStateLabel(detail.run)}
           </Badge>
         }
       >

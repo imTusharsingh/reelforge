@@ -13,6 +13,8 @@ export function ProgressStream({
   connection: string;
 }): JSX.Element {
   const completed = completedStages(detail);
+  const simulated = detail.run.pauseReason === "PUBLISH_DRY_RUN";
+  const active = simulated && detail.run.state === "LEARNING" ? "PUBLISHED" : detail.run.state;
   return (
     <Card>
       <div className="rf-toolbar">
@@ -25,13 +27,12 @@ export function ProgressStream({
         {VideoRunStateSchema.options
           .filter(
             (state) =>
-              state === detail.run.state ||
-              !["FAILED", "CANCELED", "PAUSED_BUDGET", "NEEDS_HUMAN"].includes(state),
+              state === active ||
+              (!["FAILED", "CANCELED", "PAUSED_BUDGET", "NEEDS_HUMAN"].includes(state) &&
+                !(simulated && state === "LEARNING")),
           )
           .map((state) => {
-            const current = detail.run.state === state;
-            const simulated =
-              current && state === "PUBLISHED" && detail.run.pauseReason === "PUBLISH_DRY_RUN";
+            const current = active === state;
             const renderPaused =
               current && (state === "ASSEMBLING" || state === "CRITIC") && detail.run.pauseReason;
             const label = renderPaused
@@ -44,7 +45,7 @@ export function ProgressStream({
             return (
               <li key={state} aria-current={current ? "step" : undefined}>
                 {!current && completed.has(state) && "✓ "}
-                {simulated ? "Publish simulated (dry run)" : label}
+                {simulated && state === "PUBLISHED" ? "Publish simulated (dry run)" : label}
               </li>
             );
           })}

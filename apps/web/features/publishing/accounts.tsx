@@ -4,7 +4,7 @@ import { useEffect, useState, type JSX } from "react";
 import { useActiveWorkspace } from "../../components/studio-workspace-context";
 import { useNotify } from "../../components/ui/notifications";
 import { Alert, Badge, Button, Field, Panel, SelectField } from "../../components/ui/primitives";
-import { isEditableRole } from "./model";
+import { isEditableRole, type PlatformAvailability } from "./model";
 import { usePublishingClient } from "./session";
 import { useAccountLists } from "./use-account-lists";
 
@@ -127,7 +127,7 @@ export function Accounts(): JSX.Element {
     <section className="rf-stack">
       <header className="rf-page-heading">
         <h2>YouTube connection</h2>
-        <p>Connect a YouTube account to publish approved Shorts.</p>
+        <p>Link a YouTube channel. A healthy connection does not enable live Studio publishing.</p>
       </header>
       {!editable && (
         <Alert tone="warning" title="Read-only">
@@ -173,16 +173,7 @@ export function Accounts(): JSX.Element {
         ) : (
           <ul>
             {available.map((item) => (
-              <li key={item.platform}>
-                <strong>{item.platform}</strong>{" "}
-                <Badge tone={item.connectable ? "success" : "neutral"}>
-                  {item.connectable ? "connectable" : "connection unavailable"}
-                </Badge>{" "}
-                <Badge tone={item.publishable ? "success" : "warning"}>
-                  {item.publishable ? "publishable" : "publishing unavailable"}
-                </Badge>
-                {item.reasonCode ? <span> · {item.reasonCode}</span> : null}
-              </li>
+              <PlatformStatus key={item.platform} status={item} />
             ))}
           </ul>
         )}
@@ -304,6 +295,37 @@ export function Accounts(): JSX.Element {
         )}
       </Panel>
     </section>
+  );
+}
+
+function PlatformStatus({ status }: { status: PlatformAvailability }): JSX.Element {
+  return (
+    <li>
+      <strong>{status.platform === "YOUTUBE" ? "YouTube" : "Instagram"}</strong>{" "}
+      <Badge tone={status.connectable ? "info" : "neutral"}>
+        {status.connectable ? "Connection available" : "Connection unavailable"}
+      </Badge>
+      {status.platform === "YOUTUBE" && (
+        <>
+          <p>
+            Studio Shorts:{" "}
+            {status.studioShortsMode === "DRY_RUN"
+              ? "Dry run only. Nothing will be uploaded."
+              : "You can export Shorts. Live uploads from Studio are unavailable."}
+          </p>
+          <p>
+            Legacy render uploads:{" "}
+            {status.legacyUploadMode === "LIVE"
+              ? "Live upload configured"
+              : status.legacyUploadMode === "DRY_RUN"
+                ? "Dry run only"
+                : status.legacyUploadMode === "UNAVAILABLE"
+                  ? "Unavailable"
+                  : "Mode not reported"}
+          </p>
+        </>
+      )}
+    </li>
   );
 }
 

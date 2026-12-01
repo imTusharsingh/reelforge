@@ -172,11 +172,15 @@ describe.skipIf(!databaseUrl)("mounted account email with offline relay", () => 
 
     const aggregateEmails = Array.from({ length: 3 }, () => `${randomUUID()}@example.test`);
     const key = `reset:aggregate:${createHash("sha256").update("").digest("hex")}`;
-    const previous = await db.accountEmailLimit.findUniqueOrThrow({ where: { key } });
-    await db.accountEmailLimit.update({
-      where: { key },
-      data: { count: 119, expiresAt: new Date(Date.now() + 60_000) },
-    });
+    // Seed against the same Postgres clock as claimEmailQuota, independent of client timezone.
+    const [previous] = await db.$queryRaw<{ count: number; expiry: string }[]>`
+      SELECT "count", "expiresAt"::text AS expiry FROM "AccountEmailLimit" WHERE "key" = ${key}
+    `;
+    if (!previous) throw new Error("Expected the aggregate quota row");
+    await db.$executeRaw`
+      UPDATE "AccountEmailLimit" SET "count" = 119, "expiresAt" = now() + interval '60 seconds'
+      WHERE "key" = ${key}
+    `;
     try {
       await Promise.all(aggregateEmails.map((email) => account.requestReset(email, randomUUID())));
       expect(
@@ -184,7 +188,10 @@ describe.skipIf(!databaseUrl)("mounted account email with offline relay", () => 
       ).toBe(1);
     } finally {
       await db.accountResetDelivery.deleteMany({ where: { email: { in: aggregateEmails } } });
-      await db.accountEmailLimit.update({ where: { key }, data: previous });
+      await db.$executeRaw`
+        UPDATE "AccountEmailLimit" SET "count" = ${previous.count}, "expiresAt" = ${previous.expiry}::timestamptz
+        WHERE "key" = ${key}
+      `;
     }
 
     const user = await fixture();
