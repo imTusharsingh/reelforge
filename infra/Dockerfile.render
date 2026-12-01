@@ -17,7 +17,7 @@ RUN python3 -m venv /opt/align \
     && /opt/align/bin/pip install --no-cache-dir 'numpy==1.26.4' 'setuptools==69.5.1' 'wheel==0.43.0' \
     && /opt/align/bin/pip install --no-cache-dir --no-build-isolation 'aeneas==1.7.3.0'
 
-FROM node:24-bookworm-slim AS render
+FROM node:24-bookworm-slim AS native-base
 RUN apt-get update \
     && apt-get install --no-install-recommends -y ffmpeg espeak fonts-dejavu-core python3 \
     && rm -rf /var/lib/apt/lists/*
@@ -27,4 +27,17 @@ COPY --from=app-build /bundle ./apps/api
 ENV NODE_ENV=production ALIGNMENT_PYTHON_PATH=/opt/align/bin/python
 USER node
 RUN node apps/api/dist/render-task/main.js --check-native
+# The API retains its existing HTTP routes and security middleware.
+FROM native-base AS api-lambda
+COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:1.1.0 /lambda-adapter /opt/extensions/lambda-adapter
+ENV PORT=8080 \
+    AWS_LWA_PORT=8080 \
+    AWS_LWA_READINESS_CHECK_PATH="/api/v1/health?probe=readiness" \
+    AWS_LWA_READINESS_CHECK_HEALTHY_STATUS=200 \
+    AWS_LWA_READINESS_CHECK_TIMEOUT_SECONDS=120 \
+    AWS_LWA_INVOKE_MODE=buffered
+CMD ["node", "apps/api/dist/main.js"]
+
+# Keep the render target as the default image and give it no HTTP extension.
+FROM native-base AS render
 CMD ["node", "apps/api/dist/render-task/main.js"]

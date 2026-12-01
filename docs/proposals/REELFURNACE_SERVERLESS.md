@@ -242,3 +242,12 @@ assets and route data files intact. Route `/api/v1/*` to a separate API origin
 under the **same** public domain, with caching disabled and with session/CSRF
 cookies, relevant headers and query intact. This defines the boundary but does
 not provision either origin or establish a live API deployment.
+
+The existing Nest HTTP API has a prepared Lambda Web Adapter image target:
+`docker build -f infra/Dockerfile.render --target api-lambda -t reelfurnace-api .`.
+It keeps the same routes and CSRF/session middleware, and exposes readiness
+only when the application and database are ready. See the
+[AWS Lambda Web Adapter](https://github.com/aws/aws-lambda-web-adapter).
+Do not put the buffered API image into beta before testing the upload/old-video
+limits and the CloudFront same-origin forwarding contract. The render image
+remains the default build target and has no HTTP adapter.
