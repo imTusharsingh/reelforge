@@ -68,6 +68,8 @@
   padding: clamp(0.85rem, 2.5vw, 1.75rem);
 }
 .video {
+  --planet-light: var(--rf-data);
+  --planet-core: var(--rf-accent);
   position: relative;
   isolation: isolate;
   display: flex;
@@ -75,26 +77,123 @@
   aspect-ratio: 9 / 16;
   overflow: hidden;
   padding: 10%;
+  border: 1px solid var(--rf-border);
   border-radius: var(--rf-radius-sm);
-  background: linear-gradient(155deg, #18263e 15%, #593752 56%, #d26f56 100%);
+  background: radial-gradient(
+    ellipse at 46% 35%,
+    color-mix(in srgb, var(--rf-accent) 32%, #101521),
+    #0b0e18 72%
+  );
   color: #fff;
+}
+.video[data-scene="signal"] {
+  --planet-light: var(--rf-success);
+  --planet-core: var(--rf-data);
+}
+.video[data-scene="eclipse"] {
+  --planet-light: var(--rf-accent);
+  --planet-core: #0a0d18;
+}
+.starLayer,
+.world,
+.debris {
+  position: absolute;
+  inset: -8%;
+  pointer-events: none;
+}
+.starLayer {
+  background-image:
+    radial-gradient(circle at 17px 22px, #fff 0 1px, transparent 1.6px),
+    radial-gradient(circle at 35px 12px, var(--rf-data) 0 1px, transparent 1.6px),
+    radial-gradient(circle at 17px 36px, #ffffff80 0 0.6px, transparent 1.1px);
+  background-size:
+    83px 109px,
+    53px 67px,
+    41px 57px;
+  opacity: 0.62;
+  translate: calc(var(--orbit-x, 0px) * -0.38) calc(var(--orbit-y, 0px) * -0.38);
+}
+.world {
+  translate: calc(var(--orbit-x, 0px) * 0.45) calc(var(--orbit-y, 0px) * 0.45);
+  animation: reveal 650ms ease-out both;
 }
 .planet {
   position: absolute;
-  inset: 14% 16% auto;
+  inset: 23% 21% auto;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: radial-gradient(circle at 28% 25%, #ffdfb0, #e68776 56%, #70374d);
+  background: radial-gradient(
+    circle at 30% 27%,
+    var(--planet-light),
+    var(--planet-core) 48%,
+    #111623 82%
+  );
+  box-shadow: 0 0 32px color-mix(in srgb, var(--planet-light) 45%, transparent);
+}
+.orbit {
+  position: absolute;
+  inset: 30% 8% auto;
+  aspect-ratio: 4 / 1;
+  border: 1px solid color-mix(in srgb, var(--planet-light) 75%, transparent);
+  border-radius: 50%;
+  transform: rotate(-24deg);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--planet-light) 50%, transparent);
 }
 .horizon {
   position: absolute;
-  inset: 56% -55% -55%;
+  inset: 65% -85% -70%;
   border-radius: 50%;
-  background: linear-gradient(#515471, #152740 32%);
-  transform: rotate(-19deg);
+  background: linear-gradient(color-mix(in srgb, var(--planet-core) 42%, #152033), #101625 26%);
+  transform: rotate(-16deg);
+}
+.video[data-scene="signal"] .orbit {
+  transform: rotate(24deg) scale(0.85);
+}
+.video[data-scene="eclipse"] .planet {
+  box-shadow:
+    0 0 0 2px var(--planet-light),
+    0 0 30px var(--planet-light);
+}
+.debris {
+  translate: var(--orbit-x, 0px) var(--orbit-y, 0px);
+}
+.asteroid {
+  position: absolute;
+  inline-size: 13%;
+  color: color-mix(in srgb, var(--rf-accent) 55%, #65738d);
+  filter: drop-shadow(0 2px 3px #0008);
+  animation: drift 4s ease-out both;
+}
+.asteroid:nth-child(1) {
+  inset: 18% auto auto 17%;
+  rotate: 15deg;
+}
+.asteroid:nth-child(2) {
+  inset: 49% 17% auto auto;
+  inline-size: 16%;
+  rotate: -23deg;
+}
+.asteroid:nth-child(3) {
+  inset: 58% auto auto 20%;
+  inline-size: 8%;
+  rotate: 38deg;
+}
+.asteroid:nth-child(4) {
+  inset: 14% 24% auto auto;
+  inline-size: 7%;
+  rotate: 70deg;
+}
+.asteroid:nth-child(5) {
+  inset: 37% auto auto 10%;
+  inline-size: 6%;
+  rotate: -45deg;
+}
+.asteroid:nth-child(even) {
+  animation-direction: reverse;
 }
 .frameTitle {
   z-index: 1;
+  max-inline-size: 10ch;
   font-size: clamp(1.02rem, 3vw, 1.9rem);
   line-height: 1.05;
   font-weight: 750;
@@ -104,38 +203,71 @@
   display: grid;
   gap: var(--rf-space-2);
 }
-.edit p {
-  font-size: 0.66rem;
-  letter-spacing: 0.15em;
+.trackHeading {
+  font-size: 0.72rem;
+  letter-spacing: 0.13em;
   font-weight: 700;
+  text-transform: uppercase;
 }
 .track {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--rf-space-1);
-  padding: var(--rf-space-2);
+  gap: var(--rf-space-2);
+  min-block-size: 44px;
+  padding: 0 var(--rf-space-2);
+  border: 1px solid var(--rf-border);
   border-radius: var(--rf-radius-sm);
   background: var(--rf-raised);
+  color: var(--rf-text);
+  text-align: start;
+  font-size: var(--rf-type-sm);
+  font-weight: 650;
+}
+.track:hover,
+.track[aria-pressed="true"] {
+  border-color: var(--rf-accent);
+  background: var(--rf-accent-dim);
   color: var(--rf-accent);
+}
+.time {
+  color: var(--rf-muted);
   font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
 }
-.track span {
-  display: flex;
-  flex: 1;
-  gap: 3px;
+.sceneStatus {
+  padding: 0 var(--rf-space-4) var(--rf-space-3);
+  color: var(--rf-muted);
+  font-size: var(--rf-type-sm);
 }
-.track i {
-  display: block;
-  flex: 1;
-  min-block-size: 0.4rem;
-  border-radius: 1rem;
-  background: currentColor;
+@keyframes reveal {
+  from {
+    opacity: 0.5;
+    scale: 0.92;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
 }
-.track:nth-child(3) {
-  color: var(--rf-data);
+@keyframes drift {
+  from {
+    transform: translate(-24%, 32%) rotate(-15deg);
+  }
+  to {
+    transform: translate(12%, -32%) rotate(15deg);
+  }
 }
-.track:nth-child(4) {
-  color: var(--rf-success);
+@media (prefers-reduced-motion: reduce) {
+  .starLayer,
+  .world,
+  .debris {
+    translate: none;
+  }
+  .world,
+  .asteroid {
+    animation: none;
+  }
 }
 .workflow {
   padding-block: var(--rf-space-5) clamp(2rem, 7vw, 5rem);
@@ -177,5 +309,14 @@
   }
   .previewBody {
     grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 370px) {
+  .time {
+    display: none;
+  }
+  .track {
+    grid-template-columns: auto minmax(0, 1fr);
   }
 }

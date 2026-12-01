@@ -10,6 +10,10 @@ async function register(page: Page): Promise<void> {
   await expect(
     page.getByRole("heading", { name: "From idea to a Short worth sharing." }),
   ).toBeVisible();
+  const eclipse = page.getByRole("button", { name: "Eclipse", exact: true });
+  await eclipse.click();
+  await expect(eclipse).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("[data-scene]")).toHaveAttribute("data-scene", "eclipse");
   await accessible(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     page.viewportSize()!.width,

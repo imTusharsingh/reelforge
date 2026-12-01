@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { JSX } from "react";
 import { BrandLogo } from "./brand-logo";
-import { Icon } from "./ui/icon";
+import { StoryboardPreview } from "./public-storyboard";
 import styles from "./public-home.module.css";
 
 const steps = [
@@ -59,51 +59,5 @@ export function PublicHome(): JSX.Element {
         </section>
       </main>
     </div>
-  );
-}
-
-function StoryboardPreview(): JSX.Element {
-  return (
-    <figure className={styles.preview}>
-      <figcaption>
-        <span>Example storyboard</span>
-        <span>9:16 · 0:30</span>
-      </figcaption>
-      <div className={styles.previewBody} aria-hidden="true">
-        <div className={styles.video}>
-          <span className={styles.planet} />
-          <span className={styles.horizon} />
-          <span className={styles.frameTitle}>
-            Beyond
-            <br />
-            the clouds
-          </span>
-        </div>
-        <div className={styles.edit}>
-          <p>THE CUT</p>
-          <div className={styles.track}>
-            <Icon name="film" />
-            <span>
-              <i />
-              <i />
-              <i />
-            </span>
-          </div>
-          <div className={styles.track}>
-            <Icon name="play" />
-            <span>
-              <i />
-              <i />
-            </span>
-          </div>
-          <div className={styles.track}>
-            <Icon name="review" />
-            <span>
-              <i />
-            </span>
-          </div>
-        </div>
-      </div>
-    </figure>
   );
 }
