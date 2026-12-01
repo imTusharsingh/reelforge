@@ -99,6 +99,7 @@ describe("standalone render task", () => {
 
   it.each([
     { providerKey: "unexpected" },
+    { clips: [{ ...manifest.clips[0], motion: "push-in" }] },
     { attemptId: "../escape" },
     { clips: [{ ...manifest.clips[0], seconds: 29 }] },
     { narration: { ...asset, checksumSha256: "b".repeat(64) } },

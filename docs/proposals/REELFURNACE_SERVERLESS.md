@@ -55,9 +55,9 @@ Creator -> static homepage and Studio -> HTTPS API (API Gateway / Lambda)
    S3 protocol paths, tenant isolation, failure classification and byte ranges.
    Real R2 smoke and integrity-checked content cutover are separate gates.
 2. Standalone render entry point and artifact handoff, then an isolated
-   no-provider worker crash test. Add a stills + motion test template with
-   captions timed from actual narration. Compare cost/render time to a saved
-   full-motion baseline; do not make a paid benchmark an automatic test.
+   offline worker crash test. Compare the hosted runner against the same
+   full-motion inputs and timing as the current worker. Do not make a paid
+   benchmark an automatic test.
 3. Short-lived API, static Studio and queue/schedule adapters. Gate cutover on
    one complete no-provider run, recovery after worker termination before and
    after submit and upload, replay, cancellation, proxy/auth and mobile playback.
@@ -71,6 +71,11 @@ Creator -> static homepage and Studio -> HTTPS API (API Gateway / Lambda)
    and test backup/restore. No idle NAT, load balancer or worker service for beta.
 
 The goal is **near-zero idle infrastructure**, not a guaranteed zero AWS bill.
+Do not change the product's AI generation flow to reduce costs: keep the
+existing full-motion video production, shot plan and provider/model routing,
+quality targets, narration, music, captions, Critic, and approval behavior.
+The native renderer assembles the same provider-produced clips in a different
+execution environment; there is no still-image substitution or cheaper video mode.
 Meter per-run provider usage separately from compute, storage and transfer.
 
 ## Standalone renderer
@@ -116,16 +121,6 @@ the render in-process in this mode. It reuses the saved provider media, pins an
 assembly claim, stages/validates the output, and archives it using the existing
 billing snapshot. Changed source media or a paused stage cannot publish. The
 flag is off by default and does not start an ECS task or replace the queue.
-
-### Low-cost stills and motion
-
-For a standalone task, add `"motion": "push-in"` or `"motion": "pull-out"` to
-a clip to use a pinned PNG or JPEG instead of a video. The same 24 fps render
-graph animates the stills, mixes stored audio and adds captions. Stills can be
-mixed with existing clips and require no new AI video generation. The task
-manifest includes the motion choice in the input digest. Existing manifests
-without it take the original video path. The first beta still needs a picker
-for approved assets and an estimate; this is not an enabled product mode yet.
 
 ## Durable wake transport
 

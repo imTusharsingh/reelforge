@@ -17,7 +17,6 @@ import { LocalWordAligner, type WordAligner, type WordAlignment } from "./media-
 import { highlightedCaptions } from "./highlighted-captions.js";
 import type { CaptionCue } from "./phrase-captions.js";
 import { assemblyArguments, type AssemblyClip } from "./media-filter.js";
-import { stillSource, type StillMotion } from "./still-motion.js";
 type NarrationInput = Pick<
   RenderMediaInput,
   "workspaceId" | "narration" | "transcript" | "language" | "pace"
@@ -27,12 +26,7 @@ type RenderAsset = Pick<MediaReceipt, "objectKey" | "checksumSha256">;
 
 type RenderMediaInput<TAsset extends RenderAsset = RenderAsset> = {
   workspaceId: string;
-  clips: {
-    receipt: TAsset;
-    seconds: number;
-    transition: string;
-    motion?: StillMotion | undefined;
-  }[];
+  clips: { receipt: TAsset; seconds: number; transition: string }[];
   narration: TAsset;
   music: TAsset;
   transcript: string;
@@ -199,15 +193,6 @@ export class MediaRenderer {
   private async prepareClips(input: RenderMediaInput, root: string): Promise<AssemblyClip[]> {
     const clips: AssemblyClip[] = [];
     for (const [index, clip] of input.clips.entries()) {
-      const fade = /fade|crossfade/i.test(clip.transition);
-      if (clip.motion) {
-        const bytes = await this.verifiedBytes(input.workspaceId, clip.receipt);
-        const still = stillSource(bytes, clip.motion);
-        const path = join(root, `still-${index}`);
-        await writeFile(path, bytes);
-        clips.push({ path, seconds: clip.seconds, fade, still });
-        continue;
-      }
       const path = join(root, `clip-${index}.mp4`);
       await this.materialize(input.workspaceId, clip.receipt, path);
       const probe = await this.inspect(path);
@@ -222,7 +207,7 @@ export class MediaRenderer {
       clips.push({
         path,
         seconds: clip.seconds,
-        fade,
+        fade: /fade|crossfade/i.test(clip.transition),
       });
     }
     return clips;
@@ -232,13 +217,10 @@ export class MediaRenderer {
     receipt: RenderAsset,
     path: string,
   ): Promise<void> {
-    await writeFile(path, await this.verifiedBytes(workspaceId, receipt));
-  }
-  private async verifiedBytes(workspaceId: string, receipt: RenderAsset): Promise<Buffer> {
     const bytes = await this.storage.getObject({ workspaceId, objectKey: receipt.objectKey });
     if (createHash("sha256").update(bytes).digest("hex") !== receipt.checksumSha256)
       throw new Error("Pinned media checksum mismatch");
-    return bytes;
+    await writeFile(path, bytes);
   }
   private async call(executable: "ffmpeg" | "ffprobe", argv: string[]): Promise<string> {
     const result = await this.runner.run({ executable, argv, signal: AbortSignal.timeout(300000) });
