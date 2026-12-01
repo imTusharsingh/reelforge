@@ -175,6 +175,7 @@ it("never dispatches video from a server key without a workspace credential", as
 describe.skipIf(!process.env.DATABASE_URL)("durable video router admission", () => {
   const fixture = runsFixture();
   it("retains the 23-cent bill in the real routed ledger after a failed download and a lower replay", async () => {
+    vi.stubEnv("RUN_ARTIFACT_SIGNING_KEY", randomBytes(32).toString("base64url"));
     const t = await fixture.tenant();
     const { workspaceId, channelId } = t.run;
     const keys = new ProviderKeys(t.db, new TokenVault(randomBytes(32).toString("base64url")));
