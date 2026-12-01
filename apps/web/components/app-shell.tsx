@@ -1,12 +1,21 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type JSX,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { usePathname } from "next/navigation";
 import { StudioLink } from "./studio-link";
 import { StudioTourTrigger } from "./studio-tour";
 import { BrandLogo } from "./brand-logo";
 import { Button } from "./ui/primitives";
-import { Modal } from "./ui/studio";
 import { Icon } from "./ui/icon";
 import { studioDestinations, studioNavigationState } from "./pipeline-navigation";
 
@@ -58,6 +67,20 @@ function WorkspaceSwitch({ name, onSwitch }: { name: string; onSwitch: () => voi
   );
 }
 
+const mobileSidebar = "(max-width: 820px)";
+
+function readMobileSidebar(): boolean {
+  return window.matchMedia?.(mobileSidebar).matches ?? false;
+}
+
+function subscribeMobileSidebar(notify: () => void): () => void {
+  const media = window.matchMedia?.(mobileSidebar);
+  media?.addEventListener("change", notify);
+  return () => media?.removeEventListener("change", notify);
+}
+
+const desktopSnapshot = (): boolean => false;
+
 const sidebarPreference = "reelforge:sidebar-collapsed";
 
 function useSidebarPreference(): [boolean, () => void] {
@@ -87,14 +110,17 @@ function SidebarToggle({
   collapsed,
   toggle,
   sidebarId,
+  button,
 }: {
   collapsed: boolean;
   toggle: () => void;
   sidebarId: string;
+  button: RefObject<HTMLButtonElement | null>;
 }): JSX.Element {
   const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
   return (
     <Button
+      ref={button}
       className="rf-sidebar-toggle"
       tone="ghost"
       aria-label={label}
@@ -122,36 +148,63 @@ export function AppShell({
   onWorkspaceSwitch: () => void;
   onSignOut: () => boolean;
 }): JSX.Element {
-  const menu = useRef<HTMLDialogElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const menuId = useId();
   const sidebarId = useId();
-  const [collapsed, toggleSidebar] = useSidebarPreference();
+  const sidebar = useRef<HTMLElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [desktopCollapsed, toggleDesktop] = useSidebarPreference();
+  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const mobile = useSyncExternalStore(subscribeMobileSidebar, readMobileSidebar, desktopSnapshot);
+  useEffect(() => {
+    if (!mobile || !mobileExpanded) return;
+    const closeOutside = (event: PointerEvent): void => {
+      if (event.target instanceof Node && !sidebar.current?.contains(event.target))
+        setMobileExpanded(false);
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return (): void => document.removeEventListener("pointerdown", closeOutside);
+  }, [mobile, mobileExpanded]);
   return (
-    <div className="rf-shell" data-sidebar={collapsed ? "collapsed" : "expanded"}>
+    <div
+      className="rf-shell"
+      data-sidebar={desktopCollapsed ? "collapsed" : "expanded"}
+      data-mobile-sidebar={mobileExpanded ? "expanded" : "collapsed"}
+    >
       <a className="rf-skip-link" href="#main-content">
         Skip to content
       </a>
-      <aside className="rf-sidebar" id={sidebarId}>
+      <aside
+        ref={sidebar}
+        className="rf-sidebar"
+        id={sidebarId}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !mobile || !mobileExpanded) return;
+          setMobileExpanded(false);
+          toggle.current?.focus();
+        }}
+      >
         <BrandLogo />
-        <SidebarToggle collapsed={collapsed} toggle={toggleSidebar} sidebarId={sidebarId} />
-        <Navigation />
+        <Navigation onNavigate={() => setMobileExpanded(false)} />
+        <div className="rf-sidebar-footer">
+          <Button
+            tone="ghost"
+            className="rf-mobile-signout"
+            onClick={() => {
+              if (onSignOut()) setMobileExpanded(false);
+            }}
+          >
+            Sign out
+          </Button>
+          <SidebarToggle
+            collapsed={mobile ? !mobileExpanded : desktopCollapsed}
+            toggle={mobile ? (): void => setMobileExpanded((expanded) => !expanded) : toggleDesktop}
+            sidebarId={sidebarId}
+            button={toggle}
+          />
+        </div>
       </aside>
       <div>
         <header className="rf-shell-header">
           <div className="rf-shell-leading">
-            <Button
-              ref={trigger}
-              className="rf-menu-toggle"
-              data-tour-anchor="studio-menu"
-              tone="ghost"
-              aria-label="Menu"
-              aria-haspopup="dialog"
-              aria-controls={menuId}
-              onClick={() => menu.current?.showModal()}
-            >
-              <Icon name="menu" />
-            </Button>
             <WorkspaceSwitch name={workspaceName} onSwitch={onWorkspaceSwitch} />
           </div>
           <div className="rf-shell-tools">
@@ -165,24 +218,6 @@ export function AppShell({
           {children}
         </main>
       </div>
-      <Modal
-        id={menuId}
-        dialog={menu}
-        title="Studio navigation"
-        onClose={() => trigger.current?.focus()}
-      >
-        <Navigation onNavigate={() => menu.current?.close()} />
-        <div className="rf-nav-footer">
-          <Button
-            tone="ghost"
-            onClick={() => {
-              if (onSignOut()) menu.current?.close();
-            }}
-          >
-            Sign out
-          </Button>
-        </div>
-      </Modal>
     </div>
   );
 }

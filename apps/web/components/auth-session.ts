@@ -110,7 +110,11 @@ export class AuthSession {
   public readonly choose = (workspace: Workspace): void => {
     this.generation++;
     window.localStorage.setItem("reelforge.activeWorkspace", workspace.id);
-    this.update({ selected: workspace, view: "studio" });
+    // Onboarding can return a newly created workspace before the next list request.
+    const workspaces = this.state.workspaces.some((item) => item.id === workspace.id)
+      ? this.state.workspaces.map((item) => (item.id === workspace.id ? workspace : item))
+      : [...this.state.workspaces, workspace];
+    this.update({ workspaces, selected: workspace, view: "studio" });
   };
   public readonly switchWorkspace = (): void => {
     this.generation++;

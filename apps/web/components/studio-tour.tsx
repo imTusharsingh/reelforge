@@ -30,8 +30,8 @@ const steps: readonly Step[] = [
   {
     title: "Find Settings in the navigation",
     path: "/",
-    anchors: 'aside [data-tour-anchor="settings-nav"], [data-tour-anchor="studio-menu"]',
-    copy: "Choose Settings in the sidebar. On a phone, open Menu and choose Settings. Next opens Settings.",
+    anchors: 'aside [data-tour-anchor="settings-nav"]',
+    copy: "Choose Settings in the sidebar. On a phone, look for the gear icon on the left. Next opens Settings.",
   },
   {
     title: "Find the Channel Brief tab",

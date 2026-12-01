@@ -49,28 +49,8 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   await page.route("**/api/v1/workspaces/*/providers/health", (route) =>
     route.fulfill({ json: [{ ...capability, workspaceId }] }),
   );
-  await register(page);
-  await accessible(page);
-  expect(await page.locator("form input,form select").count()).toBe(4);
-  await page.getByLabel("Channel name").fill("ReelForge Testing");
-  await page.getByLabel("Niche or topic").fill("Science explainers");
-  await page.getByLabel("Audience", { exact: true }).fill("Curious adults");
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByLabel("Narrator voice").selectOption("Puck");
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByText("Channel name: ReelForge Testing", { exact: true })).toBeVisible();
-  await expect(page.getByText("Niche or topic: Science explainers", { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Create channel and start first Short" }),
-  ).toBeDisabled();
-  await page.getByRole("button", { name: "Create channel", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Optional: Connect AI providers" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Google Gemini" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "xAI", exact: true })).toBeVisible();
+  await completeFirstSetup(page);
   expect(runCalls).toBe(0);
-  await page.getByRole("button", { name: "Skip for now" }).click();
-  await enterStudio(page);
-  await page.getByRole("button", { name: "Skip tour" }).click();
   await configureGemini(page);
   await page.goto("/");
   await page.getByRole("button", { name: "New Short", exact: true }).click();
@@ -91,6 +71,41 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   await expect(page.getByText("Channel brief saved.")).toBeVisible();
   await reviewAndSchedule(page, { workspaceId, channelId, runId }, accessible);
   await settings(page);
+});
+
+async function completeFirstSetup(page: Page): Promise<void> {
+  await register(page);
+  await accessible(page);
+  expect(await page.locator("form input,form select").count()).toBe(4);
+  await page.getByLabel("Channel name").fill("ReelForge Testing");
+  await page.getByLabel("Niche or topic").fill("Science explainers");
+  await page.getByLabel("Audience", { exact: true }).fill("Curious adults");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("Narrator voice").selectOption("Puck");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByText("Channel name: ReelForge Testing", { exact: true })).toBeVisible();
+  await expect(page.getByText("Niche or topic: Science explainers", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Create channel and start first Short" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Create channel", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Optional: Connect AI providers" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Google Gemini" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "xAI", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await enterStudio(page);
+  await page.getByRole("button", { name: "Skip tour" }).click();
+  await page.getByRole("button", { name: /Switch workspace:/ }).click();
+  await expect(page.getByRole("heading", { name: "Choose your workspace" })).toBeVisible();
+  await page.getByRole("button", { name: "ReelForge Testing", exact: true }).click();
+  await enterStudio(page);
+}
+
+test("fresh workspace switching and responsive sidebar", async ({ page }) => {
+  await completeFirstSetup(page);
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Provider keys" })).toBeVisible();
+  await checkSidebar(page);
 });
 
 async function enterStudio(page: Page): Promise<void> {
@@ -170,14 +185,36 @@ async function configureGemini(page: Page): Promise<void> {
 
 async function checkSidebar(page: Page): Promise<void> {
   if (page.viewportSize()!.width <= 820) {
-    const menu = page.getByRole("button", { name: "Menu", exact: true });
-    await expect(page.locator(".rf-sidebar-toggle")).toBeHidden();
-    await menu.click();
-    const dialog = page.getByRole("dialog", { name: "Studio navigation" });
-    await expect(dialog.getByRole("link", { name: "Settings" })).toBeVisible();
+    const sidebar = page.locator("aside.rf-sidebar");
+    const settings = sidebar.getByRole("link", { name: "Settings" });
+    const toggle = sidebar.locator(".rf-sidebar-toggle");
+    const content = page.locator("#main-content");
+    const main = (await content.boundingBox())!;
+    await expect(sidebar).toHaveCSS("width", "56px");
+    await expect(settings).toBeVisible();
+    await expect(settings.locator(".rf-nav-label")).toBeHidden();
+    await expect(toggle).toHaveAccessibleName("Expand sidebar");
+    const button = (await toggle.boundingBox())!;
+    expect(button.y + button.height).toBeGreaterThan(page.viewportSize()!.height - 20);
+    await toggle.click();
+    await expect(sidebar).toHaveCSS("width", "232px");
+    await expect(settings.locator(".rf-nav-label")).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Studio navigation" })).toHaveCount(0);
+    expect((await content.boundingBox())!.x).toBe(main.x);
+    expect((await content.boundingBox())!.width).toBe(main.width);
+    expect((await sidebar.boundingBox())!.x).toBe(0);
     await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
-    await expect(menu).toBeFocused();
+    await expect(sidebar).toHaveCSS("width", "56px");
+    await expect(toggle).toBeFocused();
+    await toggle.click();
+    await expect(sidebar).toHaveCSS("width", "232px");
+    await page.mouse.click(page.viewportSize()!.width - 10, 120);
+    await expect(sidebar).toHaveCSS("width", "56px");
+    await toggle.click();
+    await sidebar.getByRole("link", { name: "Schedule" }).click();
+    await expect(page.getByRole("heading", { name: "Publishing schedule" })).toBeVisible();
+    await expect(sidebar).toHaveCSS("width", "56px");
+    await accessible(page);
     return;
   }
 
@@ -187,7 +224,7 @@ async function checkSidebar(page: Page): Promise<void> {
   await expect(sidebar.getByText("Workspace", { exact: true })).toHaveCount(0);
   const expandedTop = (await schedule.boundingBox())!.y;
   const collapse = sidebar.getByRole("button", { name: "Collapse sidebar" });
-  expect((await collapse.boundingBox())!.y).toBeLessThan(expandedTop);
+  expect((await collapse.boundingBox())!.y).toBeGreaterThan(expandedTop);
   await collapse.click();
   await expect(sidebar.locator(".rf-sidebar-toggle-label")).toBeHidden();
   expect((await schedule.boundingBox())!.y).toBe(expandedTop);

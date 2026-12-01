@@ -18,8 +18,13 @@ vi.mock("./studio-link", () => ({
 }));
 
 describe("creator studio shell accessibility", () => {
-  it("offers a named workspace switch, mobile menu, skip link and current navigation", async () => {
+  it("keeps a single accessible mobile sidebar without opening a dialog", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -36,39 +41,40 @@ describe("creator studio shell accessibility", () => {
           }),
         ),
       );
-      const menu = host.querySelector<HTMLButtonElement>('button[aria-label="Menu"]')!;
-      const dialog = host.querySelector("dialog")!;
-      const open = vi.fn(() => dialog.setAttribute("open", ""));
-      const close = vi.fn(() => {
-        dialog.removeAttribute("open");
-        dialog.dispatchEvent(new Event("close", { bubbles: true }));
-      });
-      Object.defineProperties(dialog, {
-        showModal: { value: open },
-        close: { value: close },
-      });
+      const sidebar = host.querySelector("aside")!;
+      const toggle = sidebar.querySelector<HTMLButtonElement>(".rf-sidebar-toggle")!;
+      const nav = sidebar.querySelector("nav")!;
+      const signOut = sidebar.querySelector<HTMLButtonElement>(".rf-mobile-signout")!;
+      expect(host.querySelector("dialog")).toBeNull();
+      expect(host.querySelectorAll('nav[aria-label="Studio navigation"]')).toHaveLength(1);
       expect(host.querySelector('a[href="#main-content"]')?.textContent).toContain("Skip");
       expect(host.querySelector('main[id="main-content"]')?.textContent).toContain(
         "Studio content",
       );
-      expect(host.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe(
-        "/publishing",
-      );
-      expect(menu.getAttribute("aria-controls")).toBe(dialog.id);
+      expect(nav.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe("/publishing");
       const workspace = host.querySelector<HTMLButtonElement>(".rf-workspace-switch")!;
       expect(workspace.getAttribute("aria-label")).toBe(
         "Switch workspace: Long workspace name for narrow screens",
       );
       await act(async () => workspace.click());
       expect(onSwitch).toHaveBeenCalledOnce();
-      await act(async () => menu.click());
-      expect(open).toHaveBeenCalledOnce();
-      const signOut = dialog.querySelector<HTMLButtonElement>(".rf-nav-footer button")!;
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      await act(async () => toggle.click());
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
       await act(async () => signOut.click());
-      expect(close).not.toHaveBeenCalled();
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
       await act(async () => signOut.click());
-      expect(close).toHaveBeenCalledOnce();
-      expect(document.activeElement).toBe(menu);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(onSignOut).toHaveBeenCalledTimes(2);
+      expect(localStorage.getItem("reelforge:sidebar-collapsed")).toBeNull();
+
+      await act(async () => toggle.click());
+      await act(async () =>
+        nav.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+      );
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(toggle);
+      expect(sidebar.querySelector("nav")).toBe(nav);
     } finally {
       await act(async () => root.unmount());
       host.remove();
@@ -99,7 +105,7 @@ describe("creator studio shell accessibility", () => {
       const aside = host.querySelector("aside")!;
       const schedule = aside.querySelector('a[aria-label="Schedule"]')!;
       expect(toggle().closest("aside")).toBe(aside);
-      expect(toggle().nextElementSibling?.tagName).toBe("NAV");
+      expect(aside.lastElementChild?.lastElementChild).toBe(toggle());
       expect(toggle().textContent).toBe("Collapse sidebar");
       expect(aside.textContent).not.toMatch(/Workspace|Short-form production/);
       expect(toggle().getAttribute("aria-controls")).toBe(aside.id);
