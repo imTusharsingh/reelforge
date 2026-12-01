@@ -76,11 +76,12 @@ ol {
 }
 .rf-shell {
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-columns: var(--rf-sidebar-width, 232px) minmax(0, 1fr);
   min-height: 100dvh;
 }
 .rf-sidebar {
   position: sticky;
+  z-index: 1;
   top: 0;
   height: 100dvh;
   display: flex;
@@ -145,6 +146,17 @@ ol {
   min-height: 74px;
   border-bottom: 1px solid var(--rf-border);
   background: var(--rf-sidebar);
+}
+.rf-shell-leading {
+  display: flex;
+  align-items: center;
+  gap: var(--rf-space-2);
+  min-inline-size: 0;
+}
+.rf-button.rf-sidebar-toggle {
+  flex: 0 0 44px;
+  inline-size: 44px;
+  padding: 0;
 }
 .rf-workspace-main {
   max-width: 1480px;
@@ -427,7 +439,54 @@ ol {
   display: grid;
   gap: var(--rf-space-4);
 }
+@media (width > 820px) {
+  .rf-shell[data-sidebar="collapsed"] {
+    --rf-sidebar-width: 72px;
+  }
+  .rf-shell[data-sidebar="collapsed"] .rf-sidebar {
+    padding-inline: 10px;
+  }
+  .rf-shell[data-sidebar="collapsed"] .rf-brand {
+    justify-content: center;
+    margin-inline: 0;
+  }
+  .rf-shell[data-sidebar="collapsed"]
+    :is(.rf-brand__wordmark, .rf-sidebar-label, .rf-sidebar-note) {
+    display: none;
+  }
+  .rf-shell[data-sidebar="collapsed"] .rf-sidebar .rf-nav-list {
+    margin-block-start: var(--rf-space-5);
+  }
+  .rf-shell[data-sidebar="collapsed"] .rf-sidebar .rf-nav-item {
+    position: relative;
+    justify-content: center;
+    padding-inline: 0;
+  }
+  .rf-shell[data-sidebar="collapsed"] .rf-sidebar .rf-nav-label {
+    display: none;
+  }
+  .rf-shell[data-sidebar="collapsed"]
+    .rf-sidebar
+    .rf-nav-item:is(:hover, :focus-visible)
+    .rf-nav-label {
+    display: block;
+    position: absolute;
+    z-index: 1;
+    inset-inline-start: calc(100% + var(--rf-space-2));
+    padding: 4px var(--rf-space-2);
+    border: 1px solid var(--rf-border);
+    border-radius: var(--rf-radius-sm);
+    color: var(--rf-text);
+    background: var(--rf-raised);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+}
+
 @media (max-width: 820px) {
+  .rf-button.rf-sidebar-toggle {
+    display: none;
+  }
   .rf-shell {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1390,6 +1449,9 @@ td {
     gap: 8px;
     justify-content: flex-start;
   }
+  .rf-shell-leading {
+    flex: 1 1 auto;
+  }
   .rf-button.rf-menu-toggle {
     display: inline-grid;
     place-items: center;
@@ -1399,7 +1461,7 @@ td {
     padding: 0;
   }
   .rf-button.rf-workspace-switch {
-    max-inline-size: min(calc(100% - 104px), 260px);
+    max-inline-size: min(calc(100% - 52px), 260px);
   }
   .rf-button.rf-desktop-signout {
     display: none;

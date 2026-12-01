@@ -75,4 +75,48 @@ describe("creator studio shell accessibility", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("remembers the desktop rail and keeps accessible links in the same sidebar", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const host = document.createElement("div");
+    document.body.append(host);
+    let root = createRoot(host);
+    const mount = async (): Promise<void> =>
+      act(async () =>
+        root.render(
+          createElement(AppShell, {
+            children: "Studio content",
+            workspaceName: "Fixture",
+            onWorkspaceSwitch: () => undefined,
+            onSignOut: () => true,
+          }),
+        ),
+      );
+    const toggle = (): HTMLButtonElement =>
+      host.querySelector<HTMLButtonElement>(".rf-sidebar-toggle")!;
+    try {
+      await mount();
+      const aside = host.querySelector("aside")!;
+      const schedule = aside.querySelector('a[aria-label="Schedule"]')!;
+      expect(toggle().getAttribute("aria-controls")).toBe(aside.id);
+      expect(toggle().getAttribute("aria-expanded")).toBe("true");
+      await act(async () => toggle().click());
+      expect(toggle().getAttribute("aria-label")).toBe("Expand sidebar");
+      expect(host.querySelector("[data-sidebar]")?.getAttribute("data-sidebar")).toBe("collapsed");
+      expect(aside.querySelector('a[aria-label="Schedule"]')).toBe(schedule);
+      expect(schedule.getAttribute("aria-current")).toBe("page");
+
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      await mount();
+      expect(toggle().getAttribute("aria-expanded")).toBe("false");
+      await act(async () => toggle().click());
+      expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      localStorage.removeItem("reelforge:sidebar-collapsed");
+      vi.unstubAllGlobals();
+    }
+  });
 });

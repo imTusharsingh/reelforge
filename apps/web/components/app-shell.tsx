@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, type JSX, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { StudioLink } from "./studio-link";
 import { StudioTourTrigger } from "./studio-tour";
@@ -21,13 +21,16 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }): JSX.Element {
               className="rf-nav-item"
               href={href}
               data-tour-anchor={href === "/settings" ? "settings-nav" : undefined}
+              aria-label={name}
               aria-current={active.section === href ? active.current : undefined}
               onNavigate={() => onNavigate?.()}
             >
               <span className="rf-nav-icon" aria-hidden="true">
                 <Icon name={icon} />
               </span>
-              {name}
+              <span className="rf-nav-label" aria-hidden="true">
+                {name}
+              </span>
             </StudioLink>
           </li>
         ))}
@@ -55,6 +58,56 @@ function WorkspaceSwitch({ name, onSwitch }: { name: string; onSwitch: () => voi
   );
 }
 
+const sidebarPreference = "reelforge:sidebar-collapsed";
+
+function useSidebarPreference(): [boolean, () => void] {
+  const [collapsed, setCollapsed] = useState(false);
+  useLayoutEffect(() => {
+    try {
+      setCollapsed(localStorage.getItem(sidebarPreference) === "true");
+    } catch {
+      // The sidebar still works when local persistence is unavailable.
+    }
+  }, []);
+  return [
+    collapsed,
+    (): void => {
+      const next = !collapsed;
+      setCollapsed(next);
+      try {
+        localStorage.setItem(sidebarPreference, String(next));
+      } catch {
+        // Keep the current session's preference.
+      }
+    },
+  ];
+}
+
+function SidebarToggle({
+  collapsed,
+  toggle,
+  sidebarId,
+}: {
+  collapsed: boolean;
+  toggle: () => void;
+  sidebarId: string;
+}): JSX.Element {
+  const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
+  return (
+    <Button
+      className="rf-sidebar-toggle"
+      tone="ghost"
+      aria-label={label}
+      aria-controls={sidebarId}
+      aria-expanded={!collapsed}
+      title={label}
+      onClick={toggle}
+    >
+      <Icon name={collapsed ? "sidebar-expand" : "sidebar-collapse"} />
+    </Button>
+  );
+}
+
 export function AppShell({
   children,
   workspaceName,
@@ -69,12 +122,14 @@ export function AppShell({
   const menu = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
+  const sidebarId = useId();
+  const [collapsed, toggleSidebar] = useSidebarPreference();
   return (
-    <div className="rf-shell">
+    <div className="rf-shell" data-sidebar={collapsed ? "collapsed" : "expanded"}>
       <a className="rf-skip-link" href="#main-content">
         Skip to content
       </a>
-      <aside className="rf-sidebar">
+      <aside className="rf-sidebar" id={sidebarId}>
         <BrandLogo />
         <p className="rf-sidebar-label">Workspace</p>
         <Navigation />
@@ -84,19 +139,22 @@ export function AppShell({
       </aside>
       <div>
         <header className="rf-shell-header">
-          <Button
-            ref={trigger}
-            className="rf-menu-toggle"
-            data-tour-anchor="studio-menu"
-            tone="ghost"
-            aria-label="Menu"
-            aria-haspopup="dialog"
-            aria-controls={menuId}
-            onClick={() => menu.current?.showModal()}
-          >
-            <Icon name="menu" />
-          </Button>
-          <WorkspaceSwitch name={workspaceName} onSwitch={onWorkspaceSwitch} />
+          <div className="rf-shell-leading">
+            <SidebarToggle collapsed={collapsed} toggle={toggleSidebar} sidebarId={sidebarId} />
+            <Button
+              ref={trigger}
+              className="rf-menu-toggle"
+              data-tour-anchor="studio-menu"
+              tone="ghost"
+              aria-label="Menu"
+              aria-haspopup="dialog"
+              aria-controls={menuId}
+              onClick={() => menu.current?.showModal()}
+            >
+              <Icon name="menu" />
+            </Button>
+            <WorkspaceSwitch name={workspaceName} onSwitch={onWorkspaceSwitch} />
+          </div>
           <div className="rf-shell-tools">
             <StudioTourTrigger />
             <Button tone="ghost" className="rf-desktop-signout" onClick={onSignOut}>

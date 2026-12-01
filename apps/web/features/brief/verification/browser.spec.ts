@@ -114,6 +114,7 @@ async function settings(page: Page): Promise<void> {
     await catalog.evaluate((panel) => panel.scrollWidth - panel.clientWidth),
   ).toBeLessThanOrEqual(1);
   await accessible(page);
+  await checkSidebar(page);
 }
 
 async function configureGemini(page: Page): Promise<void> {
@@ -142,4 +143,36 @@ async function configureGemini(page: Page): Promise<void> {
   await expect(confirmation).not.toBeVisible();
   await expect(replacement).toHaveValue("");
   await expect(replacement).toHaveAttribute("placeholder", /Saved key/);
+}
+
+async function checkSidebar(page: Page): Promise<void> {
+  if (page.viewportSize()!.width <= 820) {
+    const menu = page.getByRole("button", { name: "Menu", exact: true });
+    await expect(page.locator(".rf-sidebar-toggle")).toBeHidden();
+    await menu.click();
+    const dialog = page.getByRole("dialog", { name: "Studio navigation" });
+    await expect(dialog.getByRole("link", { name: "Settings" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(menu).toBeFocused();
+    return;
+  }
+
+  const nav = page.getByRole("navigation", { name: "Studio navigation" });
+  const schedule = nav.getByRole("link", { name: "Schedule" });
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(page.locator(".rf-sidebar")).toHaveCSS("width", "72px");
+  await expect(schedule.locator(".rf-nav-label")).toBeHidden();
+  await schedule.hover();
+  await expect(schedule.locator(".rf-nav-label")).toBeVisible();
+  await schedule.click();
+  await expect(page.getByRole("heading", { name: "Publishing schedule" })).toBeVisible();
+  await expect(schedule).toHaveAttribute("aria-current", "page");
+  await page.reload();
+  const expand = page.getByRole("button", { name: "Expand sidebar" });
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".rf-sidebar")).toHaveCSS("width", "72px");
+  await accessible(page);
+  await expand.click();
+  await expect(page.locator(".rf-sidebar")).toHaveCSS("width", "232px");
 }
