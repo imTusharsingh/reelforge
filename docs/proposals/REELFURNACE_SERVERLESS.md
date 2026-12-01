@@ -207,3 +207,10 @@ The one-shot relay can also run as the Lambda export
 batch and does not need the native renderer image. A deployment must supply
 a short bounded trigger for due work plus a missed-wake repair path; none is
 provisioned here and the handler has no internal polling loop.
+
+Set `NEXT_PUBLIC_REELFURNACE_PROGRESS_POLLING=1` on the web build to use
+short, authenticated progress probes instead of SSE. The probe returns only
+the current revision and whether updates are expected to be quiet. Stable,
+paused and background-tab views slow down, and the browser refreshes the full
+run detail only when the revision increases. Quiet runs still surface late
+billing updates. Redis/SSE mode remains the default.

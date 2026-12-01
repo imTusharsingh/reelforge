@@ -1,3 +1,4 @@
+import { watchRunPolling } from "./progress-poll";
 import {
   EffectiveCapsViewSchema,
   RunDetailViewSchema,
@@ -134,6 +135,8 @@ export function watchRun(
   update: () => void,
   connection: (state: string) => void,
 ): () => void {
+  if (process.env.NEXT_PUBLIC_REELFURNACE_PROGRESS_POLLING === "1")
+    return watchRunPolling(workspaceId, id, update, connection);
   const source = new EventSource(
     `/api/v1/runs/${id}/events?workspaceId=${encodeURIComponent(workspaceId)}`,
     { withCredentials: true },

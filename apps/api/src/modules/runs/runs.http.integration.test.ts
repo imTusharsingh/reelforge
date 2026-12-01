@@ -189,6 +189,27 @@ describe.skipIf(!process.env.DATABASE_URL)("V3 run HTTP boundary", () => {
     const receiptTenant = await fixture.tenant("L2", 30);
     await assertOwnerReportedTextEvidence(app, receiptTenant, other.context.userId, token);
   });
+  it("returns only a private revision probe, scoped to the session and workspace", async () => {
+    const get = (
+      runId: string,
+      workspaceId: string,
+    ): ReturnType<ReturnType<typeof request>["get"]> =>
+      request(app.getHttpServer() as never).get(
+        `/api/v1/runs/${runId}/progress?workspaceId=${workspaceId}`,
+      );
+    await get(artifactRunId, t.context.workspaceId).expect(401);
+    await get(other.run.id, other.context.workspaceId)
+      .set("Authorization", `Bearer ${token}`)
+      .expect(403);
+    await get(other.run.id, t.context.workspaceId)
+      .set("Authorization", `Bearer ${token}`)
+      .expect(404);
+    const ok = await get(artifactRunId, t.context.workspaceId)
+      .set("Authorization", `Bearer ${token}`)
+      .expect("Cache-Control", "private, no-store")
+      .expect(200);
+    expect(ok.body).toEqual({ revision: 1, quiet: false });
+  });
   it("validates SSE cursors and supports read and control controller boundaries", async () => {
     const controller = app.get(RunsController);
     const req = { principal: { userId: t.context.userId, sessionId: randomUUID() } };
