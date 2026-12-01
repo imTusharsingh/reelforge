@@ -1,5 +1,6 @@
+import { BudgetFields } from "./fields";
 import { useEffect, useRef, type JSX } from "react";
-import type { OnboardingInput } from "../../../../packages/contracts/src/channel-brief";
+import type { OnboardingInput, BriefInput } from "../../../../packages/contracts/src/channel-brief";
 import type { Progress } from "./wizard-attempt";
 import { Button, Field, SelectField } from "../../components/ui/primitives";
 type Fields = { input: OnboardingInput; setInput: (value: OnboardingInput) => void };
@@ -118,6 +119,7 @@ export function WizardActions({
   step,
   busy,
   editingLocked,
+  canQueue,
   progress,
   back,
 }: {
@@ -126,6 +128,7 @@ export function WizardActions({
   back: () => void;
   progress: { current: Pick<Progress, "action" | "brief" | "needsLanguageRepair"> };
   editingLocked: boolean;
+  canQueue: boolean;
 }): JSX.Element {
   return (
     <div className="rf-actions">
@@ -143,6 +146,7 @@ export function WizardActions({
         <Button
           type="submit"
           value="queue"
+          disabled={step === 2 && !canQueue}
           tone={step === 2 ? "secondary" : "primary"}
           loading={busy}
         >
@@ -156,5 +160,29 @@ export function WizardActions({
         </Button>
       )}
     </div>
+  );
+}
+
+export function ConfirmationFields({
+  input,
+  budget,
+  setBudget,
+}: {
+  input: OnboardingInput;
+  budget: BriefInput["budgetPolicy"];
+  setBudget: (policy: BriefInput["budgetPolicy"]) => void;
+}): JSX.Element {
+  return (
+    <>
+      <p>
+        {input.niche} · {input.audience} · {input.language} · {input.voiceId} ·{" "}
+        {input.cadence.localTime} ({input.cadence.timezone})
+      </p>
+      <p>
+        A typical 45-second Short is estimated at $4.13, with about $4.93 needed for the base
+        budget. Shot planning refines the estimate.
+      </p>
+      <BudgetFields policy={budget} onChange={setBudget} />
+    </>
   );
 }

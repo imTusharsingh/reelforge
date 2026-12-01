@@ -24,6 +24,10 @@ export type InsightNarrativeResult = Readonly<{
  * implementation is fail-closed; tests inject fixtures and no live provider is
  * called in startup, health checks, CI, or tests.
  */
+export type InsightReportLlmFactory = (
+  context: import("../identity/identity.types.js").WorkspaceContext,
+) => Promise<InsightReportLlmPort>;
+
 export interface InsightReportLlmPort {
   readonly capability: CapabilityMetadata;
   isConfigured(): boolean;

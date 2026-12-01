@@ -79,7 +79,7 @@ describe("write-only provider credentials", () => {
     expect(parseVendor("xai")).toBe("xai");
     expect(await keys.resolve(context, "gemini")).toBeUndefined();
     delegate.findUnique.mockResolvedValue({ keyVersion: "future" });
-    await expect(keys.resolve(context, "gemini")).rejects.toThrow("version");
+    await expect(keys.resolve(context, "gemini")).rejects.toThrow("saved provider key");
   });
   it("rejects malformed keys before encryption and storage", async () => {
     const { keys, delegate } = setup();
@@ -91,6 +91,30 @@ describe("write-only provider credentials", () => {
     });
     expect(delegate.upsert).not.toHaveBeenCalled();
   });
+  it.each(["development", "production"])(
+    "ignores server keys in %s even with the retired opt-in",
+    async (mode) => {
+      const { keys, delegate } = setup();
+      vi.stubEnv("NODE_ENV", mode);
+      vi.stubEnv("REELFORGE_ALLOW_LOCAL_AI_KEYS", "true");
+      vi.stubEnv("GEMINI_API_KEY", key);
+      vi.stubEnv("XAI_API_KEY", "xai-" + "bC2".repeat(12));
+      expect(await keys.configured(context)).toEqual({ gemini: false, xai: false });
+      expect(await keys.resolve(context, "gemini")).toBeUndefined();
+      expect(await keys.resolve(context, "xai")).toBeUndefined();
+      expect(await keys.insightKey({ ...context, role: "EDITOR" })).toBeUndefined();
+      await expect(keys.requireGenerationKey(context)).rejects.toMatchObject({
+        response: { code: "WORKSPACE_GEMINI_KEY_REQUIRED" },
+      });
+      const workspaceKey = "AIza" + "mR4".repeat(12);
+      await keys.write(context, "gemini", { key: workspaceKey });
+      delegate.findUnique.mockResolvedValue(delegate.upsert.mock.calls[0]![0].create);
+      expect(await keys.insightKey({ ...context, role: "EDITOR" })).toBe(workspaceKey);
+      await expect(
+        keys.requireGenerationKey({ ...context, role: "EDITOR" }),
+      ).resolves.toBeUndefined();
+    },
+  );
   it("authenticates every API action and makes health entirely offline", async () => {
     const { keys } = setup();
     const workspaces = { context: vi.fn().mockResolvedValue(context) };

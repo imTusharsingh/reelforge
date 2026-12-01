@@ -17,6 +17,11 @@ export class UnsupportedNarrationLanguageError extends Error {
     super("This narration language isn’t supported. Choose another language, such as English.");
   }
 }
+export class GenerationKeyRequiredError extends Error {
+  public constructor() {
+    super("Add a Gemini API key in Settings to generate a Short.");
+  }
+}
 export type KeyStatus = { gemini: boolean; xai: boolean };
 export interface SetupPorts {
   keys(): Promise<KeyStatus>;
@@ -55,6 +60,8 @@ export class BriefClient implements SetupPorts {
           throw new Error("Enter a valid provider key.");
         if (result.status === 409 && code === "NARRATION_LANGUAGE_UNSUPPORTED")
           throw new UnsupportedNarrationLanguageError();
+        if (result.status === 409 && code === "WORKSPACE_GEMINI_KEY_REQUIRED")
+          throw new GenerationKeyRequiredError();
       }
       throw new Error(
         result.status === 403

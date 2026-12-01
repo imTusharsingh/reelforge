@@ -51,6 +51,7 @@ beforeEach(() => {
   sessionStorage.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   stub = setupStub();
+  stub.keys.gemini = true;
   vi.stubGlobal("fetch", stub.fetch);
   container = document.createElement("div");
   document.body.append(container);

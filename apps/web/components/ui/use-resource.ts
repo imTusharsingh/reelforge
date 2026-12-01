@@ -10,13 +10,18 @@ type Resource<T> = {
 };
 
 /** Keep existing data on refresh failure and never overlap or reuse an out-of-scope response. */
-export function useResource<T>(load: () => Promise<T>, pollMs?: number): Resource<T> {
+export function useResource<T>(
+  load: () => Promise<T>,
+  pollMs?: number,
+  enabled = true,
+): Resource<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const refresh = useRef<() => void>(() => undefined);
   const retry = useCallback(() => refresh.current(), []);
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     let busy = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -48,6 +53,6 @@ export function useResource<T>(load: () => Promise<T>, pollMs?: number): Resourc
       active = false;
       clearTimeout(timer);
     };
-  }, [load, pollMs]);
+  }, [load, pollMs, enabled]);
   return { data, error, loading, retry };
 }

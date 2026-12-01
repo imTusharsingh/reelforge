@@ -1,8 +1,26 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { z } from "zod";
 import type { Database, WorkspaceContext } from "../identity/identity.types.js";
 import { TokenVault } from "../social-accounts/token-vault.js";
-import { providerKey, providerKeyIssue } from "@reelforge/ai-providers";
+import type { Prisma } from "@reelforge/database";
+import { retainKey, type ProviderKeyPins } from "./provider-key-version.js";
+import { providerKeyIssue } from "@reelforge/ai-providers";
+
+export class ProviderKeyUnavailable extends ServiceUnavailableException {
+  public constructor() {
+    super({
+      code: "WORKSPACE_PROVIDER_KEY_UNREADABLE",
+      message: "The saved provider key cannot be read.",
+    });
+  }
+}
 
 const vendorSchema = z.enum(["gemini", "xai"]);
 const keySchema = z.object({ key: z.string().max(4096) }).strict();
@@ -51,23 +69,79 @@ export class ProviderKeys {
       select: { providerId: true },
     });
     return {
-      gemini:
-        !!providerKey("gemini", process.env) || rows.some((row) => row.providerId === "gemini"),
-      xai: !!providerKey("xai", process.env) || rows.some((row) => row.providerId === "xai"),
+      gemini: rows.some((row) => row.providerId === "gemini"),
+      xai: rows.some((row) => row.providerId === "xai"),
     };
   }
   /** Server-only resolver; never expose through a controller or return in health responses. */
-  public async resolve(context: WorkspaceContext, providerId: Vendor): Promise<string | undefined> {
-    this.guard(context, true);
+  public async resolve(
+    context: WorkspaceContext,
+    providerId: Vendor,
+    version?: string | null,
+  ): Promise<string | undefined> {
+    if (context.role === "VIEWER") throw new ForbiddenException("Editor permission required");
+    this.guard(context, false);
+    if (version === undefined) return this.read(context, providerId);
+    if (version === null) return undefined;
+    const row = await this.db.providerKeyVersion.findUnique({
+      where: {
+        workspaceId_providerId_id: { workspaceId: context.workspaceId, providerId, id: version },
+      },
+    });
+    if (!row) throw new ProviderKeyUnavailable();
+    return this.decrypt(context, providerId, row);
+  }
+  public async requireGenerationKey(context: WorkspaceContext): Promise<void> {
+    if (providerKeyIssue("gemini", await this.read(context, "gemini")))
+      throw new ConflictException({
+        code: "WORKSPACE_GEMINI_KEY_REQUIRED",
+        message: "Add a Gemini API key in Settings to generate a Short.",
+      });
+  }
+  /** Captures the exact selected credentials inside the transaction that creates the run. */
+  public async pinGenerationKeys(
+    context: WorkspaceContext,
+    tx: Prisma.TransactionClient,
+  ): Promise<ProviderKeyPins> {
+    this.guard(context, false);
+    const rows = await tx.providerKey.findMany({
+      where: { workspaceId: context.workspaceId, providerId: { in: ["gemini", "xai"] } },
+    });
+    const gemini = rows.find((row) => row.providerId === "gemini");
+    if (!gemini || providerKeyIssue("gemini", this.decrypt(context, "gemini", gemini)))
+      throw new ConflictException({
+        code: "WORKSPACE_GEMINI_KEY_REQUIRED",
+        message: "Add a Gemini API key in Settings to generate a Short.",
+      });
+    const xai = rows.find((row) => row.providerId === "xai");
+    return { gemini: await retainKey(tx, gemini), xai: xai ? await retainKey(tx, xai) : null };
+  }
+  public async insightKey(context: WorkspaceContext): Promise<string | undefined> {
+    if (context.role === "VIEWER") throw new ForbiddenException("Editor permission required");
+    return this.read(context, "gemini");
+  }
+  private async read(context: WorkspaceContext, providerId: Vendor): Promise<string | undefined> {
+    this.guard(context, false);
     const row = await this.db.providerKey.findUnique({
       where: { workspaceId_providerId: { workspaceId: context.workspaceId, providerId } },
     });
-    if (!row) return providerKey(providerId, process.env);
-    if (row.keyVersion !== "env-v1") throw new Error("Unsupported provider key version");
-    return this.vault.decrypt(
-      { ...row, keyVersion: "env-v1" },
-      `${context.workspaceId}:${providerId}`,
-    );
+    if (!row) return undefined;
+    return this.decrypt(context, providerId, row);
+  }
+  private decrypt(
+    context: WorkspaceContext,
+    providerId: Vendor,
+    row: Pick<Prisma.ProviderKeyGetPayload<object>, "ciphertext" | "nonce" | "tag" | "keyVersion">,
+  ): string {
+    if (row.keyVersion !== "env-v1") throw new ProviderKeyUnavailable();
+    try {
+      return this.vault.decrypt(
+        { ...row, keyVersion: "env-v1" },
+        `${context.workspaceId}:${providerId}`,
+      );
+    } catch {
+      throw new ProviderKeyUnavailable();
+    }
   }
   private guard(context: WorkspaceContext, write: boolean): void {
     if (!context.workspaceId || !context.userId || (write && context.role !== "OWNER"))

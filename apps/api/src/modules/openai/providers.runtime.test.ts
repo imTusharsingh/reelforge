@@ -1,7 +1,10 @@
 import { runsFixture } from "../runs/runs.fixture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StoragePort } from "../asset/storage/storage.port.js";
-import type { ProviderKeys } from "./provider-keys.js";
+import { randomBytes } from "node:crypto";
+import type { Database } from "../identity/identity.types.js";
+import { TokenVault } from "../social-accounts/token-vault.js";
+import { ProviderKeys } from "./provider-keys.js";
 import type { ProviderVideoHealth } from "./provider-video-health.js";
 import { ProviderArtifacts } from "./provider-artifacts.js";
 import { ProviderLedger } from "./provider-ledger.js";
@@ -131,12 +134,54 @@ describe("registered provider runtime", () => {
   });
 });
 
+it("never dispatches video from a server key without a workspace credential", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("REELFORGE_ALLOW_LOCAL_AI_KEYS", "true");
+  vi.stubEnv("GEMINI_API_KEY", "AIza" + "aB1".repeat(12));
+  vi.stubEnv("XAI_API_KEY", "xai-" + "cD3".repeat(12));
+  for (const name of ["VIDEO", "IMAGE", "TEXT", "TTS", "MUSIC"])
+    vi.stubEnv(`GEMINI_${name}_MODEL`, name.toLowerCase());
+  vi.stubEnv("XAI_VIDEO_MODEL", "fallback");
+  const keys = new ProviderKeys(
+    { providerKey: { findUnique: vi.fn().mockResolvedValue(null) } } as unknown as Database,
+    new TokenVault(randomBytes(32).toString("base64url")),
+  );
+  const submit = vi.fn();
+  const runtime = new ProvidersRuntime(
+    keys,
+    { submit, assertReplaySafe: vi.fn().mockResolvedValue(undefined) } as unknown as ProviderLedger,
+    {
+      state: vi.fn().mockResolvedValue(new Map()),
+      record: vi.fn(),
+    } as unknown as ProviderVideoHealth,
+    {} as StoragePort,
+  );
+  const context = { workspaceId: shot.workspaceId, userId: "owner", role: "OWNER" as const };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("live dispatch forbidden"));
+  const refs = { resolve: async (): Promise<[]> => [] };
+  const ports = await runtime.ports(context, refs);
+  for (const vendor of ["gemini", "xai"] as const)
+    expect(() => ports.assertKey(vendor)).toThrow(
+      expect.objectContaining({ kind: "NOT_CONFIGURED" }),
+    );
+  const router = await runtime.router(context, null, refs, async (spec) => spec, vi.fn());
+  await expect(router.submit(shot, "no-key", ["gemini", "xai"])).rejects.toThrow();
+  expect(submit).not.toHaveBeenCalled();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
 describe.skipIf(!process.env.DATABASE_URL)("durable video router admission", () => {
   const fixture = runsFixture();
   it("retains the 23-cent bill in the real routed ledger after a failed download and a lower replay", async () => {
     const t = await fixture.tenant();
     const { workspaceId, channelId } = t.run;
-    const runtime = fixtureRuntime(t, new Map());
+    const keys = new ProviderKeys(t.db, new TokenVault(randomBytes(32).toString("base64url")));
+    const originalKey = "AIza" + "mR4".repeat(12);
+    await keys.write(t.context, "gemini", { key: originalKey });
+    const pins = await t.db.$transaction((tx) => keys.pinGenerationKeys(t.context, tx));
+    const runtime = fixtureRuntime(t, new Map(), keys);
     const refs = { resolve: async (): Promise<[]> => [] };
     const mediaUrl = "https://storage.googleapis.com/fixture/clip.mp4";
     const completion = (seconds: number): Response =>
@@ -174,13 +219,27 @@ describe.skipIf(!process.env.DATABASE_URL)("durable video router admission", () 
       async () => undefined,
     );
     const job = await router.submit({ ...shot, workspaceId }, "reconcile-bill", ["gemini"]);
-    const { omni } = await runtime.ports(t.context, refs);
+    // Simulate a restarted worker with different server configuration. Collection must still
+    // use the saved workspace account, while a workspace with no key cannot start anything.
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("GEMINI_API_KEY", "AIza" + "tF6".repeat(12));
+    const { context: noKey } = await fixture.tenant();
+    const otherPorts = await runtime.ports(noKey, refs);
+    expect(() => otherPorts.assertKey("gemini")).toThrow(
+      expect.objectContaining({ kind: "NOT_CONFIGURED" }),
+    );
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await keys.write(t.context, "gemini", { key: "AIza" + "bC2".repeat(12) });
+    const { omni } = await fixtureRuntime(t, new Map(), keys).ports(t.context, refs, pins);
     const where = { workspaceId, providerId: "gemini" };
     await expect(
       runtime.reconcile(workspaceId, job.idemKey, omni, job.providerJobId),
     ).rejects.toMatchObject({ kind: "OUTAGE", http: { status: 503 } });
     const booked = await t.db.providerRequest.findFirstOrThrow({ where });
     expect(booked.actualCost?.toString()).toBe("0.229364");
+    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get("x-goog-api-key")).toBe(
+      originalKey,
+    );
     expect(booked).toMatchObject({
       usage: { seconds: 3.3 },
       responseMetadata: { providerJobId: "routed-job" },

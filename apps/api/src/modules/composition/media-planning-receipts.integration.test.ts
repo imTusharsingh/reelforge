@@ -172,7 +172,7 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
       "fixture-text",
       true,
     );
-    const result = await dispatchPlanningText(ports, accounts, t.context, step, {
+    const result = await dispatchPlanningText(ports, accounts, t.context, run, step, {
       workspaceId: run.workspaceId,
       runId: run.id,
       idempotencyKey: step.idempotencyKey,

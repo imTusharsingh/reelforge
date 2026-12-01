@@ -22,6 +22,6 @@ import { ProvidersController } from "./providers.controller.js";
       useFactory: (): TokenVault => new TokenVault(process.env.PROVIDER_KEY_ENCRYPTION_KEY),
     },
   ],
-  exports: [ProvidersRuntime],
+  exports: [ProviderKeys, ProvidersRuntime],
 })
 export class ProvidersModule {}

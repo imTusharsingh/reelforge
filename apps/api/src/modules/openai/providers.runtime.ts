@@ -25,8 +25,9 @@ import type { ShotSpec } from "@reelforge/contracts";
 import type { WorkspaceContext } from "../identity/identity.types.js";
 import { STORAGE_PORT, type StoragePort } from "../asset/storage/storage.port.js";
 import { ProviderArtifacts } from "./provider-artifacts.js";
-import { ProviderKeys, type Vendor } from "./provider-keys.js";
+import { ProviderKeyUnavailable, ProviderKeys, type Vendor } from "./provider-keys.js";
 import { ProviderVideoHealth } from "./provider-video-health.js";
+import type { ProviderKeyPins } from "./provider-key-version.js";
 import { ProviderLedger } from "./provider-ledger.js";
 
 @Injectable()
@@ -50,6 +51,7 @@ export class ProvidersRuntime {
   public async ports(
     context: WorkspaceContext,
     references: ReferenceResolver,
+    pins?: ProviderKeyPins,
   ): Promise<{
     assertKey: (vendor: Vendor) => void;
     omni: OmniVideo;
@@ -60,8 +62,10 @@ export class ProvidersRuntime {
     music: LyriaMusic;
   }> {
     const models = providerModels(process.env);
-    const gemini = await this.keys.resolve(context, "gemini");
-    const xai = await this.keys.resolve(context, "xai");
+    const [gemini, xai] = await Promise.all([
+      this.readCredential(context, "gemini", pins?.gemini),
+      this.readCredential(context, "xai", pins?.xai),
+    ]);
     const catalog = capabilityCatalog(context.workspaceId, models, {
       gemini: !!gemini,
       xai: !!xai,
@@ -81,6 +85,19 @@ export class ProvidersRuntime {
       tts: new GeminiTts(client, models.tts),
       music: new LyriaMusic(client, models.music),
     };
+  }
+  private async readCredential(
+    context: WorkspaceContext,
+    vendor: Vendor,
+    version?: string | null,
+  ): Promise<string | undefined> {
+    try {
+      return await this.keys.resolve(context, vendor, version);
+    } catch (error) {
+      // Only this provider's port fails closed. Never replace a missing or unreadable pin.
+      if (error instanceof ProviderKeyUnavailable) return undefined;
+      throw error;
+    }
   }
   public async router(
     context: WorkspaceContext,

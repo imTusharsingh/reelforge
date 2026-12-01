@@ -4,7 +4,8 @@ import { useNotify } from "./ui/notifications";
 import { AccountEmailForm } from "./account-email-form";
 import { useEffect, useState, type FormEvent, type JSX } from "react";
 import { Alert, Badge, Button, Field, Panel, StateMessage } from "./ui/primitives";
-import { ApiError, api, type AuthMe } from "../lib/api";
+import { ApiError, api } from "../lib/api";
+import { useStudioAccount } from "./studio-resources";
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -27,33 +28,14 @@ function errorMessage(error: unknown): string {
 
 function ProfilePanel(): JSX.Element {
   const notify = useNotify();
-  const [me, setMe] = useState<AuthMe | null>(null);
+  const { data: me, loading, error: loadError, retry } = useStudioAccount();
   const [displayName, setDisplayName] = useState("");
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    let active = true;
-    setLoading(true);
-    api
-      .me()
-      .then((result) => {
-        if (!active) return;
-        setMe(result);
-        setDisplayName(result.displayName ?? "");
-      })
-      .catch((cause) => {
-        if (!active) return;
-        setError(errorMessage(cause));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return (): void => {
-      active = false;
-    };
-  }, []);
+    if (me) setDisplayName(me.displayName ?? "");
+  }, [me]);
 
   const save = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -67,7 +49,7 @@ function ProfilePanel(): JSX.Element {
     setSaving(true);
     try {
       const result = await api.updateMe(trimmed);
-      setMe(result);
+      retry();
       setDisplayName(result.displayName ?? "");
       notify({ tone: "success", title: "Profile updated." });
     } catch (cause) {
@@ -85,11 +67,11 @@ function ProfilePanel(): JSX.Element {
     );
   }
 
-  if (!me && error) {
+  if (!me && loadError) {
     return (
       <Panel>
         <Alert tone="danger" title="Could not load your account">
-          {error}
+          {loadError}
         </Alert>
       </Panel>
     );

@@ -63,7 +63,7 @@ function fixture(
         calls.push("settle");
       },
     } as unknown as MediaAccounts,
-    ports: { get: async () => ({ text: { completePaid: complete } }) } as unknown as MediaPorts,
+    ports: { forRun: async () => ({ text: { completePaid: complete } }) } as unknown as MediaPorts,
     context: { workspaceId: "w" } as Context,
     run: { id: "r" } as Run,
     attempt: 2,

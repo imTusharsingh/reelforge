@@ -326,7 +326,7 @@ function service(
     db as never,
     analyticsPort as never,
     publishingPort as never,
-    llmPort as never,
+    async () => llmPort,
     usagePort as never,
   );
 }

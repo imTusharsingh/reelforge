@@ -197,7 +197,7 @@ export class MediaAssembly {
     seconds: number,
   ): Promise<AssemblyAudio> {
     if (!brief.narratorVoice) throw new Error("Narrator required");
-    const ports = await this.ports.get(context);
+    const ports = await this.ports.forRun(context, run);
     const costs = audioCosts(seconds);
     await this.drainFailedAudio(context, run, ports, seconds);
     const [narration, music] = await Promise.allSettled([
@@ -269,7 +269,7 @@ export class MediaAssembly {
     const seconds = parsed.success
       ? parsed.data.reduce((total, shot) => total + shot.durationSeconds, 0)
       : await this.savedAudioDuration(context, run, accepted);
-    await this.drainAudio(context, run, await this.ports.get(context), seconds, accepted);
+    await this.drainAudio(context, run, await this.ports.forRun(context, run), seconds, accepted);
     return (await acceptedAudio(db, this.access.runs.store.db, run)).length ? 12000 : null;
   }
 

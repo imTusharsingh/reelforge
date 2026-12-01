@@ -8,9 +8,15 @@ import { Modal } from "../../components/ui/studio";
 import { Icon } from "../../components/ui/icon";
 import { ensureCsrfToken } from "../../lib/csrf";
 import { ChannelPicker } from "../brief/channel-picker";
-import { BriefClient, UnsupportedNarrationLanguageError } from "../brief/client";
+import {
+  BriefClient,
+  GenerationKeyRequiredError,
+  UnsupportedNarrationLanguageError,
+} from "../brief/client";
+import { useGenerationKeys } from "../../components/studio-resources";
+import { GenerationKeyNotice } from "../brief/generation-keys";
+import { PublishingScope, usePublishingClient } from "../publishing/session";
 import type { Channel } from "../publishing/model";
-import { PublishingScope } from "../publishing/session";
 
 import { useResource } from "../../components/ui/use-resource";
 import { dollars } from "./view-model";
@@ -78,7 +84,14 @@ type QueueProps = {
 };
 
 function QueueShort(props: QueueProps): JSX.Element {
-  const { run, brief, busy, pending, error, selection, queue } = useQueueShort(props);
+  const keys = useGenerationKeys(props.channel.workspaceId, props.openedCycle);
+  const providerReady = keys.ready;
+  const { role } = usePublishingClient();
+  const { run, brief, busy, pending, error, selection, queue } = useQueueShort(
+    props,
+    providerReady,
+    keys.retry,
+  );
   return (
     <div className="rf-stack">
       {!run && brief && (
@@ -88,7 +101,11 @@ function QueueShort(props: QueueProps): JSX.Element {
         </p>
       )}
       {!run && !pending && selection.loading && <p role="status">Loading Channel Brief…</p>}
+      {!run && !pending && <GenerationKeyNotice keys={keys} owner={role === "OWNER"} />}
       <QueueShortStatus pending={!!pending} busy={busy} error={error || selection.error} />
+      {!run && pending && !keys.loading && !keys.error && keys.data?.gemini === false && (
+        <GenerationKeyNotice keys={keys} owner={role === "OWNER"} />
+      )}
       {!run && !pending && (error || selection.error) && (
         <Button onClick={selection.retry} tone="secondary">
           Reload Brief
@@ -101,7 +118,7 @@ function QueueShort(props: QueueProps): JSX.Element {
       ) : (
         <Button
           loading={busy}
-          disabled={!brief || (!!selection.error && !pending)}
+          disabled={!brief || ((!providerReady || !!selection.error) && !pending)}
           onClick={() => void queue()}
         >
           {pending ? "Retry earlier submission" : "Queue Short"}
@@ -122,15 +139,11 @@ type QueueState = {
   queue: () => Promise<void>;
 };
 
-function useQueueShort({
-  channel,
-  attempts,
-  openedCycle,
-  cycle,
-  inFlight,
-  onBusy,
-  onQueued,
-}: QueueProps): QueueState {
+function useQueueShort(
+  { channel, attempts, openedCycle, cycle, inFlight, onBusy, onQueued }: QueueProps,
+  providerReady: boolean,
+  refreshKeys: () => void,
+): QueueState {
   const [busy, setBusy] = useState(false);
   const [queued, setQueued] = useState<{ id: string; cycle: number }>();
   const run = queued?.cycle === openedCycle ? queued.id : "";
@@ -142,7 +155,8 @@ function useQueueShort({
     pending?.brief ??
     (selection.loading || selection.data?.cycle !== openedCycle ? null : selection.data.brief);
   const queue = async (): Promise<void> => {
-    if (inFlight.current || run || !brief || (selection.error && !pending)) return;
+    if (inFlight.current || run || !brief || (!pending && (!providerReady || selection.error)))
+      return;
     inFlight.current = true;
     setBusy(true);
     onBusy(true);
@@ -153,6 +167,11 @@ function useQueueShort({
       setQueued({ id, cycle: cycle.current });
       onQueued?.();
     } catch (cause) {
+      if (cause instanceof GenerationKeyRequiredError) {
+        if (!pending) attempts.delete(scope);
+        refreshKeys();
+        return;
+      }
       // This specific server rejection means no run exists for the pinned Brief.
       if (cause instanceof UnsupportedNarrationLanguageError) {
         attempts.delete(scope);

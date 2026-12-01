@@ -9,18 +9,20 @@ import {
 import {
   AudienceFields,
   CadenceFields,
+  ConfirmationFields,
   WizardActions,
   WizardProgress,
   StepLegend,
 } from "./onboarding-fields";
-import { BudgetFields } from "./fields";
 import { useWizardLocation } from "./wizard-location";
 import { BudgetPolicySchema } from "../../../../packages/contracts/src/foundations";
 import { Alert, Panel, StateMessage } from "../../components/ui/primitives";
 import { BrandLogo } from "../../components/brand-logo";
 import { StudioLink } from "../../components/studio-link";
 import type { Workspace } from "../../lib/api";
-import { UnsupportedNarrationLanguageError } from "./client";
+import { useGenerationKeys } from "../../components/studio-resources";
+import { GenerationKeyNotice } from "./generation-keys";
+import { GenerationKeyRequiredError, UnsupportedNarrationLanguageError } from "./client";
 
 import {
   submissionCheckpoint,
@@ -44,6 +46,7 @@ export function Onboarding({
   return <OnboardingView {...state} />;
 }
 type OnboardingState = {
+  workspace: Workspace | undefined;
   input: OnboardingInput;
   setInput: (value: OnboardingInput) => void;
   busy: boolean;
@@ -132,6 +135,7 @@ function useOnboardingState({
   });
   return {
     ...draft,
+    workspace,
     budget,
     setBudget,
     attempted,
@@ -168,7 +172,10 @@ function useSetupSubmission(
     } catch (error) {
       if (error instanceof UnsupportedNarrationLanguageError) {
         repair(error.message);
-      } else if (error instanceof SubmissionCheckpointError) {
+      } else if (
+        error instanceof SubmissionCheckpointError ||
+        error instanceof GenerationKeyRequiredError
+      ) {
         setError(error.message);
       } else {
         setError(
@@ -277,6 +284,7 @@ function OnboardingView({ error, queued, createdOnly, ...form }: OnboardingState
 }
 
 function OnboardingForm({
+  workspace,
   input,
   setInput,
   busy,
@@ -294,6 +302,9 @@ function OnboardingForm({
     if (step === 0 && languageError)
       form.current?.querySelector<HTMLElement>("#setup-language")?.focus();
   }, [step, languageError]);
+  const keys = useGenerationKeys(step === 2 ? workspace?.id : undefined);
+  const canQueue = !!workspace && keys.ready;
+  const retrying = progress.current.action === "queue";
   const editingLocked = !!progress.current.channelId && !progress.current.needsLanguageRepair;
   return (
     <form noValidate ref={form} onSubmit={submit} className="rf-form">
@@ -308,21 +319,19 @@ function OnboardingForm({
           />
         )}
         {step === 1 && <CadenceFields input={input} setInput={setInput} />}
-        {step === 2 && (
-          <>
-            <p>
-              {input.niche} · {input.audience} · {input.language} · {input.voiceId} ·{" "}
-              {input.cadence.localTime} ({input.cadence.timezone})
-            </p>
-            <p>
-              A typical 45-second Short is estimated at $4.13, with about $4.93 needed for the base
-              budget. Shot planning refines the estimate.
-            </p>
-            <BudgetFields policy={budget} onChange={setBudget} />
-          </>
-        )}
+        {step === 2 && <ConfirmationFields {...{ input, budget, setBudget }} />}
       </fieldset>
-      <WizardActions {...{ step, busy, editingLocked, progress, back }} />
+      {step === 2 && (
+        <GenerationKeyNotice
+          keys={keys}
+          owner={workspace?.role === "OWNER"}
+          newWorkspace={!workspace}
+        />
+      )}
+      <WizardActions
+        {...{ step, busy, editingLocked, progress, back }}
+        canQueue={retrying || canQueue}
+      />
     </form>
   );
 }

@@ -25,7 +25,6 @@ export function providerModels(env: Record<string, string | undefined>): Provide
 const keyPrefixes = {
   gemini: /^(?:AIza|AQ\.)/,
   xai: /^xai-/,
-  openai: /^sk-(?:(?:proj|svcacct)-)?/,
 };
 
 export function providerKeyIssue(
@@ -43,11 +42,4 @@ export function providerKeyIssue(
   )
     return "INVALID_KEY";
   return undefined;
-}
-
-export function providerKey(
-  vendor: "gemini" | "xai",
-  env: Record<string, string | undefined>,
-): string | undefined {
-  return env[vendor === "gemini" ? "GEMINI_API_KEY" : "XAI_API_KEY"] || undefined;
 }

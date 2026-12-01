@@ -3,7 +3,7 @@ import { z } from "zod";
 import { directorShotSchema } from "../script/director-shots.js";
 import type { TextPort } from "../reference-library/planning.ports.js";
 import { planningPromptReceiptSchema } from "../script/planning.service.js";
-import type { Context, Step } from "../runs/runs.types.js";
+import type { Context, Run, Step } from "../runs/runs.types.js";
 import { InvalidCompletedScript, validationMessage } from "../script/script-repair.js";
 import { paidTextEnabled, type PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
 import type { MediaAccounts } from "./media-accounts.js";
@@ -43,13 +43,14 @@ export async function dispatchPlanningText(
   ports: MediaPorts,
   accounts: MediaAccounts,
   context: Context,
+  run: Run,
   step: Step,
   input: PlanningTextInput,
 ): Promise<PaidTextResult> {
   // Resolve local configuration before the final run/stop check at the transport boundary.
   const native = paidTextEnabled()
     ? await ports
-        .get(context)
+        .forRun(context, run)
         .catch((error: unknown) => accounts.refuseTextPreparation(context, step, error))
     : null;
   const transport = native?.text.completePaid?.bind(native.text);

@@ -77,7 +77,7 @@ export class EarlyNarration {
           "Saved narration does not match the pinned Short.",
         );
     }
-    const { tts } = await this.ports.get(context);
+    const { tts } = await this.ports.forRun(context, run);
     const completed = await submitNarration(
       this.jobs,
       context,

@@ -1,3 +1,8 @@
+import { randomBytes } from "node:crypto";
+import type { TextPort, TextSpec } from "@reelforge/ai-providers";
+import { ProviderKeys } from "../../openai/provider-keys.js";
+import { ProvidersRuntime } from "../../openai/providers.runtime.js";
+import { TokenVault } from "../../social-accounts/token-vault.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DiscoveryService, discoverySlot } from "./service.js";
 import { DiscoveryScout } from "./scout.js";
@@ -135,6 +140,69 @@ describe("V10 autonomous scheduled discovery", () => {
     expect(sources).toHaveBeenCalledOnce();
     expect(reserve).toHaveBeenCalledExactlyOnceWith(context.workspaceId, "grounding", now);
     expect(complete).toHaveBeenCalledOnce();
+    expect(store.finish).toHaveBeenCalledOnce();
+  });
+  it("leaves the scheduled slot and quota unused until its workspace saves a key", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("REELFORGE_ALLOW_LOCAL_AI_KEYS", "true");
+    vi.stubEnv("GEMINI_API_KEY", "AIza" + "aB1".repeat(12));
+    for (const model of ["VIDEO", "IMAGE", "TEXT", "TTS", "MUSIC"])
+      vi.stubEnv(`GEMINI_${model}_MODEL`, "test-model");
+    vi.stubEnv("XAI_VIDEO_MODEL", "test-model");
+    const findUnique = vi.fn().mockResolvedValue(null);
+    const upsert = vi.fn().mockResolvedValue({});
+    const keys = new ProviderKeys(
+      { providerKey: { findUnique, upsert } } as never,
+      new TokenVault(randomBytes(32).toString("base64url")),
+    );
+    const runtime = new ProvidersRuntime(keys, {} as never, {} as never, {} as never);
+    const sources = vi.fn().mockResolvedValue([]);
+    const reserve = vi.fn().mockResolvedValue(true);
+    const complete = vi.fn(
+      async (_context, _channel, text: TextPort, spec: TextSpec<unknown>, key: string) =>
+        (await text.complete(spec, key)).output,
+    );
+    const scout = new DiscoveryScout(
+      runtime,
+      { reserve } as never,
+      { sources } as never,
+      { complete } as never,
+    );
+    const { service, store } = fixture(scout);
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        Response.json({
+          id: "sample-discovery-result",
+          status: "completed",
+          steps: [
+            {
+              type: "model_output",
+              content: [{ type: "text", text: JSON.stringify([candidateFixture()]) }],
+            },
+          ],
+        }),
+      )
+      .mockRejectedValue(new Error("Unexpected provider request"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await service.scheduledTick(now);
+    for (const blocked of [store.claim, store.failure, sources, reserve, complete, fetcher])
+      expect(blocked).not.toHaveBeenCalled();
+
+    const workspaceKey = "AIza" + "mR4".repeat(12);
+    await keys.write(context, "gemini", { key: workspaceKey });
+    findUnique.mockImplementation(async ({ where }) =>
+      where.workspaceId_providerId.providerId === "gemini"
+        ? upsert.mock.calls[0]![0].create
+        : { keyVersion: "unreadable" },
+    );
+    await service.scheduledTick(now);
+    expect(store.claim).toHaveBeenCalledExactlyOnceWith(context, channelId, "2026-11-16", now);
+    expect(reserve).toHaveBeenCalledExactlyOnceWith(context.workspaceId, "grounding", now);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("x-goog-api-key")).toBe(
+      workspaceKey,
+    );
     expect(store.finish).toHaveBeenCalledOnce();
   });
   it("uses the Brief timezone at day boundaries", () => {
