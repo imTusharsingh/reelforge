@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, type JSX } from "react";
+import { useEffect, useState, type JSX, type ReactNode } from "react";
 import { Alert, Button, Panel, StateMessage } from "../../components/ui/primitives";
 import { useActiveWorkspace } from "../../components/studio-workspace-context";
 import { BriefClient } from "./client";
@@ -15,28 +15,30 @@ const memberHint = "Only workspace owners can add or replace provider keys.";
 export function ProviderSettings(): JSX.Element {
   const workspace = useActiveWorkspace();
   return (
-    <Settings
+    <WorkspaceProviderKeys
       key={`${workspace.id}:${workspace.role}`}
       workspaceId={workspace.id}
       editable={workspace.role === "OWNER"}
     />
   );
 }
-function Settings({
+export function WorkspaceProviderKeys({
   workspaceId,
   editable,
+  footer,
 }: {
   workspaceId: string;
   editable: boolean;
+  footer?: (configured: boolean) => ReactNode;
 }): JSX.Element {
   const { data: status, error, loading, retry } = useGenerationKeys(workspaceId);
   return (
     <Panel>
       <h2>Provider keys</h2>
       <p>
-        A Gemini key is required to generate Shorts. xAI is optional and enables the video fallback.
-        Keys belong to this workspace only. Configuration status does not check whether a key works.
-        Replace keys after active jobs finish.
+        A Gemini key is required to generate Shorts. xAI (Grok) is optional and enables the video
+        fallback. Keys belong to this workspace only. Configuration status does not check whether a
+        key works. Replace keys after active jobs finish.
       </p>
       <p className="rf-muted">{editable ? ownerHint : memberHint}</p>
       {error && (
@@ -63,7 +65,11 @@ function Settings({
           />
         ))}
       </div>
-      <StudioLink href="/settings/providers">Provider health and capabilities</StudioLink>
+      {footer ? (
+        footer(status?.gemini === true || status?.xai === true)
+      ) : (
+        <StudioLink href="/settings/providers">Provider health and capabilities</StudioLink>
+      )}
     </Panel>
   );
 }

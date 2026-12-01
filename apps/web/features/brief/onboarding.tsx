@@ -22,13 +22,9 @@ import { useGenerationKeys } from "../../components/studio-resources";
 import { GenerationKeyNotice } from "./generation-keys";
 import { GenerationKeyRequiredError, UnsupportedNarrationLanguageError } from "./client";
 
-import {
-  submissionCheckpoint,
-  SubmissionCheckpointError,
-  type Progress,
-  type SetupAction,
-  type PendingSetup,
-} from "./wizard-attempt";
+import { SubmissionCheckpointError, type Progress, type PendingSetup } from "./wizard-attempt";
+import { useRestoredSubmission } from "./onboarding-restored";
+import { OnboardingProviderKeys } from "./onboarding-provider-keys";
 import { submitSetup } from "./wizard-submission";
 import { WizardInputSchema, channelNameLimit, type WizardInput } from "./wizard-input";
 
@@ -44,7 +40,7 @@ export function Onboarding({
   onComplete?: ((workspace: Workspace) => void) | undefined;
 }): JSX.Element {
   const state = useOnboardingState({ onComplete, workspace });
-  return <OnboardingView {...state} />;
+  return <OnboardingView {...state} onComplete={onComplete} />;
 }
 type OnboardingState = {
   workspace: Workspace | undefined;
@@ -172,7 +168,7 @@ function useSetupSubmission(
     try {
       const workspace = await submitSetup(input, progress.current, budget, queue, scope);
       setCompleted(progress.current.action);
-      onComplete?.(workspace);
+      if (queue || workspace.role !== "OWNER") onComplete?.(workspace);
     } catch (error) {
       if (error instanceof UnsupportedNarrationLanguageError) {
         repair(error.message);
@@ -200,35 +196,6 @@ function useSetupSubmission(
     finish,
     setError,
   };
-}
-function useRestoredSubmission(
-  progress: OnboardingState["progress"],
-  scope: string | undefined,
-): {
-  restoring: boolean;
-  completed: SetupAction | undefined;
-  setCompleted: (action: SetupAction | undefined) => void;
-} {
-  const [restoring, setRestoring] = useState(true);
-  const [completed, setCompleted] = useState<SetupAction>();
-  useEffect(() => {
-    let active = true;
-    const restored = { ...progress.current };
-    void submissionCheckpoint(restored, scope)
-      .then(() => {
-        if (!active) return;
-        progress.current = restored;
-        if (restored.completed) setCompleted(restored.action);
-      })
-      .catch(() => undefined) // Confirm rechecks before sending anything and can report the error.
-      .finally(() => {
-        if (active) setRestoring(false);
-      });
-    return (): void => {
-      active = false;
-    };
-  }, [progress, scope]);
-  return { restoring, completed, setCompleted };
 }
 function stepError(
   step: number,
@@ -263,7 +230,16 @@ function stepError(
   )
     return { language: true, message: new UnsupportedNarrationLanguageError().message };
 }
-function OnboardingView({ error, queued, createdOnly, ...form }: OnboardingState): JSX.Element {
+function OnboardingView({
+  error,
+  queued,
+  createdOnly,
+  onComplete,
+  ...form
+}: OnboardingState & { onComplete: ((workspace: Workspace) => void) | undefined }): JSX.Element {
+  const createdWorkspace = form.progress.current.workspace;
+  if (queued && createdOnly && createdWorkspace?.role === "OWNER")
+    return <OnboardingProviderKeys workspace={createdWorkspace} onComplete={onComplete} />;
   if (queued)
     return (
       <StateMessage

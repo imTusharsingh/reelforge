@@ -45,7 +45,7 @@ export function GenerationKeyNotice({
         }
       >
         {newWorkspace ? (
-          "Create your channel first, then add a key in Settings → Provider keys."
+          "Create your channel first. You can add keys in the next step or later in Settings."
         ) : owner ? (
           <StudioLink href="/settings">Open Settings → Provider keys</StudioLink>
         ) : (

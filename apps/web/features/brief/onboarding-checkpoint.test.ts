@@ -83,11 +83,59 @@ it("lets a new workspace save the channel without making a paid request", async 
   await change("#setup-audience", "Adults");
   await submit();
   await submit();
-  expect(container.textContent).toContain("Create your channel first, then add a key");
+  expect(container.textContent).toContain(
+    "Create your channel first. You can add keys in the next step",
+  );
   expect(container.querySelector<HTMLButtonElement>('button[value="queue"]')?.disabled).toBe(true);
   await act(async () =>
     container.querySelector<HTMLButtonElement>('button[type="submit"]:not([value])')!.click(),
   );
   expect(container.textContent).toContain("channel and Brief are saved");
+  expect(stub.calls.filter(({ path }) => path.endsWith("/runs"))).toHaveLength(0);
+});
+
+it("allows first-time owners to save either key or leave without queueing a Short", async () => {
+  const complete = vi.fn();
+  stub.keys.gemini = false;
+  await render(createElement(Onboarding, { onComplete: complete }));
+  await change("#setup-channel-name", "ReelForge Testing");
+  await change("#setup-niche", "Science");
+  await change("#setup-audience", "Adults");
+  await submit();
+  await submit();
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[type="submit"]:not([value])')!.click(),
+  );
+  expect(complete).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("Optional: Connect AI providers");
+  await render(null);
+  await render(createElement(Onboarding, { onComplete: complete }));
+  expect(container.textContent).toContain("Optional: Connect AI providers");
+  expect(
+    stub.calls.filter(({ method, path }) => method === "POST" && path.endsWith("/channels")),
+  ).toHaveLength(1);
+
+  expect(
+    [...container.querySelectorAll("button")].some(
+      (button) => button.textContent === "Skip for now",
+    ),
+  ).toBe(true);
+
+  const entered = "fixture-only-" + crypto.randomUUID();
+  await change("#key-gemini", entered);
+  await submit('section[aria-labelledby="provider-gemini"] form');
+  expect(stub.calls).toContainEqual({
+    path: `/api/v1/workspaces/${workspaceId}/providers/gemini/key`,
+    method: "PUT",
+  });
+  expect(container.querySelector<HTMLInputElement>("#key-gemini")?.value).toBe("");
+  expect(JSON.stringify(history.state)).not.toContain(entered);
+  expect(JSON.stringify(sessionStorage)).not.toContain(entered);
+
+  const continueButton = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Continue to Studio",
+  );
+  await act(async () => continueButton!.click());
+  expect(complete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: workspaceId }));
   expect(stub.calls.filter(({ path }) => path.endsWith("/runs"))).toHaveLength(0);
 });

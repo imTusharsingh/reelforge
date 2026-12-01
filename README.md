@@ -104,7 +104,7 @@ Run these steps from the repository root.
    | Worker | `pnpm --filter @reelforge/worker start` | No HTTP listener               |
    | Web    | `pnpm --filter @reelforge/web dev`      | `http://localhost:3000`        |
 
-   Open the studio, create a channel, and set up its brief. A workspace owner must add a Gemini API key under **Settings → Provider keys** before queueing a Short. An xAI key is optional and enables the video fallback. Workspace-managed keys require `PROVIDER_KEY_ENCRYPTION_KEY`, a 32-byte key encoded as base64url. Keep the model IDs from the template configured for the provider runtime.
+   Open the studio, create a channel, and set up its brief. A workspace owner can add Gemini and xAI keys in the optional provider step after creating a channel, or skip it and add them under **Settings → Provider keys**. A Gemini key is required before queueing a Short. An xAI key is optional and enables the video fallback. Workspace-managed keys require `PROVIDER_KEY_ENCRYPTION_KEY`, a 32-byte key encoded as base64url. Keep the model IDs from the template configured for the provider runtime.
 
 The API and worker use only the current workspace’s saved AI provider keys, including in local development. Server environment keys and the old local opt-in are ignored. AI insight narratives also require a saved Gemini key.
 

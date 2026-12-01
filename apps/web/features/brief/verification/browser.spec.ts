@@ -46,6 +46,11 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
     page.getByRole("button", { name: "Create channel and start first Short" }),
   ).toBeDisabled();
   await page.getByRole("button", { name: "Create channel", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Optional: Connect AI providers" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Google Gemini" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "xAI", exact: true })).toBeVisible();
+  expect(runCalls).toBe(0);
+  await page.getByRole("button", { name: "Skip for now" }).click();
   await expect(page.getByRole("heading", { name: "Creator studio" })).toBeVisible();
   await page.getByRole("button", { name: "Skip tour" }).click();
   await configureGemini(page);
