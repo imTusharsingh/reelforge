@@ -30,10 +30,8 @@
   place-items: center;
   align-content: center;
   padding: 6rem clamp(1.2rem, 4vw, 3.5rem) 7rem;
-  margin-block-start: var(--rf-space-4);
   overflow: hidden;
-  border: 1px solid #35252a;
-  border-radius: clamp(18px, 3vw, 35px);
+  border-block-end: 1px solid #35252a;
   color: #fff3e9;
   background:
     radial-gradient(ellipse at 53% 59%, #2c1416 0%, transparent 61%),
@@ -80,6 +78,61 @@
   stroke: #f39562;
   stroke-width: 1.6;
   opacity: 0.34;
+}
+.heatGlow {
+  position: absolute;
+  inset: 0;
+  opacity: var(--heat-opacity, 0);
+  background: radial-gradient(
+    circle clamp(110px, 17vw, 260px) at var(--heat-x, 50%) var(--heat-y, 50%),
+    #ff8f522b,
+    #c2441d13 55%,
+    transparent 95%
+  );
+}
+.risingSparks {
+  position: absolute;
+  inset: 0;
+}
+.risingSparks span {
+  position: absolute;
+  inline-size: 3px;
+  block-size: 3px;
+  border-radius: 100%;
+  background: #ffc08c;
+  opacity: 0.35;
+}
+.risingSparks span:nth-child(3n + 1) {
+  background: #ff7f50;
+  inline-size: 5px;
+  block-size: 5px;
+  box-shadow: 0 0 10px #ff713ca6;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .heatGlow {
+    transition: opacity 260ms ease;
+  }
+  .risingSparks span {
+    animation: spark-rise 3.7s ease-out backwards;
+  }
+}
+@keyframes spark-rise {
+  0% {
+    transform: translate(0, 46px) scale(0.55);
+    opacity: 0;
+  }
+  42% {
+    opacity: 0.77;
+  }
+  100% {
+    transform: none;
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .heatGlow {
+    display: none;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .embers svg {
@@ -541,7 +594,8 @@
     grid-template-columns: 1fr;
     justify-items: start;
   }
-  .distantEmbers {
+  .distantEmbers,
+  .risingSparks span:nth-child(n + 10) {
     display: none;
   }
   .preview {

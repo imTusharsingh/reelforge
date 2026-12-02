@@ -122,6 +122,18 @@ async function checkEmberMotion(page: Page): Promise<void> {
   const field = page.locator("[data-ember-field]");
   const orbit = field.locator("[data-ember-orbit]");
   await page.evaluate(() => scrollTo(0, 0));
+  const hero = field.locator("..");
+  const bounds = (await hero.boundingBox())!;
+  expect(Math.abs(bounds.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(bounds.width - page.viewportSize()!.width)).toBeLessThanOrEqual(1);
+  const title = (await hero.getByRole("heading", { level: 1 }).boundingBox())!;
+  expect(Math.abs(title.x + title.width / 2 - bounds.width / 2)).toBeLessThanOrEqual(2);
+  await page.mouse.move(bounds.width * 0.8, Math.min(bounds.y + 120, 200));
+  await expect
+    .poll(() =>
+      field.evaluate((node) => (node as HTMLElement).style.getPropertyValue("--heat-opacity")),
+    )
+    .toBe("1");
   const before = await orbit.evaluate((node) => getComputedStyle(node).transform);
   await page.evaluate(() => scrollTo(0, 320));
   await expect

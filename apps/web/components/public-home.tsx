@@ -20,7 +20,7 @@ export function PublicHome(): JSX.Element {
           Sign in
         </Link>
       </header>
-      <main className={styles.main}>
+      <main>
         <section className={styles.hero} aria-labelledby="public-home-heading">
           <EmberField />
           <div className={styles.copy}>
@@ -54,8 +54,10 @@ export function PublicHome(): JSX.Element {
             <span aria-hidden="true">↓</span> Scroll to the demo
           </a>
         </section>
-        <EditBay preview={preview} />
-        <PublicHomeDetails />
+        <div className={styles.main}>
+          <EditBay preview={preview} />
+          <PublicHomeDetails />
+        </div>
       </main>
       <PublicHomeFooter />
     </div>

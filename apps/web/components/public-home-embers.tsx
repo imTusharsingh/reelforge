@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type JSX } from "react";
+import { useEffect, useRef, type CSSProperties, type JSX } from "react";
 import styles from "./public-home.module.css";
 
 type Ember = { x: number; y: number; r: number; hue: string; alpha: number };
@@ -43,6 +43,22 @@ function Dots({ dots }: { dots: readonly Ember[] }): JSX.Element {
   );
 }
 
+const liftSparks = Array.from({ length: 18 }, (_, index): CSSProperties => ({
+  insetInlineStart: `${3 + ((index * 37) % 94)}%`,
+  insetBlockStart: `${18 + ((index * 17) % 66)}%`,
+  animationDelay: `${(index % 6) * 140}ms`,
+}));
+
+function RisingSparks(): JSX.Element {
+  return (
+    <div className={styles.risingSparks} data-rising-sparks="">
+      {liftSparks.map((style, index) => (
+        <span key={index} style={style} />
+      ))}
+    </div>
+  );
+}
+
 export function EmberField(): JSX.Element {
   const field = useRef<HTMLDivElement>(null);
   useEffect(() => (field.current ? bindEmberMotion(field.current) : undefined), []);
@@ -71,6 +87,8 @@ export function EmberField(): JSX.Element {
           </g>
         </g>
       </svg>
+      <RisingSparks />
+      <div className={styles.heatGlow} data-hero-glow="" />
     </div>
   );
 }
@@ -84,9 +102,13 @@ function bindEmberMotion(field: HTMLDivElement): () => void {
   let frame = 0;
   let x = 0;
   let y = 0;
+  let heat = false;
   const paint = (): void => {
     frame = 0;
     const lift = Math.min(1, Math.max(0, -hero.getBoundingClientRect().top / hero.offsetHeight));
+    field.style.setProperty("--heat-x", `${(x / 76 + 0.5) * 100}%`);
+    field.style.setProperty("--heat-y", `${(y / 46 + 0.5) * 100}%`);
+    field.style.setProperty("--heat-opacity", heat && !reduced.matches ? "1" : "0");
     field.style.setProperty("--ember-x", reduced.matches ? "0px" : `${x}px`);
     field.style.setProperty("--ember-y", reduced.matches ? "0px" : `${y}px`);
     field.style.setProperty("--ember-scroll", reduced.matches ? "0px" : `${lift * -105}px`);
@@ -97,6 +119,7 @@ function bindEmberMotion(field: HTMLDivElement): () => void {
   const reset = (): void => {
     x = 0;
     y = 0;
+    heat = false;
     schedule();
   };
   const pointer = (event: PointerEvent): void => {
@@ -105,6 +128,7 @@ function bindEmberMotion(field: HTMLDivElement): () => void {
     if (!box.width || !box.height) return;
     x = ((event.clientX - box.left) / box.width - 0.5) * 76;
     y = ((event.clientY - box.top) / box.height - 0.5) * 46;
+    heat = true;
     schedule();
   };
   hero.addEventListener("pointermove", pointer, { passive: true });
