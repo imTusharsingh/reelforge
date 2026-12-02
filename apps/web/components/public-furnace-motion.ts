@@ -64,7 +64,7 @@ class FurnaceMotion {
     button.addEventListener("blur", this.resume, options);
     window.addEventListener("pointermove", this.trackPointer, { ...options, passive: true });
     window.addEventListener("resize", this.reset, options);
-    window.addEventListener("scroll", this.refresh, { ...options, passive: true });
+    window.addEventListener("scroll", this.onScroll, { ...options, passive: true });
     document.addEventListener("visibilitychange", this.reset, options);
     this.reduced.addEventListener("change", this.reset, options);
     const { left, right, top, bottom } = this.layout.bounds;
@@ -87,7 +87,7 @@ class FurnaceMotion {
     this.position = position;
     this.button.style.setProperty("--furnace-x", `${position.x}px`);
     this.button.style.setProperty("--furnace-y", `${position.y}px`);
-    // A dragged mascot follows its active pointer. Otherwise it can never mask a control.
+    // Leave the art visible, but let clicks through when a control moves under it.
     this.button.toggleAttribute("data-mascot-covered", !this.drag && !clear(this.layout, position));
     this.button.toggleAttribute("data-mascot-hearth", Math.abs(position.x) < 5 && position.y === 0);
   }
@@ -138,13 +138,19 @@ class FurnaceMotion {
     this.schedule(1_300);
   };
 
-  private readonly refresh = (): void => {
+  private refresh(): void {
     this.layout = measure(this.stage, this.button);
-    if (this.motion === "idle" && !this.drag && !clear(this.layout, this.position)) {
-      this.setPosition(floorNear(this.layout, this.position.x));
-    } else {
-      this.setPosition(this.position);
+    this.setPosition(this.position);
+  }
+
+  private readonly onScroll = (): void => {
+    this.refresh();
+    if (this.motion === "walking") {
+      window.cancelAnimationFrame(this.frame);
+      this.setMotion("idle");
     }
+    // Hold the mascot still throughout the gesture; resume only once scrolling settles.
+    if (this.motion === "idle" && !this.reaction) this.schedule(1_000);
   };
 
   private canRoam(): boolean {
@@ -213,13 +219,15 @@ class FurnaceMotion {
     const since = performance.now();
     const duration = clamp(distance(from, target) * 9, 520, 3_100);
     this.setMotion("walking");
+    let leavingOverlap = !clear(this.layout, from);
 
     const animate = (now: number): void => {
       const t = clamp((now - since) / duration, 0, 1);
       const next = interpolate(from, target, t * t * (3 - 2 * t));
 
-      if (!clear(this.layout, next)) {
-        this.setPosition(floorNear(this.layout, this.position.x));
+      if (clear(this.layout, next)) {
+        leavingOverlap = false;
+      } else if (!leavingOverlap) {
         this.rest();
         return;
       }

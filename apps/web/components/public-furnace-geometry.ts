@@ -73,11 +73,13 @@ export function distance(a: Point, b: Point): number {
 
 function clearPath(layout: FurnaceLayout, from: Point, to: Point): boolean {
   const samples = Math.max(1, Math.ceil(distance(from, to) / pad));
+  let leavingOverlap = !clear(layout, from);
   for (let step = 1; step <= samples; step += 1) {
-    if (!clear(layout, interpolate(from, to, step / samples))) return false;
+    if (clear(layout, interpolate(from, to, step / samples))) leavingOverlap = false;
+    else if (!leavingOverlap) return false;
   }
 
-  return true;
+  return !leavingOverlap;
 }
 
 export function floorNear(layout: FurnaceLayout, x: number): Point {
@@ -91,7 +93,7 @@ export function floorNear(layout: FurnaceLayout, x: number): Point {
     if (clear(layout, after)) return after;
   }
 
-  // No space on the floor. Keep the non-obstructing part of the overlay passive.
+  // No space on the floor. Keep the overlay passive over underlying controls.
   return { x: start, y: 0 };
 }
 

@@ -31,8 +31,10 @@
 }
 
 .mascot[data-mascot-covered] {
-  visibility: hidden;
   pointer-events: none;
+}
+.mascot[data-mascot-covered] .doodle {
+  opacity: 0.75;
 }
 
 .mascot[data-mascot-motion="thrown"],
