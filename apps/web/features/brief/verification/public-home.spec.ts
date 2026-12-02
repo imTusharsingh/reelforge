@@ -242,7 +242,7 @@ test("public homepage mascot stays in view and remembers the header toggle", asy
     /furnace-hide-shell/,
   );
 
-  await expect(stage).toHaveCSS("transition-delay", "0.78s");
+  await expect(stage).toHaveCSS("transition-delay", "1s");
   await expect(mascot).toBeHidden();
   await page.reload();
   await expect(header.getByRole("button", { name: "Show furnace mascot" })).toBeVisible();
@@ -251,6 +251,10 @@ test("public homepage mascot stays in view and remembers the header toggle", asy
   await header.getByRole("button", { name: "Show furnace mascot" }).click();
   await expect(stage).toHaveAttribute("data-powered", "true");
   await expect(glow).toHaveCSS("animation-name", /furnace-bloom/);
+  const shell = mascot.locator("[data-furnace-shell]");
+  const flame = mascot.locator("[data-furnace-flame]");
+  await expect(shell).toHaveCSS("animation-duration", "0.43s");
+  await expect(flame).toHaveCSS("animation-delay", "0.43s");
   await expect(mascot).toBeVisible();
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(glow).toHaveCSS("animation-name", "none");

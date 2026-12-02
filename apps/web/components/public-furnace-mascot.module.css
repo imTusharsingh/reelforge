@@ -125,29 +125,29 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .stage[data-powered="false"] {
-    transition: visibility 0s linear 780ms;
+    transition: visibility 0s linear 1000ms;
   }
 
   .stage[data-powered="false"] :is(.body, .leftFoot, .rightFoot, .shadow) {
-    animation: furnace-hide-shell 700ms ease-in both;
+    animation: furnace-hide-shell 920ms ease-in-out both;
   }
 
   .stage[data-powered="false"] .mascot .flame {
     transition:
-      scale 450ms cubic-bezier(0.35, 0.02, 0.7, 0.4),
-      opacity 420ms ease-in;
+      scale 420ms cubic-bezier(0.35, 0.02, 0.7, 0.4),
+      opacity 400ms ease-in;
   }
 
   .stage[data-powered="true"] :is(.body, .leftFoot, .rightFoot, .shadow) {
-    animation: furnace-reveal 1000ms ease-out both;
+    animation: furnace-reveal 430ms ease-out both;
   }
 
   .stage[data-powered="true"] .powerGlow {
-    animation: furnace-bloom 1100ms ease-out;
+    animation: furnace-bloom 860ms ease-out 500ms backwards;
   }
 
   .stage[data-powered="false"] .powerGlow {
-    animation: furnace-ember-cool 650ms ease-out;
+    animation: furnace-ember-cool 800ms ease-out;
   }
 
   .flame,
@@ -159,7 +159,7 @@
   }
 
   .stage[data-powered="true"] .flame {
-    animation: furnace-ignite 820ms ease-out;
+    animation: furnace-ignite 560ms ease-out 430ms backwards;
   }
 
   .mascot[data-mascot-motion="walking"] .body {
@@ -267,7 +267,7 @@
 
 @keyframes furnace-hide-shell {
   0%,
-  68% {
+  54% {
     opacity: var(--furnace-shell-opacity, 1);
   }
   100% {
@@ -276,8 +276,7 @@
 }
 
 @keyframes furnace-reveal {
-  0%,
-  42% {
+  from {
     opacity: 0;
   }
 }
