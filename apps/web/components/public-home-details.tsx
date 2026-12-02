@@ -3,6 +3,8 @@ import type { JSX } from "react";
 import { BrandLogo } from "./brand-logo";
 import { Icon, type IconName } from "./ui/icon";
 import { PublicHomeCard } from "./public-home-card";
+import { PublicHomeWorkflow } from "./public-home-workflow";
+import type { StoryboardExample } from "./public-storyboard";
 import styles from "./public-home-details.module.css";
 
 const anchors = [
@@ -14,72 +16,58 @@ const anchors = [
 const features: { icon: IconName; title: string; text: string }[] = [
   {
     icon: "film",
-    title: "Visuals that move",
-    text: "Turn a script and shot plan into full-motion clips for a vertical Short.",
+    title: "A vertical cut, with sound and captions",
+    text: "Get a 9:16 MP4 with full-motion visuals, narration, music, and captions burned into the cut.",
   },
   {
-    icon: "play",
-    title: "Narration and music",
-    text: "Choose a narrator and pace. ReelFurnace produces the voiceover and music for the cut.",
+    icon: "settings",
+    title: "A budget you set before generating",
+    text: "Check the estimate before you queue a Short, then see how the run’s spend compares with your budget.",
   },
   {
-    icon: "studio",
-    title: "Captions in sync",
-    text: "Captions are timed to the narration and burned into the final video.",
-  },
-];
-
-const steps = [
-  {
-    title: "Write the brief",
-    text: "Tell the studio who you’re making Shorts for, what you cover, and how your channel should sound.",
-  },
-  {
-    title: "Generate the cut",
-    text: "Set a budget and queue a Short. Follow the script, shots, audio, and assembly in the run timeline.",
-  },
-  {
-    title: "Review it",
-    text: "Watch the cut, read the Critic’s notes, and decide whether it’s ready. Approving a Short doesn’t publish it.",
-  },
-  {
-    title: "Choose when to share",
-    text: "Download the video or schedule it from Studio if your YouTube channel and publishing are set up.",
+    icon: "review",
+    title: "The final say stays with you",
+    text: "Watch the cut before it goes anywhere. Approving it never publishes it automatically.",
   },
 ];
 
 const controls = [
   {
-    title: "Keep spend visible",
-    text: "Check the estimated spend before queueing and track usage against run and workspace caps.",
+    title: "See where the budget went",
+    text: "Track usage at the run and workspace levels without hunting through provider dashboards.",
   },
   {
     title: "Use your own provider keys",
     text: "Workspace owners manage Gemini and optional xAI credentials in Settings. The public demo doesn’t use them.",
   },
   {
-    title: "Review before publishing",
-    text: "Approval and publishing are separate. A dry run tests the scheduling flow without uploading to YouTube.",
+    title: "Rehearse publishing",
+    text: "Try the scheduling flow in dry-run mode without uploading anything to YouTube.",
   },
 ];
 
 const ideas = [
   {
+    id: "explain",
     tag: "01 / Explain",
-    title: "Why does a city sound different at night?",
-    text: "Open with the question, then let the narration and visuals explain the answer.",
+    title: "Where do shadows go?",
+    text: "Open with a question and use a simple visual to show the answer.",
   },
   {
+    id: "story",
     tag: "02 / Tell a story",
-    title: "The road nobody takes",
+    title: "The long way",
     text: "Build a three-beat story: an unexpected turn, what the character finds, and why it matters.",
   },
   {
+    id: "series",
     tag: "03 / Build a series",
-    title: "One useful tip in every Short",
-    text: "Save the audience, voice, and style in a reusable channel brief. Change the topic for each episode.",
+    title: "One-minute desk reset",
+    text: "Share one useful tip per episode without reinventing the format each time.",
   },
-];
+] as const;
+
+export type HomeExample = StoryboardExample;
 
 const questions = [
   {
@@ -125,36 +113,51 @@ function Production(): JSX.Element {
         Give ReelFurnace a direction. It handles the production steps while you make the editorial
         decisions.
       </p>
-      <ul className={styles.cards}>
-        {features.map(({ icon, title, text }) => (
-          <PublicHomeCard key={title}>
-            <span className={styles.icon}>
-              <Icon name={icon} />
-            </span>
-            <h3>{title}</h3>
-            <p>{text}</p>
-          </PublicHomeCard>
-        ))}
-      </ul>
+      <div className={styles.delivery}>
+        <ShortCover />
+        <ul className={`${styles.cards} ${styles.deliverables}`}>
+          {features.map(({ icon, title, text }) => (
+            <PublicHomeCard key={title}>
+              <span className={styles.icon}>
+                <Icon name={icon} />
+              </span>
+              <div>
+                <h3>{title}</h3>
+                <p>{text}</p>
+              </div>
+            </PublicHomeCard>
+          ))}
+        </ul>
+      </div>
     </section>
   );
 }
 
-function Workflow(): JSX.Element {
+function ShortCover(): JSX.Element {
   return (
-    <section id="workflow" className={styles.section} aria-labelledby="workflow-title">
-      <p className={styles.kicker}>How it works</p>
-      <h2 id="workflow-title">From first frame to final cut.</h2>
-      <ol className={styles.steps}>
-        {steps.map(({ title, text }, index) => (
-          <PublicHomeCard key={title}>
-            <span aria-hidden="true">{`0${index + 1}`}</span>
-            <h3>{title}</h3>
-            <p>{text}</p>
-          </PublicHomeCard>
-        ))}
-      </ol>
-    </section>
+    <figure className={styles.shortExport} aria-label="Illustration of a vertical Short export">
+      <div className={styles.shortFrame} aria-hidden="true">
+        <span className={styles.shortTop}>
+          REELFURNACE <span>9:16</span>
+        </span>
+        <svg viewBox="0 0 180 320" preserveAspectRatio="xMidYMid slice" className={styles.shortArt}>
+          <circle cx="136" cy="93" r="39" fill="#f29a68" />
+          <path d="M0 210 58 112l27 59 30-42 65 91v100H0Z" fill="#3b2c4e" />
+          <path d="M0 242 31 185l37 31 27-16 39 9 46-42v153H0Z" fill="#292137" />
+          <path
+            d="M70 327c-8-40 31-49 41-66s-50-17-22-34l22-16"
+            fill="none"
+            stroke="#e29668"
+            strokeWidth="2"
+            strokeDasharray="4 4"
+          />
+        </svg>
+        <span className={styles.shortCaption}>Every great Short starts with a direction.</span>
+      </div>
+      <figcaption>
+        <span>FINAL CUT</span> Vertical MP4
+      </figcaption>
+    </figure>
   );
 }
 
@@ -185,18 +188,34 @@ function CreatorControls(): JSX.Element {
   );
 }
 
-function Ideas(): JSX.Element {
+export function PublicHomeExamples({
+  selected,
+  onSelect,
+}: {
+  selected: HomeExample;
+  onSelect: (example: HomeExample) => void;
+}): JSX.Element {
   return (
     <section className={styles.section} aria-labelledby="ideas-title">
       <p className={styles.kicker}>Three ways to begin</p>
       <h2 id="ideas-title">What could you make first?</h2>
-      <p>Try one of these directions for your first channel brief.</p>
+      <p>Choose a sample to load it in the edit bay. No account or AI credits needed.</p>
       <ul className={`${styles.cards} ${styles.ideas}`}>
-        {ideas.map(({ tag, title, text }) => (
+        {ideas.map(({ id, tag, title, text }) => (
           <PublicHomeCard key={title}>
             <p className={styles.kicker}>{tag}</p>
             <h3>{title}</h3>
             <p>{text}</p>
+            <button
+              type="button"
+              data-example-choice={id}
+              className={styles.exampleButton}
+              aria-label={`${selected === id ? "Loaded in edit bay" : "Load in edit bay"}: ${title}`}
+              aria-pressed={selected === id}
+              onClick={() => onSelect(id)}
+            >
+              <Icon name="play" /> {selected === id ? "Loaded in edit bay" : "Load in edit bay"}
+            </button>
           </PublicHomeCard>
         ))}
       </ul>
@@ -234,9 +253,8 @@ export function PublicHomeDetails(): JSX.Element {
   return (
     <>
       <Production />
-      <Workflow />
+      <PublicHomeWorkflow />
       <CreatorControls />
-      <Ideas />
       <Questions />
       <section className={styles.closing} aria-labelledby="closing-title">
         <p className={styles.kicker}>Your first Short</p>

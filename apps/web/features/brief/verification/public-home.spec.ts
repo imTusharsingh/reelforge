@@ -87,7 +87,7 @@ test("public homepage cards tilt only for mouse motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
   const cards = page.locator("[data-home-card]");
-  await expect(cards).toHaveCount(10);
+  await expect(cards).toHaveCount(6);
   for (const card of await cards.all()) {
     await card.hover();
     await expect(card).toHaveAttribute("style", /--card-scale: 1.025/);
@@ -114,6 +114,66 @@ test("public homepage cards tilt only for mouse motion", async ({ page }) => {
   await card.hover();
   await expect(card).not.toHaveAttribute("style", /--card-scale/);
   await expect(surface).toHaveCSS("transform", "none");
+});
+
+test("public homepage examples load three independent edits and show the export", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const preview = page.getByRole("figure", { name: "Interactive Short editor demo" });
+  const frame = preview.locator("[data-scene]");
+  await expect(preview).toHaveAttribute("data-example", "story");
+  await expect(page.locator("figcaption").filter({ hasText: "Vertical MP4" })).toBeVisible();
+
+  const samples = {
+    explain: "Where do shadows go?",
+    series: "One-minute desk reset",
+    story: "The long way",
+  };
+
+  for (const [key, title] of Object.entries(samples)) {
+    await preview.getByRole("button", { name: "Final cut", exact: true }).click();
+    await expect(frame).toHaveAttribute("data-scene", "final");
+    const sample = page.locator(`[data-example-choice="${key}"]`);
+    await sample.press("Enter");
+    await expect(preview).toHaveAttribute("data-example", key);
+    await expect(preview.locator("[data-storyboard-title]")).toHaveText(title);
+    await expect(frame).toHaveAttribute("data-scene", "hook");
+    await expect(frame).toHaveAttribute("data-playing", "false");
+    await expect(sample).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#public-demo-heading")).toBeFocused();
+  }
+});
+
+test("public homepage workflow follows scrolling and respects reduced motion", async ({ page }) => {
+  await page.goto("/");
+  const workflow = page.locator("#workflow");
+  await page.getByRole("link", { name: "How it works" }).click();
+  await expect
+    .poll(() =>
+      workflow.evaluate((node) =>
+        Math.abs(
+          node.getBoundingClientRect().top -
+            parseFloat(getComputedStyle(node).scrollMarginBlockStart),
+        ),
+      ),
+    )
+    .toBeLessThan(3);
+  await expect(workflow.locator("[data-workflow-step]")).toHaveCount(4);
+  await expect(workflow.locator("[data-workflow-step='brief']")).toHaveAttribute(
+    "data-workflow-active",
+  );
+  await expect(workflow.locator("[data-workflow-playhead]")).toBeVisible();
+  await page.evaluate(() => scrollBy({ top: 220, behavior: "instant" }));
+  await expect(workflow.locator("[data-workflow-active]")).not.toHaveAttribute(
+    "data-workflow-step",
+    "brief",
+  );
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(workflow.locator("[data-workflow-playhead]")).toBeHidden();
+  await expect(workflow.locator("[data-workflow-step]")).toHaveCount(4);
 });
 
 test("public homepage header stays sticky and turns to glass on scroll", async ({ page }) => {

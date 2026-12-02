@@ -5,7 +5,12 @@ import { useEffect, useRef, useState, type JSX, type Ref } from "react";
 import { Icon } from "./ui/icon";
 import { PublicHomeHeader } from "./public-home-header";
 import { StoryboardPreview, type PreviewHandle } from "./public-storyboard";
-import { PublicHomeDetails, PublicHomeFooter } from "./public-home-details";
+import {
+  PublicHomeDetails,
+  PublicHomeExamples,
+  PublicHomeFooter,
+  type HomeExample,
+} from "./public-home-details";
 import { PublicFurnaceMascot } from "./public-furnace-mascot";
 import { PublicHomeTitle } from "./public-home-title";
 import { EmberField } from "./public-home-embers";
@@ -39,9 +44,9 @@ function useMascotPreference(): [boolean | null, () => void] {
 }
 
 export function PublicHome(): JSX.Element {
-  const preview = useRef<PreviewHandle>(null);
   const [headlinePaused, setHeadlinePaused] = useState(false);
   const [mascotVisible, toggleMascot] = useMascotPreference();
+  const preview = useRef<PreviewHandle>(null);
 
   return (
     <div id="public-home-top" className={styles.page}>
@@ -100,17 +105,38 @@ export function PublicHome(): JSX.Element {
 }
 
 function EditBay({ preview }: { preview: Ref<PreviewHandle> }): JSX.Element {
+  const [example, setExample] = useState<HomeExample>("story");
+  const section = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  function selectExample(next: HomeExample): void {
+    setExample(next);
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    heading.current?.focus({ preventScroll: true });
+    section.current?.scrollIntoView({ behavior: reduce ? "instant" : "smooth", block: "start" });
+  }
+
   return (
-    <section id="public-demo" className={styles.demo} aria-labelledby="public-demo-heading">
-      <div className={styles.demoCopy}>
-        <p className={styles.demoKicker}>01 / The edit bay</p>
-        <h2 id="public-demo-heading">See a Short come together.</h2>
-        <p>
-          Play the sample, or jump from hook to final cut. Explore how the picture, narration, and
-          captions fit without creating an account or using AI credits.
-        </p>
-      </div>
-      <StoryboardPreview controls={preview} />
-    </section>
+    <>
+      <section
+        ref={section}
+        id="public-demo"
+        className={styles.demo}
+        aria-labelledby="public-demo-heading"
+      >
+        <div className={styles.demoCopy}>
+          <p className={styles.demoKicker}>01 / The edit bay</p>
+          <h2 ref={heading} tabIndex={-1} id="public-demo-heading">
+            See a Short come together.
+          </h2>
+          <p>
+            Play the illustrated sample, or jump from hook to final cut. See where narration and
+            captions fit in the edit without creating an account or using AI credits.
+          </p>
+        </div>
+        <StoryboardPreview controls={preview} example={example} />
+      </section>
+      <PublicHomeExamples selected={example} onSelect={selectExample} />
+    </>
   );
 }

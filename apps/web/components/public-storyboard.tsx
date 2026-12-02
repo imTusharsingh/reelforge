@@ -5,37 +5,22 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type Dispatch,
   type JSX,
   type PointerEvent,
   type Ref,
+  type SetStateAction,
 } from "react";
 import { Icon } from "./ui/icon";
+import { StoryboardArt } from "./public-storyboard-art";
+import {
+  storyboardExamples,
+  type StoryboardExample,
+  type StoryboardScene,
+} from "./public-storyboard-examples";
 import styles from "./public-home.module.css";
 
-const scenes = [
-  {
-    id: "hook",
-    name: "Hook",
-    title: "What if you took the long way home?",
-    stamp: "00:00",
-    ridge: "M0 504 70 435 108 467 207 294 266 380 360 320V640H0Z",
-  },
-  {
-    id: "story",
-    name: "Story",
-    title: "Some roads change what you notice.",
-    stamp: "00:10",
-    ridge: "M0 392 81 480 141 406 226 489 294 379 360 453V640H0Z",
-  },
-  {
-    id: "final",
-    name: "Final cut",
-    title: "The long way is worth it.",
-    stamp: "00:20",
-    ridge: "M0 378 68 432 148 396 213 434 310 336 360 389V640H0Z",
-  },
-] as const;
-type Scene = (typeof scenes)[number];
+export type { StoryboardExample } from "./public-storyboard-examples";
 
 function trackPointer(event: PointerEvent<HTMLElement>): void {
   if (event.pointerType !== "mouse") return;
@@ -79,22 +64,49 @@ function usePreviewAction(
   return preview;
 }
 
-export function StoryboardPreview({ controls }: { controls: Ref<PreviewHandle> }): JSX.Element {
+export function StoryboardPreview({
+  controls,
+  example = "story",
+}: {
+  controls: Ref<PreviewHandle>;
+  example?: StoryboardExample;
+}): JSX.Element {
+  return <StoryboardPlayer key={example} controls={controls} example={example} />;
+}
+
+function usePlaybackTicker(
+  index: number,
+  sceneCount: number,
+  playing: boolean,
+  setIndex: Dispatch<SetStateAction<number>>,
+  setPlaying: Dispatch<SetStateAction<boolean>>,
+): void {
+  useEffect(() => {
+    if (!playing) return;
+    const timer = window.setTimeout(() => {
+      if (index === sceneCount - 1) setPlaying(false);
+      else setIndex(index + 1);
+    }, 1900);
+    return (): void => window.clearTimeout(timer);
+  }, [index, playing, sceneCount, setIndex, setPlaying]);
+}
+
+function StoryboardPlayer({
+  controls,
+  example,
+}: {
+  controls: Ref<PreviewHandle>;
+  example: StoryboardExample;
+}): JSX.Element {
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const { scenes, title } = storyboardExamples[example];
   const scene = scenes[index]!;
   const preview = usePreviewAction(controls, () => {
     setIndex(0);
     setPlaying(true);
   });
-  useEffect(() => {
-    if (!playing) return;
-    const timer = window.setTimeout(() => {
-      if (index === scenes.length - 1) setPlaying(false);
-      else setIndex(index + 1);
-    }, 1900);
-    return (): void => window.clearTimeout(timer);
-  }, [index, playing]);
+  usePlaybackTicker(index, scenes.length, playing, setIndex, setPlaying);
   const togglePlayback = (): void => {
     if (!playing && index === scenes.length - 1) setIndex(0);
     setPlaying(!playing);
@@ -102,6 +114,7 @@ export function StoryboardPreview({ controls }: { controls: Ref<PreviewHandle> }
   return (
     <figure
       id="public-preview"
+      data-example={example}
       ref={preview}
       tabIndex={-1}
       className={styles.preview}
@@ -109,8 +122,8 @@ export function StoryboardPreview({ controls }: { controls: Ref<PreviewHandle> }
       onPointerLeave={resetPointer}
       aria-label="Interactive Short editor demo"
     >
-      <EditorHeader />
-      <EditorStage scene={scene} playing={playing} />
+      <EditorHeader title={title} />
+      <EditorStage example={example} title={title} scene={scene} playing={playing} />
       <div className={styles.edit}>
         <div className={styles.editHeader}>
           <button className={styles.play} type="button" onClick={togglePlayback}>
@@ -120,6 +133,7 @@ export function StoryboardPreview({ controls }: { controls: Ref<PreviewHandle> }
           <span className={styles.time}>{scene.stamp} / 00:30</span>
         </div>
         <DemoTimeline
+          scenes={scenes}
           index={index}
           choose={(position) => {
             setPlaying(false);
@@ -127,7 +141,7 @@ export function StoryboardPreview({ controls }: { controls: Ref<PreviewHandle> }
           }}
         />
         <span className={styles.visuallyHidden} role="status">
-          {scene.title}
+          {title}: {scene.title}
         </span>
       </div>
     </figure>
@@ -135,9 +149,11 @@ export function StoryboardPreview({ controls }: { controls: Ref<PreviewHandle> }
 }
 
 function DemoTimeline({
+  scenes,
   index,
   choose,
 }: {
+  scenes: readonly StoryboardScene[];
   index: number;
   choose: (index: number) => void;
 }): JSX.Element {
@@ -160,18 +176,25 @@ function DemoTimeline({
   );
 }
 
-function EditorHeader(): JSX.Element {
+function EditorHeader({ title }: { title: string }): JSX.Element {
   return (
     <figcaption className={styles.previewHeader}>
       <span>
-        <Icon name="film" /> Preview studio
+        <Icon name="film" /> <span data-storyboard-title="">{title}</span>
       </span>
       <span className={styles.demoBadge}>Interactive demo</span>
     </figcaption>
   );
 }
 
-function EditorStage({ scene, playing }: { scene: Scene; playing: boolean }): JSX.Element {
+interface SceneFrameProps {
+  example: StoryboardExample;
+  title: string;
+  scene: StoryboardScene;
+  playing: boolean;
+}
+
+function EditorStage({ example, title, scene, playing }: SceneFrameProps): JSX.Element {
   return (
     <div className={styles.stage}>
       <div className={styles.stageGrid} aria-hidden="true" />
@@ -184,7 +207,7 @@ function EditorStage({ scene, playing }: { scene: Scene; playing: boolean }): JS
         <span>VOICEOVER</span>
         <span className={styles.waveform} />
       </div>
-      <SceneFrame key={scene.id} scene={scene} playing={playing} />
+      <SceneFrame key={scene.id} example={example} title={title} scene={scene} playing={playing} />
       <div className={styles.ccLabel} aria-hidden="true">
         <span>CC</span> Captions
       </div>
@@ -192,25 +215,15 @@ function EditorStage({ scene, playing }: { scene: Scene; playing: boolean }): JS
   );
 }
 
-function SceneFrame({ scene, playing }: { scene: Scene; playing: boolean }): JSX.Element {
+function SceneFrame({ example, title, scene, playing }: SceneFrameProps): JSX.Element {
   return (
     <div className={styles.video} data-scene={scene.id} data-playing={playing} aria-hidden="true">
-      <svg viewBox="0 0 360 640" className={styles.art} preserveAspectRatio="xMidYMid slice">
-        <path
-          className={styles.ridgeBack}
-          d="M0 341 55 300 130 371 230 247 298 302 360 238V640H0Z"
-        />
-        <path className={styles.ridgeFront} d={scene.ridge} />
-        <path
-          className={styles.road}
-          d="M131 650c104-105 165-151 137-180-13-14-86-10-79-34 4-12 27-25 50-38"
-        />
-      </svg>
+      <StoryboardArt example={example} scene={scene.id} />
       <span className={styles.frameTag}>
         <i /> IN FRAME
       </span>
       <div className={styles.frameCopy}>
-        <span>THE LONG WAY</span>
+        <span>{title.toUpperCase()}</span>
         <b>{scene.title}</b>
       </div>
     </div>
