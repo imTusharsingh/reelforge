@@ -92,6 +92,19 @@ try {
   assert.equal(result.words.map(w => w.text).join(" "), transcript);
   assert.equal(result.cues.map(c => c.text).join(" "), transcript);
   const pauseMid = Number(probe(a).format.duration) + pause/2;
+  const paced = mk("paced-diagnostic.wav");
+  ff(["-i", voice, "-af", "atempo=1", "-t", "30", "-ar", "16000", "-ac", "1", paced]);
+  const detection = require("node:child_process").spawnSync("ffmpeg", ["-nostdin", "-i", paced, "-af", "silencedetect=n=-45dB:d=0.8", "-f", "null", "-"], {encoding: "utf8"});
+  assert.equal(detection.status, 0, detection.stderr);
+  console.log("SILENCE", detection.stderr.split("\n").filter(l => l.includes("silence_")));
+  const { captionPhrases } = await import(resolve("apps/api/dist/modules/composition/phrase-captions.js"));
+  for (const [kind, chunks] of [["words", transcript.split(/\s+/u)], ["phrases", captionPhrases(transcript)], ["nonspeech-removed", captionPhrases(transcript)]]) {
+    const txt = mk(kind + ".txt"), out = mk(kind + ".json");
+    writeFileSync(txt, chunks.join("\n"));
+    run(process.env.ALIGNMENT_PYTHON_PATH, ["-m", "aeneas.tools.execute_task", paced, txt, "task_language=eng|is_text_type=plain|os_task_file_format=json|task_adjust_boundary_no_zero=" + (kind === "words" ? "False" : "True") + (kind === "nonspeech-removed" ? "|task_adjust_boundary_nonspeech_min=1.000|task_adjust_boundary_nonspeech_string=REMOVE" : ""), out, "-r=ffmpeg_sample_rate=22050|mfcc_mask_nonspeech=True|aba_no_zero_duration=0.080|ffmpeg_path=ffmpeg|ffprobe_path=ffprobe|cew=False"]);
+    console.log(kind, JSON.parse(readFileSync(out)).fragments.filter(f => Number(f.end) > pauseMid - 3 && Number(f.begin) < pauseMid + 3));
+  }
+  console.log("CUES_AUDIT", result.cues, "PAUSE_PIXELS", whiteAt(video, pauseMid), "FINAL_PIXELS", whiteAt(video, (result.cues.at(-1).start + result.cues.at(-1).end)/2));
   assert.ok(result.cues.every(c => !(c.start < pauseMid && c.end > pauseMid)), "caption spills into the intentional pause");
   const last = result.cues.at(-1);
   assert.ok(last.text.endsWith("over time."));
