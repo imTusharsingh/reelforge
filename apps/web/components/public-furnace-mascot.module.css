@@ -1,8 +1,10 @@
 .stage {
   position: fixed;
   z-index: 3;
-  inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
-    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) auto
+    env(safe-area-inset-left, 0px);
+  /* The small viewport stays steady as mobile browser chrome shows or hides. */
+  block-size: calc(100svh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   pointer-events: none;
 }
 

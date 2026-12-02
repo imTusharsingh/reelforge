@@ -48,3 +48,35 @@ test("public homepage mascot pauses ambient walking during a scroll gesture", as
   await page.clock.runFor(400);
   expect(await mascot.boundingBox()).toEqual(stopped);
 });
+
+test("public homepage mascot keeps its screen position when a swipe changes viewport height", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.addInitScript((): void => {
+    Math.random = (): number => 0.2;
+  });
+  await page.goto("/");
+  const mascot = page.getByRole("button", { name: "Furnace mascot", exact: true });
+  await expect(mascot).toBeVisible();
+  await page.clock.runFor(1_700);
+  await expect(mascot).toHaveAttribute("data-mascot-motion", "walking");
+  await page.evaluate(() => scrollBy({ top: 130, behavior: "instant" }));
+  await page.clock.runFor(100);
+  await expect(mascot).toHaveAttribute("data-mascot-motion", "idle");
+  const fixed = (await mascot.boundingBox())!;
+  const viewport = page.viewportSize()!;
+
+  await page.setViewportSize({ width: viewport.width, height: viewport.height + 86 });
+  await page.clock.runFor(100);
+  const expanded = (await mascot.boundingBox())!;
+  expect(expanded.x).toBeCloseTo(fixed.x, 0);
+  expect(expanded.y).toBeCloseTo(fixed.y, 0);
+
+  await page.setViewportSize(viewport);
+  await page.evaluate(() => scrollBy({ top: 160, behavior: "instant" }));
+  await page.clock.runFor(380);
+  const compact = (await mascot.boundingBox())!;
+  expect(compact.x).toBeCloseTo(fixed.x, 0);
+  expect(compact.y).toBeCloseTo(fixed.y, 0);
+});

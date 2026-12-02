@@ -43,6 +43,7 @@ class FurnaceMotion {
   private reaction = 0;
   private drag: Drag | null = null;
   private hovering = false;
+  private viewportWidth = window.innerWidth;
   private suppressClick = false;
 
   constructor(
@@ -63,8 +64,12 @@ class FurnaceMotion {
     button.addEventListener("focus", this.focus, options);
     button.addEventListener("blur", this.resume, options);
     window.addEventListener("pointermove", this.trackPointer, { ...options, passive: true });
-    window.addEventListener("resize", this.reset, options);
-    window.addEventListener("scroll", this.onScroll, { ...options, passive: true });
+    window.addEventListener("resize", this.onResize, options);
+    window.visualViewport?.addEventListener("resize", this.onResize, options);
+    const passive = { ...options, passive: true };
+    window.addEventListener("touchmove", this.pauseRoaming, passive);
+    window.addEventListener("wheel", this.pauseRoaming, passive);
+    window.addEventListener("scroll", this.onScroll, passive);
     document.addEventListener("visibilitychange", this.reset, options);
     this.reduced.addEventListener("change", this.reset, options);
     const { left, right, top, bottom } = this.layout.bounds;
@@ -139,18 +144,40 @@ class FurnaceMotion {
   };
 
   private refresh(): void {
+    const before = this.layout.anchor;
     this.layout = measure(this.stage, this.button);
-    this.setPosition(this.position);
+    const { anchor, bounds } = this.layout;
+    this.setPosition({
+      x: clamp(this.position.x + before.x - anchor.x, bounds.left, bounds.right),
+      y: clamp(this.position.y + before.y - anchor.y, bounds.top, bounds.bottom),
+    });
   }
 
   private readonly onScroll = (): void => {
+    this.pauseRoaming();
     this.refresh();
+  };
+
+  private readonly pauseRoaming = (): void => {
     if (this.motion === "walking") {
       window.cancelAnimationFrame(this.frame);
       this.setMotion("idle");
     }
-    // Hold the mascot still throughout the gesture; resume only once scrolling settles.
     if (this.motion === "idle" && !this.reaction) this.schedule(1_000);
+  };
+
+  private readonly onResize = (): void => {
+    const width = window.innerWidth;
+    if (width !== this.viewportWidth) {
+      this.viewportWidth = width;
+      this.reset();
+      return;
+    }
+
+    // A mobile address-bar transition can send resize during a swipe.
+    // Keep the last screen point instead of treating it as a fresh layout.
+    this.pauseRoaming();
+    this.refresh();
   };
 
   private canRoam(): boolean {
