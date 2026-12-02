@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, type JSX } from "react";
+import { FurnaceCursorFire } from "./public-furnace-cursor";
 import { furnaceShots } from "./public-furnace-volley";
 import { mountFurnaceMascot } from "./public-furnace-motion";
 import styles from "./public-furnace-mascot.module.css";
@@ -35,6 +36,7 @@ export function PublicFurnaceMascot({ visible }: { visible: boolean }): JSX.Elem
       >
         <FurnaceDoodle />
       </button>
+      <FurnaceCursorFire />
     </div>
   );
 }
@@ -87,6 +89,7 @@ function FurnaceDoodle(): JSX.Element {
       </g>
       <FlameBurst />
       <FurnaceBody enamel={enamel} />
+      <FurnaceHands />
       <FurnaceAccents />
       <g className={styles.fireball} data-furnace-fireball="">
         <g className={styles.fireballShape}>
@@ -113,11 +116,42 @@ function FlameBurst(): JSX.Element {
       </defs>
       {furnaceShots.map((index) => (
         <g key={index} className={styles.projectile} data-furnace-projectile="">
-          <g transform="translate(48 28)">
-            <use href={`#${ember}`} className={styles.projectileFlight} />
-          </g>
+          <use href={`#${ember}`} className={styles.projectileFlight} />
         </g>
       ))}
+    </g>
+  );
+}
+
+function FurnaceHands(): JSX.Element {
+  return (
+    <g className={styles.body}>
+      <FurnaceHand side="left" />
+      <FurnaceHand side="right" />
+    </g>
+  );
+}
+
+function FurnaceHand({ side }: { side: "left" | "right" }): JSX.Element {
+  return (
+    <g
+      data-furnace-hand={side}
+      transform={side === "left" ? "translate(96 0) scale(-1 1)" : undefined}
+    >
+      <path
+        d="M67 65 Q78 67 80 72"
+        fill="none"
+        stroke="#a65545"
+        strokeWidth="5"
+        strokeLinecap="round"
+      />
+      <g data-furnace-mitt="" transform="translate(80 72)">
+        <path d="M-4-3 2-4 5-1 4 4-2 5-5 2Z" fill="#ff9d69" stroke="#633039" strokeWidth="1.4" />
+        <g className={styles.heldEmber} data-furnace-pickup="">
+          <path d="M-4-5q-3-4 1-6 2-2 3-5 6 6 4 10-3 3-8 1Z" fill="#ff9951" />
+          <circle cx="0" cy="-8" r="2" fill="#fff0a8" />
+        </g>
+      </g>
     </g>
   );
 }
@@ -147,7 +181,6 @@ function FurnaceBody({ enamel }: { enamel: string }): JSX.Element {
       strokeWidth="3"
       strokeLinejoin="round"
     >
-      <path d="M29 65 15 67l-3 8 5 4 12-6M66 65l14 1 4 7-4 5-13-5" fill="#f58d61" />
       <path d="M29 63h38l4 12-5 7H29l-5-7Z" fill="#744640" />
       <path d="M38 70h20l2 4-3 4H39l-3-4Z" fill="#331e25" stroke="#a36754" strokeWidth="1.6" />
       <path

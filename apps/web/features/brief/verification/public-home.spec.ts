@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Locator } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 test("public hero previews a Short on mobile and desktop", async ({ page }) => {
@@ -175,17 +175,15 @@ test("public homepage furnace responds to keys, flames up, and can be tossed", a
   const fired = burst.locator("[data-volley-fired]");
   await expect(shots).toHaveCount(5);
   await expect(burst).toHaveCSS("pointer-events", "none");
+  await expect(mascot.locator("[data-held-ember]")).toHaveCount(1);
   await expect(shots.first()).toHaveAttribute("data-volley-fired");
   if (page.viewportSize()!.width >= 500) {
-    const firstAim = await shots.first().evaluate((node) => getComputedStyle(node).transform);
-    await page.mouse.move(1100, 300);
-    await expect(shots.last()).toHaveAttribute("data-volley-fired");
-    await expect(shots.first()).toHaveCSS("transform", firstAim);
-    await expect(shots.last()).not.toHaveCSS("transform", firstAim);
+    await checkFireballHit(page, mascot, shots);
   }
   await expect(fired).toHaveCount(5);
   await expect(mascot).not.toHaveAttribute("data-mascot-burst");
   await expect(fired).toHaveCount(0);
+  await expect(mascot.locator("..")).not.toHaveAttribute("data-furnace-cursor-lit");
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.reload();
@@ -195,6 +193,25 @@ test("public homepage furnace responds to keys, flames up, and can be tossed", a
   await expect(mascot).toHaveAttribute("data-mascot-motion", "idle");
   await expect(burst).toHaveCSS("display", "none");
 });
+
+async function checkFireballHit(page: Page, mascot: Locator, shots: Locator): Promise<void> {
+  const stage = mascot.locator("..");
+  const firstAim = await shots.first().getAttribute("transform");
+  const landing = (await mascot.boundingBox())!;
+  const x = Math.round(
+    Math.min(page.viewportSize()!.width - 24, landing.x + landing.width / 2 + 170),
+  );
+  const y = Math.round(landing.y - 70);
+  await page.mouse.move(x, y);
+  await expect(stage).toHaveAttribute("data-furnace-cursor-lit");
+  const fire = stage.locator("[data-furnace-cursor-fire]");
+  await expect(fire).toHaveCSS("pointer-events", "none");
+  await expect(shots.last()).toHaveAttribute("data-volley-fired");
+  await expect(shots.first()).toHaveAttribute("transform", firstAim!);
+  await expect(shots.last()).not.toHaveAttribute("transform", firstAim!);
+  await page.mouse.move(x - 25, y - 30);
+  await expect(stage).toHaveCSS("--cursor-fire-x", `${x - 25}px`);
+}
 
 test("public homepage mascot stays in view and remembers the header toggle", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });

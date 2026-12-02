@@ -50,7 +50,7 @@ class FurnaceMotion {
     private readonly button: HTMLButtonElement,
   ) {
     this.layout = measure(stage, button);
-    this.volley = new FurnaceVolley(button);
+    this.volley = new FurnaceVolley(button, stage);
     const options = { signal: this.listeners.signal };
     button.addEventListener("pointerdown", this.grab, options);
     button.addEventListener("pointermove", this.move, options);
@@ -310,7 +310,7 @@ class FurnaceMotion {
     this.setMotion("idle");
     this.refresh();
     this.setPosition(floorNear(this.layout, this.position.x));
-    this.react(mood, 1_500);
+    this.react(mood, mood === "crying" ? 3_650 : 1_350);
     if (mood === "crying" && !this.reduced.matches) {
       this.volley.start((): Point => this.cursor);
     }

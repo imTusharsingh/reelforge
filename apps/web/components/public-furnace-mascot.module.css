@@ -365,6 +365,15 @@
   }
 }
 
+.heldEmber {
+  opacity: 0;
+}
+
+.heldEmber[data-held-ember] {
+  opacity: 1;
+  filter: drop-shadow(0 0 6px #ff9e57);
+}
+
 .burst,
 .projectile {
   display: none;
@@ -372,36 +381,14 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .stage[data-powered="true"] .mascot[data-mascot-burst] .burst,
-  .projectile[data-volley-fired] {
+  .projectile[data-volley-fired]:not([data-shot-spent]) {
     display: block;
     pointer-events: none;
   }
 
-  .projectile[data-volley-fired] {
-    transform-box: view-box;
-    transform-origin: 50% 29.167%;
-    transform: rotate(var(--shot-angle));
-  }
-
-  .projectile[data-volley-fired] .projectileFlight {
-    filter: drop-shadow(0 0 5px #ff81377a);
-    animation: furnace-projectile-flight 520ms ease-out both;
-  }
-}
-
-@keyframes furnace-projectile-flight {
-  0% {
-    opacity: 0;
-    transform: translateX(0) scale(0.35);
-  }
-  22% {
-    opacity: 1;
-  }
-  65% {
-    opacity: 0.93;
-  }
-  100% {
-    opacity: 0;
-    transform: translateX(var(--shot-distance)) scale(0.68);
+  .projectileFlight {
+    opacity: var(--shot-alpha, 0);
+    transform: translateX(var(--shot-travel, 0px)) scale(1.65);
+    filter: drop-shadow(0 0 7px #ff8137a0);
   }
 }
