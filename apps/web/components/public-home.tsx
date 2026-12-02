@@ -1,34 +1,64 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX, type Ref } from "react";
 import { Icon } from "./ui/icon";
-import { BrandLogo } from "./brand-logo";
+import { PublicHomeHeader } from "./public-home-header";
 import { StoryboardPreview, type PreviewHandle } from "./public-storyboard";
-import { PublicHomeDetails, PublicHomeFooter, PublicHomeNav } from "./public-home-details";
+import {
+  PublicHomeDetails,
+  PublicHomeExamples,
+  PublicHomeFooter,
+  type HomeExample,
+} from "./public-home-details";
+import { PublicFurnaceMascot } from "./public-furnace-mascot";
+import { PublicHomeTitle } from "./public-home-title";
+import { EmberField } from "./public-home-embers";
 import styles from "./public-home.module.css";
 
+const mascotPreference = "reelfurnace.home-mascot-hidden";
+
+function useMascotPreference(): [boolean | null, () => void] {
+  const [visible, setVisible] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    try {
+      setVisible(localStorage.getItem(mascotPreference) !== "true");
+    } catch {
+      setVisible(true);
+    }
+  }, []);
+
+  function toggle(): void {
+    const wasVisible = visible !== false;
+    try {
+      localStorage.setItem(mascotPreference, String(wasVisible));
+    } catch {
+      // The toggle still works when storage is unavailable.
+    }
+
+    setVisible(!wasVisible);
+  }
+
+  return [visible, toggle];
+}
+
 export function PublicHome(): JSX.Element {
+  const [headlinePaused, setHeadlinePaused] = useState(false);
+  const [mascotVisible, toggleMascot] = useMascotPreference();
   const preview = useRef<PreviewHandle>(null);
+
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <BrandLogo />
-        <PublicHomeNav />
-        <Link className="rf-button rf-button--secondary" href="/sign-in">
-          Sign in
-        </Link>
-      </header>
-      <main className={styles.main}>
+    <div id="public-home-top" className={styles.page}>
+      <PublicHomeHeader mascotVisible={mascotVisible ?? true} toggleMascot={toggleMascot} />
+      <main>
         <section className={styles.hero} aria-labelledby="public-home-heading">
-          <HeroBackdrop />
+          <EmberField />
           <div className={styles.copy}>
             <p className={styles.kicker}>
               <Icon name="film" /> The AI studio for YouTube Shorts
             </p>
-            <h1 id="public-home-heading">
-              Make ideas <em>move.</em>
-            </h1>
+            <PublicHomeTitle paused={headlinePaused} />
             <p className={styles.intro}>
               Turn a channel brief into a full-motion Short with narration, music, and captions. You
               set the budget. You approve the cut.
@@ -45,38 +75,68 @@ export function PublicHome(): JSX.Element {
                 <Icon name="play" /> Explore the demo
               </button>
             </div>
-            <p className={styles.note}>
-              <Icon name="check" /> Preview the cut before it goes live.
-            </p>
+            <div className={styles.heroMeta}>
+              <p className={styles.note}>
+                <Icon name="check" /> Preview the cut before it goes live.
+              </p>
+              <button
+                className={styles.motionToggle}
+                type="button"
+                onClick={() => setHeadlinePaused((paused) => !paused)}
+                aria-label={headlinePaused ? "Play headline animation" : "Pause headline animation"}
+              >
+                {headlinePaused ? "Play animation" : "Pause animation"}
+              </button>
+            </div>
           </div>
-          <StoryboardPreview controls={preview} />
+          <a className={styles.scrollCue} href="#public-demo">
+            <span aria-hidden="true">↓</span> Scroll to the demo
+          </a>
         </section>
-        <PublicHomeDetails />
+        <div className={styles.main}>
+          <EditBay preview={preview} />
+          <PublicHomeDetails />
+        </div>
       </main>
       <PublicHomeFooter />
+      {mascotVisible !== null && <PublicFurnaceMascot visible={mascotVisible} />}
     </div>
   );
 }
 
-function HeroBackdrop(): JSX.Element {
+function EditBay({ preview }: { preview: Ref<PreviewHandle> }): JSX.Element {
+  const [example, setExample] = useState<HomeExample>("story");
+  const section = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  function selectExample(next: HomeExample): void {
+    setExample(next);
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    heading.current?.focus({ preventScroll: true });
+    section.current?.scrollIntoView({ behavior: reduce ? "instant" : "smooth", block: "start" });
+  }
+
   return (
-    <div className={styles.heroBackdrop} aria-hidden="true">
-      <div className={styles.filmRail} data-hero-rail="first">
-        <span>
-          <Icon name="film" />
-        </span>
-        <span />
-        <span>
-          <Icon name="play" />
-        </span>
-      </div>
-      <div className={styles.filmRail} data-hero-rail="second">
-        <span />
-        <span>
-          <Icon name="film" />
-        </span>
-        <span />
-      </div>
-    </div>
+    <>
+      <section
+        ref={section}
+        id="public-demo"
+        className={styles.demo}
+        aria-labelledby="public-demo-heading"
+      >
+        <div className={styles.demoCopy}>
+          <p className={styles.demoKicker}>01 / The edit bay</p>
+          <h2 ref={heading} tabIndex={-1} id="public-demo-heading">
+            See a Short come together.
+          </h2>
+          <p>
+            Play the illustrated sample, or jump from hook to final cut. See where narration and
+            captions fit in the edit without creating an account or using AI credits.
+          </p>
+        </div>
+        <StoryboardPreview controls={preview} example={example} />
+      </section>
+      <PublicHomeExamples selected={example} onSelect={selectExample} />
+    </>
   );
 }
