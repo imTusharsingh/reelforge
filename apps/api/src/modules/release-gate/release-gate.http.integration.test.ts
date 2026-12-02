@@ -59,6 +59,7 @@ const REVIEWED_UNSCOPED_ROUTES: readonly string[] = [
   "GET /social-accounts/oauth/:platform/callback",
   "GET /runs/:id",
   "GET /runs/:id/events",
+  "GET /runs/:id/progress",
   "GET /runs/:id/artifacts/:stepId/:checksum",
   "POST /runs",
   "POST /runs/:id/approve",
