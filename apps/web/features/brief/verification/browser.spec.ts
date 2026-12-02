@@ -91,14 +91,7 @@ test("public hero previews a Short on mobile and desktop", async ({ page }) => {
   await expect(studio).toHaveAttribute("style", /--look-x:/);
   await page.getByRole("heading", { name: "Make ideas move." }).hover();
   await expect(studio).not.toHaveAttribute("style", /--look-x:/);
-  const rail = page.locator('[data-hero-rail="first"]');
-  await page.evaluate(() => scrollTo(0, 0));
-  const beforeScroll = await rail.evaluate((node) => getComputedStyle(node).transform);
-  await page.evaluate(() => scrollTo(0, 320));
-  await expect
-    .poll(() => rail.evaluate((node) => getComputedStyle(node).transform))
-    .not.toBe(beforeScroll);
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  await checkEmberMotion(page);
   await frame.hover();
   await expect(studio).not.toHaveAttribute("style", /--look-x:/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -124,6 +117,23 @@ test("public hero previews a Short on mobile and desktop", async ({ page }) => {
   await checkPublicMark(page, "dark");
   await accessible(page);
 });
+
+async function checkEmberMotion(page: Page): Promise<void> {
+  const field = page.locator("[data-ember-field]");
+  const orbit = field.locator("[data-ember-orbit]");
+  await page.evaluate(() => scrollTo(0, 0));
+  const before = await orbit.evaluate((node) => getComputedStyle(node).transform);
+  await page.evaluate(() => scrollTo(0, 320));
+  await expect
+    .poll(() => orbit.evaluate((node) => getComputedStyle(node).transform))
+    .not.toBe(before);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect
+    .poll(() =>
+      field.evaluate((node) => (node as HTMLElement).style.getPropertyValue("--ember-scroll")),
+    )
+    .toBe("0px");
+}
 
 async function checkPublicMark(page: Page, mode: "light" | "dark"): Promise<void> {
   const brand = page.getByRole("banner").getByRole("img", { name: "ReelFurnace", exact: true });

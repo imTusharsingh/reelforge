@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, type JSX } from "react";
+import { useRef, type JSX, type Ref } from "react";
 import { Icon } from "./ui/icon";
 import { BrandLogo } from "./brand-logo";
 import { StoryboardPreview, type PreviewHandle } from "./public-storyboard";
 import { PublicHomeDetails, PublicHomeFooter, PublicHomeNav } from "./public-home-details";
+import { EmberField } from "./public-home-embers";
 import styles from "./public-home.module.css";
 
 export function PublicHome(): JSX.Element {
@@ -21,7 +22,7 @@ export function PublicHome(): JSX.Element {
       </header>
       <main className={styles.main}>
         <section className={styles.hero} aria-labelledby="public-home-heading">
-          <HeroBackdrop />
+          <EmberField />
           <div className={styles.copy}>
             <p className={styles.kicker}>
               <Icon name="film" /> The AI studio for YouTube Shorts
@@ -49,8 +50,11 @@ export function PublicHome(): JSX.Element {
               <Icon name="check" /> Preview the cut before it goes live.
             </p>
           </div>
-          <StoryboardPreview controls={preview} />
+          <a className={styles.scrollCue} href="#public-demo">
+            <span aria-hidden="true">↓</span> Scroll to the demo
+          </a>
         </section>
+        <EditBay preview={preview} />
         <PublicHomeDetails />
       </main>
       <PublicHomeFooter />
@@ -58,25 +62,18 @@ export function PublicHome(): JSX.Element {
   );
 }
 
-function HeroBackdrop(): JSX.Element {
+function EditBay({ preview }: { preview: Ref<PreviewHandle> }): JSX.Element {
   return (
-    <div className={styles.heroBackdrop} aria-hidden="true">
-      <div className={styles.filmRail} data-hero-rail="first">
-        <span>
-          <Icon name="film" />
-        </span>
-        <span />
-        <span>
-          <Icon name="play" />
-        </span>
+    <section id="public-demo" className={styles.demo} aria-labelledby="public-demo-heading">
+      <div className={styles.demoCopy}>
+        <p className={styles.demoKicker}>01 / The edit bay</p>
+        <h2 id="public-demo-heading">See a Short come together.</h2>
+        <p>
+          Play the sample, or jump from hook to final cut. Explore how the picture, narration, and
+          captions fit without creating an account or using AI credits.
+        </p>
       </div>
-      <div className={styles.filmRail} data-hero-rail="second">
-        <span />
-        <span>
-          <Icon name="film" />
-        </span>
-        <span />
-      </div>
-    </div>
+      <StoryboardPreview controls={preview} />
+    </section>
   );
 }
