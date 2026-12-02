@@ -57,6 +57,17 @@ describe.skipIf(databaseUrl === undefined)("C5 authenticated account HTTP routes
       .send({ currentPassword: "current-password-123", newPassword: "new-password-12345" })
       .expect(401);
   });
+  it("treats an unreadable saved session as signed out without ignoring bearer auth", async () => {
+    const client = request(app.getHttpServer() as never);
+    const cookie = "reelforge_session=%";
+    await client.get("/api/v1/auth/me").set("Cookie", cookie).expect(401);
+    await client
+      .get("/api/v1/auth/me")
+      .set("Cookie", cookie)
+      .set("Authorization", `Bearer ${token}`)
+      .expect(200);
+  });
+
   it("returns neutral signup guidance for an existing normalized email without changing its account", async () => {
     const email = `${userId}@account-http.invalid`;
     const duplicatePassword = "replacement-password-12345";

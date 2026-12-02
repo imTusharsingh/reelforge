@@ -5,6 +5,8 @@ import type { RunJob } from "./runs.types.js";
 
 export type RunQueueHealth = "NOT_CONFIGURED" | "CONFIGURED" | "UNREACHABLE";
 
+export type RunQueuePort = Pick<RunsQueue, "health" | "enqueue" | "fanout" | "close">;
+
 export const RUN_QUEUE = "video-runs-v3";
 export class RunsQueue {
   private readonly queue: Queue<RunJob>;

@@ -6,6 +6,7 @@ import {
   type VideoGenPort,
 } from "@reelforge/ai-providers";
 import type { Prisma } from "@reelforge/database";
+import { ConflictException } from "@nestjs/common";
 import { lockBooks } from "../usage-budget/text-admission-lock.js";
 import { decimalToMinor, minorToNumber } from "../usage-budget/usage-budget.money.js";
 import type { UsageBudgetService } from "../usage-budget/usage-budget.service.js";
@@ -68,4 +69,31 @@ export async function recordSubmissionRefusal(
       },
     },
   });
+}
+
+/** Don't expose replay-safe evidence while the original admission still holds budget. */
+export async function recordNonDispatch(
+  tx: Prisma.TransactionClient,
+  budgets: Pick<UsageBudgetService, "release">,
+  scope: { workspaceId: string; channelId: string | null; correlationId: string },
+  reservation: PaidCallReservation | null,
+): Promise<void> {
+  const { workspaceId, correlationId } = scope;
+  await lockBooks(tx, scope);
+  const recorded = await tx.providerRequest.updateMany({
+    where: { workspaceId, correlationId, errorCode: "PENDING" },
+    data: {
+      errorCode: "NOT_DISPATCHED",
+      actualCost: "0",
+      responseMetadata: {
+        reservationId: reservation?.reservationId ?? null,
+        estimateMinor: reservation?.estimateMinor ?? null,
+        dispatched: false,
+        costKnown: true,
+      },
+    },
+  });
+  if (recorded.count !== 1) throw new ConflictException("Provider admission changed");
+  if (reservation)
+    await budgets.release(workspaceId, reservation.reservationId, "NOT_DISPATCHED", tx);
 }

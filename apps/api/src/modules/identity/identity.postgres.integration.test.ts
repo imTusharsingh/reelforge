@@ -36,6 +36,39 @@ suite("C5 identity account (PostgreSQL)", () => {
     await db.$disconnect();
   });
 
+  it("rolls back registration and permits a retry if recording success fails", async () => {
+    if (!db) return;
+    const newEmail = `${randomUUID()}@registration.integration.invalid`;
+    const auditFailure = new Error("simulated auth audit write outage");
+    const faulted = db.$extends({
+      query: {
+        authEvent: {
+          create(): never {
+            throw auditFailure;
+          },
+        },
+      },
+    });
+    try {
+      await expect(
+        new IdentityService(faulted as never).register(newEmail, newPassword),
+      ).rejects.toBe(auditFailure);
+      expect(await db.user.findUnique({ where: { email: newEmail } })).toBeNull();
+      const service = new IdentityService(db);
+      const { userId: newUser, token } = await service.register(newEmail, newPassword);
+      await expect(service.principalForToken(token)).resolves.toMatchObject({ userId: newUser });
+      expect(
+        await db.authEvent.count({ where: { userId: newUser, eventType: "auth.registered" } }),
+      ).toBe(1);
+    } finally {
+      const user = await db.user.findUnique({ where: { email: newEmail } });
+      if (user) {
+        await db.authEvent.deleteMany({ where: { userId: user.id } });
+        await db.user.delete({ where: { id: user.id } });
+      }
+    }
+  });
+
   it("me returns profile without secrets", async () => {
     if (!db) return;
     const service = new IdentityService(db as never);

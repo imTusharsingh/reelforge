@@ -30,11 +30,13 @@ import {
   type Json,
   type Transaction,
 } from "./runs.types.js";
-import type { RunQueueHealth, RunsQueue } from "./runs.queue.js";
+import type { RunQueueHealth, RunQueuePort } from "./runs.queue.js";
 import type { ProviderKeyPins } from "../openai/provider-key-version.js";
 import { defaultProviderModels, type ProviderModels } from "@reelforge/ai-providers";
 import { WorkspaceModels } from "../openai/workspace-models.js";
 import { ProviderKeys } from "../openai/provider-keys.js";
+import { bestEffortRelayNudge } from "./wake/wake-nudge.js";
+import { recordActiveRunWake } from "./wake/wake-queue.js";
 import type { RunsEvents } from "./runs.events.js";
 
 @Injectable()
@@ -43,7 +45,7 @@ export class RunsService {
     return this.queue?.health() ?? "NOT_CONFIGURED";
   }
 
-  public queue: RunsQueue | null = null;
+  public queue: RunQueuePort | null = null;
   public events: RunsEvents | null = null;
   public constructor(
     public readonly store: RunsStore,
@@ -77,7 +79,7 @@ export class RunsService {
     const requestContext = currentContext(),
       traceparent = requestContext && formatTraceparent(requestContext);
     try {
-      return await this.store.db.$transaction(async (tx) => {
+      const created = await this.store.db.$transaction(async (tx) => {
         const scoped = this.store.scoped(context, tx);
         const run = await scoped.videoRun.create({
           data: {
@@ -99,23 +101,33 @@ export class RunsService {
             }),
           },
         });
-        await scoped.runEvent.create({
-          data: {
-            workspaceId: context.workspaceId,
-            runId: run.id,
-            sequence: 1,
-            type: "created",
-            correlationId: run.correlationId,
-            payload: { state: "PLANNING" },
-          },
-        });
+        await this.recordCreation(scoped, tx, run);
         return run;
       });
+      if (this.store.useWakeOutbox) await bestEffortRelayNudge();
+      return created;
     } catch (error) {
       const winner = await db.videoRun.findFirst({ where: { idempotencyKey } });
       if (winner) return this.replay(winner, briefId);
       throw error;
     }
+  }
+  private async recordCreation(
+    scoped: ReturnType<RunsStore["scoped"]>,
+    tx: Transaction,
+    run: Run,
+  ): Promise<void> {
+    await scoped.runEvent.create({
+      data: {
+        workspaceId: run.workspaceId,
+        runId: run.id,
+        sequence: 1,
+        type: "created",
+        correlationId: run.correlationId,
+        payload: { state: "PLANNING" },
+      },
+    });
+    if (this.store.useWakeOutbox) await recordActiveRunWake(tx, run, run.revision);
   }
   private async providerSnapshot(
     context: Context,

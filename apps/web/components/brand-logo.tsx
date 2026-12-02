@@ -6,7 +6,7 @@ export function BrandLogo(): JSX.Element {
     <span className="rf-brand" role="img" aria-label="ReelFurnace">
       <img
         className="rf-brand__mark"
-        src="/brand/reelforge-mark.svg"
+        src="/brand/reelfurnace-mark.svg"
         alt=""
         width={44}
         height={44}

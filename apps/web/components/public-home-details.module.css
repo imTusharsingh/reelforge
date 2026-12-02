@@ -1,0 +1,201 @@
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: clamp(12px, 3vw, 35px);
+  font-size: 0.86rem;
+}
+.nav a,
+.footer a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  color: var(--rf-muted);
+  text-decoration: none;
+  font-weight: 650;
+}
+.nav a:hover,
+.footer a:hover {
+  color: var(--rf-accent);
+  text-decoration: underline;
+}
+.section {
+  padding-block: clamp(2.7rem, 6vw, 5.25rem);
+  border-block-start: 1px solid var(--rf-border);
+  scroll-margin-block-start: 12px;
+}
+.section h2,
+.controlPanel h2,
+.closing h2 {
+  font-size: clamp(2.05rem, 4.8vw, 4rem);
+  line-height: 0.99;
+  letter-spacing: -0.062em;
+  text-wrap: balance;
+}
+.section > p:not(.kicker),
+.controlPanel > div > p:not(.kicker) {
+  max-inline-size: 60ch;
+  margin-block-start: 14px;
+}
+.kicker {
+  margin-block-end: 12px;
+  color: var(--rf-accent);
+  font:
+    680 0.72rem/1.5 ui-monospace,
+    monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.cards,
+.steps,
+.checks {
+  display: grid;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+  gap: 12px;
+}
+.cards {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cards li {
+  padding: clamp(16px, 2.5vw, 28px);
+  background: var(--rf-surface);
+  border: 1px solid var(--rf-border);
+  border-radius: 14px;
+}
+.cards h3,
+.steps h3,
+.checks h3 {
+  margin-block: 7px 4px;
+  font-size: 1.1rem;
+}
+.icon {
+  display: grid;
+  place-items: center;
+  inline-size: 38px;
+  block-size: 38px;
+  flex: 0 0 38px;
+  border-radius: 8px;
+  background: var(--rf-accent-dim);
+  color: var(--rf-accent);
+}
+.steps {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.steps li {
+  border-block-start: 2px solid var(--rf-input-border);
+  padding: 13px 8px 0 0;
+}
+.steps li > span {
+  color: var(--rf-accent);
+  font:
+    700 0.83rem ui-monospace,
+    monospace;
+}
+.controlPanel,
+.faq {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(20px, 5vw, 70px);
+}
+.controlPanel {
+  padding: clamp(24px, 5vw, 62px);
+  border: 1px solid var(--rf-input-border);
+  border-radius: 22px;
+  background:
+    radial-gradient(ellipse at 0 100%, var(--rf-raised), transparent 70%), var(--rf-surface);
+  margin-block-end: clamp(2.7rem, 6vw, 5.25rem);
+  scroll-margin-block-start: 16px;
+}
+.checks {
+  margin: 0;
+}
+.checks li {
+  display: flex;
+  gap: 12px;
+  padding-block: 7px 14px;
+  border-block-end: 1px solid var(--rf-border);
+}
+.checks li:last-child {
+  border: 0;
+  padding-block-end: 0;
+}
+.checks h3 {
+  margin-block-start: 0;
+}
+.ideas li {
+  border-block-start: 2px solid var(--rf-accent);
+  background: linear-gradient(150deg, var(--rf-accent-dim), var(--rf-surface) 74%);
+}
+.faq details {
+  border-block-end: 1px solid var(--rf-border);
+}
+.faq summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  list-style: none;
+  padding-block: 14px;
+  font-weight: 700;
+}
+.faq summary::-webkit-details-marker {
+  display: none;
+}
+.faq summary svg {
+  flex-shrink: 0;
+  color: var(--rf-accent);
+}
+.faq details[open] summary svg {
+  rotate: 180deg;
+}
+.faq details p {
+  padding-block-end: 16px;
+}
+.closing {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: clamp(22px, 6vw, 60px);
+  border: 1px solid var(--rf-border);
+  border-radius: 20px;
+  background: var(--rf-accent-dim);
+}
+.closing .kicker {
+  margin: 0;
+}
+.closing p {
+  max-inline-size: 50ch;
+}
+.closing :global(.rf-button) {
+  margin-block-start: 7px;
+}
+.footer {
+  inline-size: min(100% - clamp(2rem, 8vw, 7rem), 78rem);
+  margin: clamp(30px, 6vw, 70px) auto 0;
+  border-block-start: 1px solid var(--rf-border);
+  padding-block: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: center;
+}
+.footer a {
+  margin-inline-start: auto;
+}
+@media (max-width: 720px) {
+  .nav {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .cards,
+  .controlPanel,
+  .faq {
+    grid-template-columns: 1fr;
+  }
+  .steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

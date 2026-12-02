@@ -1,0 +1,1 @@
+ALTER TABLE "run_wakes" ADD COLUMN "repair_attempts" INTEGER NOT NULL DEFAULT 0;

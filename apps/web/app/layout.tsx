@@ -9,7 +9,7 @@ import { StudioNavigationGuard } from "../components/studio-link";
 export const metadata: Metadata = {
   title: "ReelFurnace",
   description: "Creator studio for producing and publishing Shorts",
-  icons: { icon: "/brand/reelforge-mark.svg" },
+  icons: { icon: "/brand/reelfurnace-mark.svg" },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>): ReactNode {

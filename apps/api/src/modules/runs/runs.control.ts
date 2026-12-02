@@ -36,6 +36,7 @@ import {
 } from "../usage-budget/run-admission-state.js";
 import { closeReleasedMedia } from "../usage-budget/run-paid-admission.js";
 import { openCritics } from "../usage-budget/critic-admission.js";
+import { saveResume } from "./wake/wake-queue.js";
 
 const resumableStoppedStages = [
   "PLANNING",
@@ -288,7 +289,7 @@ export class RunsControl {
       }
       if (current.state === "PAUSED_BUDGET") await rearmDeniedKeyframes(db, tx, current);
       if (audioHold) await completeAudioOwnerResume(db, id);
-      await db.videoRun.updateMany({ where: { id }, data: { state, pauseReason: null } });
+      await saveResume(db, current, state, context.userId);
       return {
         value: true,
         payload: { from: current.state, to: state, reason: null },

@@ -18,6 +18,7 @@ const paths = {
   workspace: "M4 7h16v13H4zM8 7V4h8v3M4 12h16m-9 0v2h2v-2",
   film: "M4 5h16v14H4zM8 5v14m8-14v14M4 10h4m-4 4h4m8-4h4m-4 4h4",
   play: "m9 5 11 7-11 7z",
+  pause: "M9 6v12m6-12v12",
   plus: "M12 5v14M5 12h14",
 } as const;
 

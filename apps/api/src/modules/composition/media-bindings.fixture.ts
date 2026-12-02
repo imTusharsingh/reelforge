@@ -117,7 +117,7 @@ export function bindMedia(
   const frames = new MediaFrames(access, jobs, ports, new SpawnProcessRunner()),
     planning = new MediaPlanning(access, accounts, jobs, ports);
   const renderer = new MediaRenderer(t.storage, new SpawnProcessRunner(), fixtureWordAligner);
-  const assembly = new MediaAssembly(access, jobs, ports, planning, renderer);
+  const assembly = new MediaAssembly(access, jobs, ports, planning, renderer, t.storage);
   mapping.set(MediaAssembly, assembly);
   const timing = new EarlyNarration(access, jobs, ports, planning, renderer);
   const binding = new MediaBindings(

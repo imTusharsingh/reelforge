@@ -61,8 +61,14 @@ export class IdentityService {
       },
       ...(displayName === undefined ? {} : { displayName }),
     };
-    const user = await this.db.user
-      .create({ data, select: { id: true } })
+    const user = await this.db
+      .$transaction(async (tx) => {
+        const created = await tx.user.create({ data, select: { id: true } });
+        await tx.authEvent.create({
+          data: { userId: created.id, eventType: "auth.registered", outcome: "success" },
+        });
+        return created;
+      })
       .catch((error: unknown) => {
         if (!emailConflict(error)) throw error;
         throw new ConflictException({
@@ -70,9 +76,6 @@ export class IdentityService {
           message: "Try signing in, resetting your password, or using a different email address.",
         });
       });
-    await this.db.authEvent.create({
-      data: { userId: user.id, eventType: "auth.registered", outcome: "success" },
-    });
     return { userId: user.id, token };
   }
 

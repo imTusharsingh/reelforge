@@ -1,0 +1,67 @@
+# Compile workspace dependencies, then deploy a portable production API package.
+FROM node:24-bookworm-slim AS app-build
+WORKDIR /source
+RUN apt-get update && apt-get install --no-install-recommends -y openssl \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install --global pnpm@12.16.1
+COPY . .
+RUN pnpm install --frozen-lockfile
+RUN DATABASE_URL=postgresql://unused:unused@127.0.0.1:1/unused \
+    pnpm -r --filter '@reelforge/api...' --workspace-concurrency=1 --if-present build
+RUN pnpm --filter @reelforge/api deploy --prod --legacy /bundle
+
+# Build legacy forced-alignment extensions against the same distribution as the runtime.
+FROM node:24-bookworm-slim AS alignment-build
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y build-essential libespeak-dev python3-dev python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/align \
+    && /opt/align/bin/pip install --no-cache-dir 'numpy==1.26.4' 'setuptools==69.5.1' 'wheel==0.43.0' \
+    && /opt/align/bin/pip install --no-cache-dir --no-build-isolation 'aeneas==1.7.3.0'
+
+FROM node:24-bookworm-slim AS native-tools
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y ffmpeg espeak fonts-dejavu-core openssl python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=alignment-build /opt/align /opt/align
+ENV ALIGNMENT_PYTHON_PATH=/opt/align/bin/python
+
+FROM native-tools AS native-base
+WORKDIR /opt/reelfurnace
+COPY --from=app-build /bundle ./apps/api
+ENV NODE_ENV=production
+USER node
+RUN node apps/api/dist/render-task/main.js --check-native
+# Standard HTTP origin for all endpoints, including large uploads and range downloads.
+FROM native-base AS api-http
+ENV PORT=3001
+CMD ["node", "apps/api/dist/main.js"]
+
+# Explicitly opt into the buffered API only after media has a native origin.
+FROM api-http AS api-lambda
+COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:1.1.0 /lambda-adapter /opt/extensions/lambda-adapter
+ENV PORT=8080 \
+    AWS_LWA_PORT=8080 \
+    AWS_LWA_READINESS_CHECK_PATH="/api/v1/health?probe=readiness" \
+    AWS_LWA_READINESS_CHECK_HEALTHY_STATUS=200 \
+    AWS_LWA_READINESS_CHECK_TIMEOUT_SECONDS=120 \
+    AWS_LWA_INVOKE_MODE=buffered
+CMD ["sh", "-ec", "test \"$REELFURNACE_BUFFERED_MEDIA_ROUTING\" = verified || { echo \"Buffered API requires a verified native media origin. Use the api-http target.\" >&2; exit 1; }; exec node apps/api/dist/main.js"]
+
+FROM app-build AS local-build
+ENV NEXT_TELEMETRY_DISABLED=1 REELFORGE_API_ORIGIN=http://api:3001
+RUN DATABASE_URL=postgresql://unused:unused@127.0.0.1:1/unused pnpm build \
+    && mkdir -p apps/web/.next/cache
+
+FROM native-tools AS local
+WORKDIR /source
+RUN npm install --global pnpm@12.16.1 \
+    && install -d -o node -g node /var/lib/reelfurnace/assets /var/lib/reelfurnace/keys
+COPY --from=local-build --chown=node:node /source /source
+ENV NEXT_TELEMETRY_DISABLED=1
+USER node
+RUN node apps/api/dist/render-task/main.js --check-native
+
+# Keep the render target as the default image and give it no HTTP extension.
+FROM native-base AS render
+CMD ["node", "apps/api/dist/render-task/main.js"]

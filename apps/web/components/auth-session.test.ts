@@ -39,6 +39,21 @@ describe("onboarding session generation fences", () => {
     await session.retry();
     expect(session.snapshot()).toMatchObject({ view: "onboarding", booting: false });
   });
+  it("offers the just-created workspace immediately instead of reopening initial setup", async () => {
+    const list = vi.spyOn(api, "listWorkspaces").mockResolvedValue([]);
+    const session = new AuthSession();
+    await session.load();
+    session.choose(workspace);
+    session.switchWorkspace();
+    expect(session.snapshot()).toMatchObject({
+      view: "onboarding",
+      selected: null,
+      workspaces: [workspace],
+    });
+    session.choose(workspace);
+    expect(session.snapshot().workspaces).toEqual([workspace]);
+    expect(list).toHaveBeenCalledOnce();
+  });
   it.each([401, 403])("clears denied sessions (%s)", async (status) => {
     vi.spyOn(api, "listWorkspaces").mockRejectedValue(new ApiError(status, "denied"));
     const session = new AuthSession();

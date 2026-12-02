@@ -1,3 +1,4 @@
+import { reserveNewUpload, writeAndPublishAsset } from "./asset-upload-write.js";
 import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
@@ -39,7 +40,6 @@ import { STORAGE_PORT } from "./storage/storage.port.js";
 import type { StoragePort } from "./storage/storage.port.js";
 
 const editableRoles = new Set(["OWNER", "EDITOR"]);
-
 type PersistedAsset = Awaited<ReturnType<Database["asset"]["create"]>>;
 
 @Injectable()
@@ -93,29 +93,8 @@ export class AssetService {
     const rights = validateRights(input.rights);
     if (rights.ownership !== "USER_UPLOADED")
       throw new BadRequestException("User uploads must record ownership USER_UPLOADED");
-    const assetId = randomUUID();
-    const objectKey = buildAssetObjectKey(assetId, 1, validated.mediaType);
-    const pending = await this.db.asset.create({
-      data: {
-        id: assetId,
-        workspaceId: context.workspaceId,
-        objectKey,
-        mediaType: validated.mediaType,
-        filename: validated.filename,
-        byteSize: validated.byteSize,
-        checksumSha256: validated.checksumSha256,
-        version: 1,
-        rootAssetId: assetId,
-        ownership: rights.ownership,
-        status: "PENDING",
-        licenseType: rights.licenseType,
-        ...(rights.licenseTerms === undefined ? {} : { licenseTerms: rights.licenseTerms }),
-        rightsHolder: rights.rightsHolder,
-        rightsAttestedAt: new Date(),
-        createdByUserId: context.userId,
-      },
-    });
-    return this.writeAndPublish(context, pending, input.body);
+    const pending = await reserveNewUpload(this.db, context, validated, rights);
+    return writeAndPublishAsset(this.db, this.storage, context, pending, input.body);
   }
 
   public async uploadVersion(
@@ -169,7 +148,7 @@ export class AssetService {
         createdByUserId: context.userId,
       },
     });
-    return this.writeAndPublish(context, pending, input.body);
+    return writeAndPublishAsset(this.db, this.storage, context, pending, input.body);
   }
 
   /**
@@ -408,52 +387,6 @@ export class AssetService {
       context: (row.context ?? null) as AssetUsageRecord["context"],
       createdAt: row.createdAt,
     }));
-  }
-
-  private async writeAndPublish(
-    context: WorkspaceContext,
-    pending: PersistedAsset,
-    body: Buffer,
-  ): Promise<AssetRecord> {
-    let stored;
-    try {
-      stored = await this.storage.putObject({
-        workspaceId: context.workspaceId,
-        objectKey: pending.objectKey,
-        body,
-        contentType: pending.mediaType,
-      });
-    } catch {
-      await this.db.asset
-        .update({
-          where: { workspaceId_id: { workspaceId: context.workspaceId, id: pending.id } },
-          data: { status: "FAILED" },
-        })
-        .catch(() => undefined);
-      throw new ServiceUnavailableException(
-        "Asset storage write failed; the upload was not recorded as successful",
-      );
-    }
-    if (stored.checksumSha256 !== pending.checksumSha256 || stored.byteSize !== pending.byteSize) {
-      await this.db.asset
-        .update({
-          where: { workspaceId_id: { workspaceId: context.workspaceId, id: pending.id } },
-          data: { status: "FAILED" },
-        })
-        .catch(() => undefined);
-      throw new ServiceUnavailableException(
-        "Asset storage returned a checksum or size that does not match the uploaded bytes",
-      );
-    }
-    return this.db.asset.update({
-      where: { workspaceId_id: { workspaceId: context.workspaceId, id: pending.id } },
-      data: {
-        status: "PUBLISHED",
-        checksumSha256: stored.checksumSha256,
-        byteSize: stored.byteSize,
-        deliveryChunkHashes: deliveryChunkHashes(body),
-      },
-    });
   }
 
   private maxBytes(): number {

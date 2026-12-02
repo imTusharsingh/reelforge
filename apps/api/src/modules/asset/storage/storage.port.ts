@@ -25,18 +25,35 @@ export type StoragePutResult = Readonly<{
   checksumSha256: string;
 }>;
 
-/**
- * Storage port for the asset library. The local adapter is the only runtime
- * adapter implemented in M04. A future S3-compatible adapter must implement the
- * same contract and must fail clearly when it cannot perform a real write.
- */
 export type StorageReader = {
   byteSize: number;
   read(offset: number, length: number): Promise<Buffer>;
   close(): Promise<void>;
 };
 
+export type VersionedDownload = Readonly<{
+  workspaceId: string;
+  objectKey: string;
+  checksumSha256: string;
+  byteSize: number;
+  expiresInSeconds: number;
+}>;
+
+export type DirectUpload = {
+  uploadId: string;
+  workspaceId: string;
+  byteSize: number;
+  contentType: string;
+};
+export type DirectUploadPort = {
+  prepare(input: DirectUpload): Promise<{ url: string; fields: Record<string, string> }>;
+  read(input: DirectUpload): Promise<Buffer>;
+  remove(input: DirectUpload): Promise<void>;
+};
+
 export interface StoragePort {
+  readonly directUpload?: DirectUploadPort | undefined;
+  signedVersionedDownload?(input: VersionedDownload): Promise<string | undefined>;
   openObject?(input: { workspaceId: string; objectKey: string }): Promise<StorageReader>;
   /** Publish a complete object atomically and remove temporary bytes on failure. */
   putObject(input: StoragePutInput): Promise<StoragePutResult>;

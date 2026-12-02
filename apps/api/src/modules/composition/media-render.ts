@@ -22,15 +22,26 @@ type NarrationInput = Pick<
   "workspaceId" | "narration" | "transcript" | "language" | "pace"
 >;
 
-type RenderMediaInput = {
+type RenderAsset = Pick<MediaReceipt, "objectKey" | "checksumSha256">;
+
+type RenderMediaInput<TAsset extends RenderAsset = RenderAsset> = {
   workspaceId: string;
-  clips: { receipt: MediaReceipt; seconds: number; transition: string }[];
-  narration: MediaReceipt;
-  music: MediaReceipt;
+  clips: { receipt: TAsset; seconds: number; transition: string }[];
+  narration: TAsset;
+  music: TAsset;
   transcript: string;
   language: string;
   pace: number;
 };
+type RenderedMedia = {
+  video: Buffer;
+  cover: Buffer;
+  words: AlignedWord[];
+  highlights: (AlignedWord | null)[];
+  cues: CaptionCue[];
+  duration: number;
+};
+
 @Injectable()
 export class MediaRenderer {
   public constructor(
@@ -38,14 +49,11 @@ export class MediaRenderer {
     private readonly runner: SpawnProcessRunner,
     @Inject(LocalWordAligner) private readonly aligner: WordAligner,
   ) {}
-  public async render(input: RenderMediaInput): Promise<{
-    video: Buffer;
-    cover: Buffer;
-    words: AlignedWord[];
-    highlights: (AlignedWord | null)[];
-    cues: CaptionCue[];
-    duration: number;
-  }> {
+  public render(input: RenderMediaInput<MediaReceipt>): Promise<RenderedMedia> {
+    return this.renderFromAssets(input);
+  }
+
+  public async renderFromAssets(input: RenderMediaInput): Promise<RenderedMedia> {
     const root = await mkdtemp(join(tmpdir(), "reelforge-v5-"));
     try {
       const seconds = input.clips.reduce((sum, clip) => sum + clip.seconds, 0);
@@ -206,7 +214,7 @@ export class MediaRenderer {
   }
   private async materialize(
     workspaceId: string,
-    receipt: MediaReceipt,
+    receipt: RenderAsset,
     path: string,
   ): Promise<void> {
     const bytes = await this.storage.getObject({ workspaceId, objectKey: receipt.objectKey });

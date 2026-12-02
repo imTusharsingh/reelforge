@@ -10,13 +10,26 @@ export const palettes = [
     label: "Aperture",
     description: "Cool slate surfaces with a restrained teal accent.",
   },
+  {
+    id: "forge",
+    label: "Ember",
+    description: "Charcoal and warm paper with a furnace-orange accent.",
+  },
+  { id: "saffron", label: "Saffron", description: "Warm parchment and an amber-gold accent." },
+  { id: "moss", label: "Moss", description: "Soft stone surfaces with a botanical green." },
+  { id: "fjord", label: "Fjord", description: "Deep slate and a clear Arctic blue." },
+  { id: "iris", label: "Iris", description: "Ink and lavender surfaces with a vivid violet." },
+  { id: "rose", label: "Rose", description: "Plum shadows and a raspberry accent." },
+  {
+    id: "slate",
+    label: "Slate",
+    description: "Cool monochrome surfaces and a silver-blue accent.",
+  },
 ] as const;
 export type Palette = (typeof palettes)[number]["id"];
-export const defaultPalette: Palette = "studio";
+export const defaultPalette: Palette = "forge";
 const paletteAliases: Record<string, Palette> = {
-  studio: "studio",
-  film: "film",
-  aperture: "aperture",
+  ...Object.fromEntries(palettes.map(({ id }) => [id, id])),
   ember: "film",
   pine: "aperture",
   midnight: "studio",

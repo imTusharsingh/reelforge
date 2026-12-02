@@ -140,3 +140,9 @@ export function humanGatesPass(report: RunCriticReport | null): boolean {
     report.gates.permission
   );
 }
+
+export const RunProgressProbeSchema = z.strictObject({
+  revision: z.int().nonnegative(),
+  quiet: z.boolean(),
+});
+export type RunProgressProbe = z.infer<typeof RunProgressProbeSchema>;

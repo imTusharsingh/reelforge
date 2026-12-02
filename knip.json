@@ -8,6 +8,11 @@
     "apps/api": {
       "entry": [
         "src/main.ts",
+        "src/render-task/main.ts",
+        "src/render-task/render-task-reaper.lambda.ts",
+        "src/modules/runs/wake/run-wake-relay.cli.ts",
+        "src/modules/runs/wake/run-wake-relay.ts",
+        "src/modules/runs/wake/run-wake-lambda.ts",
         "src/modules/usage-budget/legacy-text-import.cli.ts",
         "src/modules/usage-budget/text-attempt-ops.cli.ts",
         "src/**/*.test.ts"
@@ -18,6 +23,7 @@
     "apps/web": {
       "entry": [
         "app/**/{page,layout,route}.{ts,tsx}",
+        "app/**/page.legacy.tsx",
         "features/**/verification/*.{mjs,tsx,ts}",
         "**/*.test.ts",
         "next.config.ts"

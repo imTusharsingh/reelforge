@@ -217,7 +217,7 @@ describe("public entry and auth routes", () => {
     navigation.pathname = "/";
     vi.spyOn(api, "listWorkspaces").mockRejectedValue(new ApiError(401, "anonymous"));
     await mount(createElement(AuthWorkspace, null, "Private studio content"));
-    expect(container.querySelector("h1")?.textContent).toBe("From idea to a Short worth sharing.");
+    expect(container.querySelector("h1")?.textContent).toBe("Make ideas move.");
     expect(container.querySelector('a[href="/sign-in"]')?.textContent).toBe("Sign in");
     expect(container.querySelector('a[href="/create-account"]')?.textContent).toBe(
       "Create an account",

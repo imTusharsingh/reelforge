@@ -92,6 +92,12 @@ async function measure(
   const transcript = join(root, `${kind}.txt`);
   const output = join(root, `${kind}-alignment.json`);
   await writeFile(transcript, fragments.join("\n"));
+  // Preserve a visible gap between phrases: even if the fitter moves both
+  // edges by its 0.6s tolerance, an extended pause still has a blank center.
+  const phrasePauses =
+    kind === "phrases"
+      ? "|task_adjust_boundary_nonspeech_min=1.500|task_adjust_boundary_nonspeech_string=REMOVE"
+      : "";
   await promisify(execFile)(
     alignmentPython(),
     [
@@ -99,7 +105,7 @@ async function measure(
       "aeneas.tools.execute_task",
       audio,
       transcript,
-      `task_language=${code}|is_text_type=plain|os_task_file_format=json|task_adjust_boundary_no_zero=${kind === "phrases" ? "True" : "False"}`,
+      `task_language=${code}|is_text_type=plain|os_task_file_format=json|task_adjust_boundary_no_zero=${kind === "phrases" ? "True" : "False"}${phrasePauses}`,
       output,
       // eSpeak's reference WAV uses 22,050 Hz. Analyzing narration at 16 kHz
       // against that different reference rate sent late anchors to the last frame.

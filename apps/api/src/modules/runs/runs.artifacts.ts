@@ -128,24 +128,24 @@ export class RunsArtifacts {
     contentType: string;
     byteSize: number;
     file?: VerifiedArtifactFile;
+    redirectUrl?: string;
   }> {
-    const path = `/api/v1/runs/${runId}/artifacts/${stepId}/${checksum}`;
-    const expected = this.mac(`${context.workspaceId}:${path}:${expires}`);
-    const now = Date.now();
-    if (
-      !Number.isSafeInteger(expires) ||
-      expires < now ||
-      expires > now + signedLinkTtlMs + replicaClockSkewMs ||
-      signature.length !== expected.length ||
-      !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
-    )
-      throw new ForbiddenException("Invalid artifact signature");
+    this.assertSignature(context, runId, stepId, checksum, expires, signature);
     await this.store.get(context, runId);
     const step = await this.deliveryStep(context, runId, stepId, checksum);
     const artifacts = this.forStep(step);
     const artifact = artifacts.find((item) => item.checksumSha256 === checksum);
     if (!artifact || (artifact.expiresAt && Date.parse(artifact.expiresAt) < Date.now()))
       throw new NotFoundException("Artifact unavailable");
+    const redirectUrl = await this.directDelivery(context, artifact, expires, options);
+    if (redirectUrl)
+      return {
+        redirectUrl,
+        body: Buffer.alloc(0),
+        bodyOffset: undefined,
+        contentType: artifact.contentType,
+        byteSize: artifact.byteSize,
+      };
     if (artifact.byteSize > maxDeliveryBytes) return this.getHistorical(context, artifact, options);
     const { body, bodyOffset, legacyHashes } = await readMediaBody(
       {
@@ -164,6 +164,59 @@ export class RunsArtifacts {
     const { contentType, byteSize } = artifact;
     return { body, bodyOffset, contentType, byteSize };
   }
+  private assertSignature(
+    context: Context,
+    runId: string,
+    stepId: string,
+    checksum: string,
+    expires: number,
+    signature: string,
+  ): void {
+    const path = `/api/v1/runs/${runId}/artifacts/${stepId}/${checksum}`;
+    const expected = this.mac(`${context.workspaceId}:${path}:${expires}`);
+    const now = Date.now();
+    if (
+      !Number.isSafeInteger(expires) ||
+      expires < now ||
+      expires > now + signedLinkTtlMs + replicaClockSkewMs ||
+      !/^[a-f0-9]{64}$/u.test(signature) ||
+      !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+    )
+      throw new ForbiddenException("Invalid artifact signature");
+  }
+
+  private async directDelivery(
+    context: Context,
+    artifact: Artifact,
+    expires: number,
+    options: MediaResponseOptions,
+  ): Promise<string | undefined> {
+    if (
+      !options.allowStorageRedirect ||
+      options.head ||
+      options.ifRangeHeader ||
+      artifact.kind !== "final" ||
+      artifact.contentType !== "video/mp4"
+    )
+      return;
+    const validTo = Math.min(
+      expires,
+      artifact.expiresAt ? Date.parse(artifact.expiresAt) : expires,
+    );
+    const expiresInSeconds = Math.min(60, Math.floor((validTo - Date.now()) / 1000));
+    if (expiresInSeconds < 1) return;
+    // A storage-side metadata/signing failure falls back to the existing verified body path.
+    return this.storage
+      .signedVersionedDownload?.({
+        workspaceId: context.workspaceId,
+        objectKey: artifact.objectKey,
+        checksumSha256: artifact.checksumSha256,
+        byteSize: artifact.byteSize,
+        expiresInSeconds,
+      })
+      .catch(() => undefined);
+  }
+
   private async deliveryStep(
     context: Context,
     runId: string,

@@ -74,11 +74,11 @@ describe("IdentityService C5 account", () => {
       },
     });
     const create = vi.fn().mockRejectedValue(error);
-    const db = createDb({ user: { create } });
+    const db = createDb({ tx: { user: { create } } });
     await expect(
       new IdentityService(db as never).register("new@example.invalid", "test-password"),
     ).rejects.toBe(error);
-    expect(db.authEvent.create).not.toHaveBeenCalled();
+    expect(db._tx.authEvent.create).not.toHaveBeenCalled();
   });
 
   it("me returns profile without secrets", async () => {

@@ -20,12 +20,14 @@ function setup(): {
     providerRequest: {
       create: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
+      updateMany: ReturnType<typeof vi.fn>;
       findUnique: ReturnType<typeof vi.fn>;
       findUniqueOrThrow: ReturnType<typeof vi.fn>;
     };
   };
   budgets: {
     commit: ReturnType<typeof vi.fn>;
+    release: ReturnType<typeof vi.fn>;
     reservePaidCall: ReturnType<typeof vi.fn>;
     finishPaidCall: ReturnType<typeof vi.fn>;
   };
@@ -48,6 +50,7 @@ function setup(): {
     providerRequest: {
       create: vi.fn().mockResolvedValue({}),
       update: vi.fn().mockResolvedValue({}),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       findUnique: vi.fn().mockResolvedValue({ workspaceId: shot.workspaceId, channelId: null }),
       findUniqueOrThrow: vi.fn().mockResolvedValue({
         credits: [],
@@ -60,6 +63,7 @@ function setup(): {
   };
   const budgets = {
     commit: vi.fn(),
+    release: vi.fn().mockResolvedValue(undefined),
     reservePaidCall: vi.fn().mockResolvedValue({
       workspaceId: shot.workspaceId,
       reservationId: "reservation",
@@ -119,7 +123,9 @@ describe("M18 to M08 exact cost path", () => {
       const { ledger, db, budgets, port } = setup();
       vi.mocked(port.submit).mockRejectedValue(new ProviderFailure("OUTAGE", dispatched));
       await expect(ledger.submit(port, shot, shot.id, null)).rejects.toThrow();
-      expect(db.providerRequest.update).toHaveBeenLastCalledWith(
+      expect(
+        dispatched ? db.providerRequest.update : db.providerRequest.updateMany,
+      ).toHaveBeenLastCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             actualCost: dispatched ? "0.556032" : "0",
@@ -127,10 +133,20 @@ describe("M18 to M08 exact cost path", () => {
           }),
         }),
       );
-      expect(budgets.finishPaidCall).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ dispatched, actualCost: dispatched ? 0.556032 : null }),
-      );
+      if (dispatched) {
+        expect(budgets.finishPaidCall).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ dispatched: true, actualCost: 0.556032 }),
+        );
+      } else {
+        expect(budgets.release).toHaveBeenCalledWith(
+          shot.workspaceId,
+          "reservation",
+          "NOT_DISPATCHED",
+          db,
+        );
+        expect(budgets.finishPaidCall).not.toHaveBeenCalled();
+      }
     }
   });
   it("blocks paid replay and budget denial before fetch, retains estimates without usage", async () => {

@@ -74,14 +74,14 @@ describe("Semantic contrast across studio palettes", () => {
 
   it("keeps the compact mark legible on its fixed housing", () => {
     const svg = readFileSync(
-      new URL("../../public/brand/reelforge-mark.svg", import.meta.url),
+      new URL("../../public/brand/reelfurnace-mark.svg", import.meta.url),
       "utf8",
     );
     const housing = svg.match(/id="housing"[^>]+fill="(#[\da-f]{6})"/iu)?.[1];
-    const glyph = svg.match(/id="glyph"[^>]+fill="(#[\da-f]{6})"/iu)?.[1];
-    const wedge = svg.match(/id="signal"[^>]+fill="(#[\da-f]{6})"/iu)?.[1];
-    expect(contrast(glyph!, housing!)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(wedge!, housing!)).toBeGreaterThanOrEqual(3);
+    const flame = svg.match(/id="flame"[^>]+fill="(#[\da-f]{6})"/iu)?.[1];
+    const reel = svg.match(/id="reel"[^>]+fill="(#[\da-f]{6})"/iu)?.[1];
+    expect(contrast(flame!, housing!)).toBeGreaterThanOrEqual(3);
+    expect(contrast(reel!, housing!)).toBeGreaterThanOrEqual(3);
   });
 
   it("requires the stylesheet to use semantic foregrounds", () => {

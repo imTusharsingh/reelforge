@@ -1,6 +1,8 @@
 import { Module } from "@nestjs/common";
 import { IdentityModule } from "../identity/identity.module.js";
 import { WorkspaceModule } from "../workspace/workspace.module.js";
+import { AssetDirectUploadController } from "./asset-direct-upload.controller.js";
+import { AssetDirectUploadService } from "./asset-direct-upload.service.js";
 import { AssetController } from "./asset.controller.js";
 import { AssetService } from "./asset.service.js";
 import { createStorageAdapter } from "./storage/storage.factory.js";
@@ -14,8 +16,8 @@ const storageProvider = {
 
 @Module({
   imports: [IdentityModule, WorkspaceModule],
-  controllers: [AssetController],
-  providers: [AssetService, storageProvider],
+  controllers: [AssetController, AssetDirectUploadController],
+  providers: [AssetService, AssetDirectUploadService, storageProvider],
   exports: [AssetService, storageProvider],
 })
 export class AssetModule {}
