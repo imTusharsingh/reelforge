@@ -193,6 +193,29 @@
   color: #ffaf7d;
   font-style: normal;
 }
+/* Reserve space for each ending so typing does not move the headline or buttons. */
+.headlineWord {
+  display: inline-grid;
+  justify-items: center;
+  vertical-align: baseline;
+}
+.headlineWord span {
+  grid-area: 1 / 1;
+}
+.headlineMeasure {
+  visibility: hidden;
+}
+.headlineFull {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .headlineFull {
+    display: block;
+  }
+  .headlineTyped {
+    display: none;
+  }
+}
 .intro {
   max-inline-size: 49ch;
   color: #e8d2c6;

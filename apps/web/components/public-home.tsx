@@ -6,6 +6,7 @@ import { Icon } from "./ui/icon";
 import { BrandLogo } from "./brand-logo";
 import { StoryboardPreview, type PreviewHandle } from "./public-storyboard";
 import { PublicHomeDetails, PublicHomeFooter, PublicHomeNav } from "./public-home-details";
+import { PublicHomeTitle } from "./public-home-title";
 import { EmberField } from "./public-home-embers";
 import styles from "./public-home.module.css";
 
@@ -27,9 +28,7 @@ export function PublicHome(): JSX.Element {
             <p className={styles.kicker}>
               <Icon name="film" /> The AI studio for YouTube Shorts
             </p>
-            <h1 id="public-home-heading">
-              Make ideas <em>move.</em>
-            </h1>
+            <PublicHomeTitle />
             <p className={styles.intro}>
               Turn a channel brief into a full-motion Short with narration, music, and captions. You
               set the budget. You approve the cut.

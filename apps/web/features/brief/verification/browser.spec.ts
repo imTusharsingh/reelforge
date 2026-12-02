@@ -118,6 +118,64 @@ test("public hero previews a Short on mobile and desktop", async ({ page }) => {
   await accessible(page);
 });
 
+test("public homepage types its headline without shifting or changing its accessible name", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const headline = page.getByRole("heading", { name: "Make ideas move." });
+  const word = headline.locator("[data-headline-word]");
+  await expect(word).toHaveText("move.");
+  const width = (await headline.boundingBox())!.width;
+  await page.clock.runFor(1400);
+  await expect(word).toHaveText("speak.");
+  await page.clock.runFor(1400);
+  await expect(word).toHaveText("shine.");
+  expect((await headline.boundingBox())!.width).toBe(width);
+  await page.clock.runFor(2200);
+  await expect(word).toHaveText("move.");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  await page.clock.runFor(2000);
+  await expect(headline).toBeVisible();
+  await expect(word).toBeHidden();
+  await expect(word).toHaveText("move.");
+});
+
+test("public homepage cards tilt only for mouse motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const cards = page.locator("[data-home-card]");
+  await expect(cards).toHaveCount(10);
+  for (const card of await cards.all()) {
+    await card.hover();
+    await expect(card).toHaveAttribute("style", /--card-scale: 1.025/);
+  }
+
+  const card = cards.first();
+  const surface = card.locator("div").first();
+  await card.hover({ position: { x: 12, y: 12 } });
+  await expect(card).toHaveAttribute("style", /--card-y: [1-9]/);
+  await card.hover({ position: { x: (await card.boundingBox())!.width - 12, y: 12 } });
+  await expect(card).toHaveAttribute("style", /--card-y: -[1-9]/);
+  await expect(surface).not.toHaveCSS("transform", "none");
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBe(page.viewportSize()!.width);
+
+  await page.mouse.move(0, 0);
+  await expect(card).not.toHaveAttribute("style", /--card-scale/);
+  await expect(surface).toHaveCSS("transform", "none");
+  await card.dispatchEvent("pointermove", { pointerType: "touch", clientX: 35, clientY: 50 });
+  await expect(card).not.toHaveAttribute("style", /--card-scale/);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await card.hover();
+  await expect(card).not.toHaveAttribute("style", /--card-scale/);
+  await expect(surface).toHaveCSS("transform", "none");
+});
+
 async function checkEmberMotion(page: Page): Promise<void> {
   const field = page.locator("[data-ember-field]");
   const orbit = field.locator("[data-ember-orbit]");

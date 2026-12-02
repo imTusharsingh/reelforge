@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { JSX } from "react";
 import { BrandLogo } from "./brand-logo";
 import { Icon, type IconName } from "./ui/icon";
+import { PublicHomeCard } from "./public-home-card";
 import styles from "./public-home-details.module.css";
 
 const anchors = [
@@ -126,13 +127,13 @@ function Production(): JSX.Element {
       </p>
       <ul className={styles.cards}>
         {features.map(({ icon, title, text }) => (
-          <li key={title}>
+          <PublicHomeCard key={title}>
             <span className={styles.icon}>
               <Icon name={icon} />
             </span>
             <h3>{title}</h3>
             <p>{text}</p>
-          </li>
+          </PublicHomeCard>
         ))}
       </ul>
     </section>
@@ -146,11 +147,11 @@ function Workflow(): JSX.Element {
       <h2 id="workflow-title">From first frame to final cut.</h2>
       <ol className={styles.steps}>
         {steps.map(({ title, text }, index) => (
-          <li key={title}>
+          <PublicHomeCard key={title}>
             <span aria-hidden="true">{`0${index + 1}`}</span>
             <h3>{title}</h3>
             <p>{text}</p>
-          </li>
+          </PublicHomeCard>
         ))}
       </ol>
     </section>
@@ -192,11 +193,11 @@ function Ideas(): JSX.Element {
       <p>Try one of these directions for your first channel brief.</p>
       <ul className={`${styles.cards} ${styles.ideas}`}>
         {ideas.map(({ tag, title, text }) => (
-          <li key={title}>
+          <PublicHomeCard key={title}>
             <p className={styles.kicker}>{tag}</p>
             <h3>{title}</h3>
             <p>{text}</p>
-          </li>
+          </PublicHomeCard>
         ))}
       </ul>
     </section>
