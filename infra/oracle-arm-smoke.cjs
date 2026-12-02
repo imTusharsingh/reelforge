@@ -96,7 +96,11 @@ try {
   ff(["-i", voice, "-af", "atempo=1", "-t", "30", "-ar", "16000", "-ac", "1", paced]);
   const detection = require("node:child_process").spawnSync("ffmpeg", ["-nostdin", "-i", paced, "-af", "silencedetect=n=-45dB:d=0.8", "-f", "null", "-"], {encoding: "utf8"});
   assert.equal(detection.status, 0, detection.stderr);
-  console.log("SILENCE", detection.stderr.split("\n").filter(l => l.includes("silence_")));
+  const silenceLines = detection.stderr.split("\n").filter(l => l.includes("silence_"));
+  console.log("SILENCE", silenceLines);
+  const silenceStarts = silenceLines.flatMap(l => [...l.matchAll(/silence_start: ([0-9.]+)/g)].map(m => Number(m[1])));
+  const silenceEnds = silenceLines.flatMap(l => [...l.matchAll(/silence_end: ([0-9.]+)/g)].map(m => Number(m[1])));
+  assert.ok(silenceStarts.some((start, i) => start < pauseMid && silenceEnds[i] > pauseMid), "expected intentional pause not found in paced narration");
   const { captionPhrases } = await import(resolve("apps/api/dist/modules/composition/phrase-captions.js"));
   for (const [kind, chunks] of [["words", transcript.split(/\s+/u)], ["phrases", captionPhrases(transcript)], ["nonspeech-removed", captionPhrases(transcript)]]) {
     const txt = mk(kind + ".txt"), out = mk(kind + ".json");

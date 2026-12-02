@@ -19,9 +19,32 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = aarch64
           mkdir "$RUNNER_TEMP/candidate"
-          git archive 7adb244323e3eff5986cfe6847a8be48ec32774c | tar -x -C "$RUNNER_TEMP/candidate"
+          candidate=d3cfbdc8b336cf0f4f1abb3b231424d3096592ae
+          echo "Product candidate: $candidate"
+          git archive "$candidate" | tar -x -C "$RUNNER_TEMP/candidate"
           docker build --platform linux/arm64 --target render -t reelfurnace-arm-smoke -f "$RUNNER_TEMP/candidate/infra/Dockerfile.render" "$RUNNER_TEMP/candidate"
           test "$(docker image inspect --format '{{.Architecture}}' reelfurnace-arm-smoke)" = arm64
       - name: Render moving footage and real captions without network
         run: |
           docker run --rm --network none --mount type=bind,src="$PWD/infra/oracle-arm-smoke.cjs",dst=/tmp/oracle-arm-smoke.cjs,readonly reelfurnace-arm-smoke node /tmp/oracle-arm-smoke.cjs
+
+      - name: Run native caption regressions on the same product revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/candidate"
+          cat >> infra/Dockerfile.render <<'DOCKER'
+
+          FROM native-tools AS caption-regression
+          WORKDIR /source
+          COPY --from=app-build --chown=node:node /source /source
+          USER node
+          DOCKER
+          printf '\n!vitest.config.ts\n' >> infra/Dockerfile.render.dockerignore
+          docker build --platform linux/arm64 --target caption-regression -t reelfurnace-arm-caption-tests -f infra/Dockerfile.render .
+          docker run --rm --network none -e RF_ALIGNMENT_RENDER_TEST=1 reelfurnace-arm-caption-tests \
+            node_modules/.bin/vitest run \
+            apps/api/src/modules/composition/media-caption-render.local.test.ts \
+            apps/api/src/modules/composition/media-alignment.test.ts \
+            apps/api/src/modules/composition/phrase-captions.test.ts \
+            apps/api/src/modules/composition/highlighted-captions.test.ts
