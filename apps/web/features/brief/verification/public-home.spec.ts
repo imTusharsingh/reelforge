@@ -223,6 +223,10 @@ test("public homepage mascot stays in view and remembers the header toggle", asy
   const stage = mascot.locator("..");
   await expect(mascot).toBeVisible();
   await expect(stage).toHaveCSS("position", "fixed");
+  await expect(mascot.locator("[data-furnace-window]")).toHaveCount(1);
+  expect(Math.round((await mascot.boundingBox())!.width)).toBe(
+    page.viewportSize()!.width < 500 ? 76 : 113,
+  );
   await header.getByRole("link", { name: "FAQ" }).click();
   await expect(page).toHaveURL(/#questions$/);
   const bounds = (await mascot.boundingBox())!;

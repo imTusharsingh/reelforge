@@ -182,18 +182,37 @@ function FurnaceBody({ enamel }: { enamel: string }): JSX.Element {
       strokeLinejoin="round"
     >
       <path d="M29 63h38l4 12-5 7H29l-5-7Z" fill="#744640" />
-      <path d="M38 70h20l2 4-3 4H39l-3-4Z" fill="#331e25" stroke="#a36754" strokeWidth="1.6" />
-      <path
-        d="M43 73h.7m3.1 0h.7m3.1 0h.7m3.1 0h.7"
-        stroke="#ffa45d"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-      />
+      <FurnaceWindow />
       <path d="M29 32h35l11 9v18l-8 9H26l-8-9V42Z" fill={`url(#${enamel})`} />
       <path d="M29 37h33l7 6v14l-6 6H30l-6-6V44Z" fill="#ffe0a9" stroke="#ae5339" strokeWidth="2" />
       <path d="M29 44l4-4h15" fill="none" stroke="#fff2cd" strokeWidth="2" strokeLinecap="round" />
       <path d="M75 46h4v11h-4" fill="#9f6759" strokeWidth="2" />
       <FurnaceFace />
+    </g>
+  );
+}
+
+function FurnaceWindow(): JSX.Element {
+  return (
+    <g data-furnace-window="">
+      <path
+        d="M40 78v-4a8 8 0 0 1 16 0v4l-2 2H42Z"
+        fill="#b66b4b"
+        stroke="#321e24"
+        strokeWidth="1.6"
+      />
+      <path
+        d="M42.5 78v-4a5.5 5.5 0 1 1 11 0v4Z"
+        fill="#47252b"
+        stroke="#f7ae72"
+        strokeWidth="1.25"
+      />
+      <path
+        d="M44.5 77q-1.5-2 1.5-4l2-3q3 3 2 4 1.5 0 2-1 1.2 2-.5 4Z"
+        fill="#ff9a51"
+        stroke="none"
+      />
+      <path d="M47 77q-1-1 1-3 2 1 1 3Z" fill="#ffdf8a" stroke="none" />
     </g>
   );
 }

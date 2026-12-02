@@ -11,7 +11,7 @@
   right: clamp(12px, 2.4vw, 36px);
   bottom: clamp(12px, 1.9svh, 20px);
   display: grid;
-  inline-size: clamp(68px, 7.2vw, 100px);
+  inline-size: clamp(76px, 8.1vw, 113px);
   aspect-ratio: 1;
   padding: 0;
   place-items: center;
