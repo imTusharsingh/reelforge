@@ -13,7 +13,7 @@ import {
 } from "./public-furnace-geometry";
 
 type Motion = "idle" | "walking" | "dragging" | "thrown";
-type Mood = "idle" | "sitting" | "thinking" | "angry" | "crying";
+type Mood = "idle" | "sitting" | "thinking" | "angry";
 type Drag = {
   id: number;
   start: Point;
@@ -306,12 +306,12 @@ class FurnaceMotion {
     this.land("idle");
   };
 
-  private land(mood: Mood): void {
+  private land(mood: Mood, throwsFire = false): void {
     this.setMotion("idle");
     this.refresh();
     this.setPosition(floorNear(this.layout, this.position.x));
-    this.react(mood, mood === "crying" ? 3_650 : 1_350);
-    if (mood === "crying" && !this.reduced.matches) {
+    this.react(mood, throwsFire ? 3_650 : 1_350);
+    if (throwsFire && !this.reduced.matches) {
       this.volley.start((): Point => this.cursor);
     }
   }
@@ -338,7 +338,7 @@ class FurnaceMotion {
       if (now - start < 980 && (now - start < 320 || y < bottom || Math.abs(vy) > 0.23)) {
         this.frame = requestAnimationFrame(animate);
       } else {
-        this.land("crying");
+        this.land("angry", true);
       }
     };
 

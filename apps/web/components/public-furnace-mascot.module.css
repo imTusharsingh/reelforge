@@ -73,10 +73,8 @@
 }
 
 .scowl,
-.frown,
 .sparks,
 .thought,
-.tears,
 .hearth {
   opacity: 0;
 }
@@ -98,8 +96,7 @@
   scale: 0.68 0.64;
 }
 
-.mascot[data-mascot-mood="thinking"] .thought,
-.mascot[data-mascot-mood="crying"] :is(.tears, .frown) {
+.mascot[data-mascot-mood="thinking"] .thought {
   opacity: 1;
 }
 
@@ -108,17 +105,14 @@
   transform-origin: center 82%;
 }
 
-.mascot[data-mascot-mood="crying"] .flame {
-  scale: 0.56 0.62;
-}
-
-.mascot[data-mascot-mood="crying"] .smile {
-  opacity: 0;
-}
-
 .mascot[data-mascot-mood="angry"] .flame {
   scale: 1.35 1.45;
   filter: drop-shadow(0 0 7px #ff7938);
+}
+
+.mascot[data-mascot-burst] .flame {
+  scale: 1.55 1.78;
+  filter: drop-shadow(0 0 9px #ff8245cc);
 }
 
 .mascot[data-mascot-mood="angry"] :is(.scowl, .sparks) {
@@ -166,10 +160,6 @@
 
   .stage[data-powered="true"] .flame {
     animation: furnace-ignite 820ms ease-out;
-  }
-
-  .mascot[data-mascot-mood="crying"] .tears {
-    animation: furnace-tears 550ms ease-in-out 2;
   }
 
   .mascot[data-mascot-motion="walking"] .body {
@@ -247,7 +237,7 @@
 
 .powerGlow,
 .stage[data-powered="false"]
-  :is(.body, .leftFoot, .rightFoot, .shadow, .thought, .tears, .sparks, .hearth) {
+  :is(.body, .leftFoot, .rightFoot, .shadow, .thought, .sparks, .hearth) {
   opacity: 0;
 }
 
@@ -313,16 +303,6 @@
   }
   100% {
     opacity: 0;
-  }
-}
-
-@keyframes furnace-tears {
-  from {
-    translate: 0 -3px;
-  }
-  to {
-    translate: 0 9px;
-    opacity: 0.3;
   }
 }
 

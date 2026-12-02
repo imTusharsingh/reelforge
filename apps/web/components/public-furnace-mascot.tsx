@@ -203,7 +203,6 @@ function FurnaceFace(): JSX.Element {
     <g stroke="#4b292a" strokeLinecap="round">
       <path d="M36 48h2v5h-2zm19 0h2v5h-2z" fill="#4b292a" strokeWidth="1.8" />
       <path d="M30 55h3m28 0h3" stroke="#e9826a" strokeWidth="3.7" />
-      <path className={styles.frown} d="M43 58q4-4 8 0" fill="none" strokeWidth="1.8" />
       <path className={styles.smile} d="M43 54q4 5 8 0" fill="none" strokeWidth="1.9" />
       <path
         className={styles.scowl}
@@ -235,10 +234,6 @@ function FurnaceAccents(): JSX.Element {
           strokeWidth="1.4"
           strokeLinecap="round"
         />
-      </g>
-      <g className={styles.tears} fill="#86dcff">
-        <path d="M35 54c-1.5 3-4 5.8-4 7.6a4 4 0 0 0 8 0c0-1.8-2.5-4.6-4-7.6Z" />
-        <path d="M58 54c-1.5 3-4 5.8-4 7.6a4 4 0 0 0 8 0c0-1.8-2.5-4.6-4-7.6Z" />
       </g>
     </>
   );

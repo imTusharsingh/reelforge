@@ -168,8 +168,9 @@ test("public homepage furnace responds to keys, flames up, and can be tossed", a
   await expect(mascot).toHaveAttribute("data-mascot-motion", "thrown");
   expect((await mascot.boundingBox())!.x).toBeLessThan(bounds.x);
   await expect(mascot).toHaveAttribute("data-mascot-motion", "idle");
-  await expect(mascot).toHaveAttribute("data-mascot-mood", "crying");
+  await expect(mascot).toHaveAttribute("data-mascot-mood", "angry");
   await expect(mascot).toHaveAttribute("data-mascot-burst");
+  const peak = mascot.locator("[data-furnace-flame]");
   const burst = mascot.locator("[data-furnace-burst]");
   const shots = burst.locator("[data-furnace-projectile]");
   const fired = burst.locator("[data-volley-fired]");
@@ -177,6 +178,7 @@ test("public homepage furnace responds to keys, flames up, and can be tossed", a
   await expect(burst).toHaveCSS("pointer-events", "none");
   await expect(mascot.locator("[data-held-ember]")).toHaveCount(1);
   await expect(shots.first()).toHaveAttribute("data-volley-fired");
+  await expect(peak).toHaveCSS("scale", "1.55 1.78");
   if (page.viewportSize()!.width >= 500) {
     await checkFireballHit(page, mascot, shots);
   }
