@@ -3,19 +3,50 @@
   background:
     radial-gradient(ellipse at 81% 19%, var(--rf-accent-dim), transparent 52%), var(--rf-bg);
 }
-.header,
+.headerInner,
 .main {
   inline-size: min(100% - clamp(2rem, 8vw, 7rem), 78rem);
   margin-inline: auto;
 }
 .header {
+  --rf-text: #fff3e9;
+  --rf-muted: #e1ccc4;
+  --rf-accent: #ffb181;
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 5;
+  border-block-end: 1px solid #513733;
+  background: #140f16;
+  color: var(--rf-text);
+}
+.header[data-home-glass] {
+  background: rgb(20 15 22 / 84%);
+  backdrop-filter: blur(18px) saturate(1.25);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .header {
+    transition: background-color 200ms ease;
+  }
+}
+.header :global(.rf-button--secondary) {
+  background: #2c1d21;
+  border-color: #946653;
+  color: #fff3e9;
+}
+.header :global(.rf-button--secondary:hover) {
+  background: #4b2d30;
+}
+.headerInner {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: var(--rf-space-4);
   padding-block: var(--rf-space-4);
-  border-block-end: 1px solid var(--rf-border);
+}
+.main :global(:is(#public-demo, #workflow, #creator-controls, #questions)),
+.demo .preview {
+  scroll-margin-block-start: calc(var(--home-header-height, 8rem) + 12px);
 }
 .page :global(.rf-button) {
   text-decoration: none;
@@ -181,6 +212,28 @@
 }
 .note {
   color: #dec3b6;
+}
+.heroMeta {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 14px;
+}
+.motionToggle {
+  min-block-size: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: #ffd0ad;
+  font-size: 0.78rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .motionToggle {
+    display: none;
+  }
 }
 .copy h1 {
   font-size: clamp(3.15rem, 9vw, 8.25rem);

@@ -1,26 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, type JSX, type Ref } from "react";
+import { useRef, useState, type JSX, type Ref } from "react";
 import { Icon } from "./ui/icon";
-import { BrandLogo } from "./brand-logo";
+import { PublicHomeHeader } from "./public-home-header";
 import { StoryboardPreview, type PreviewHandle } from "./public-storyboard";
-import { PublicHomeDetails, PublicHomeFooter, PublicHomeNav } from "./public-home-details";
+import { PublicHomeDetails, PublicHomeFooter } from "./public-home-details";
+import { PublicFurnaceMascot } from "./public-furnace-mascot";
 import { PublicHomeTitle } from "./public-home-title";
 import { EmberField } from "./public-home-embers";
 import styles from "./public-home.module.css";
 
 export function PublicHome(): JSX.Element {
   const preview = useRef<PreviewHandle>(null);
+  const [headlinePaused, setHeadlinePaused] = useState(false);
+
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <BrandLogo />
-        <PublicHomeNav />
-        <Link className="rf-button rf-button--secondary" href="/sign-in">
-          Sign in
-        </Link>
-      </header>
+    <div id="public-home-top" className={styles.page}>
+      <PublicHomeHeader />
       <main>
         <section className={styles.hero} aria-labelledby="public-home-heading">
           <EmberField />
@@ -28,7 +25,7 @@ export function PublicHome(): JSX.Element {
             <p className={styles.kicker}>
               <Icon name="film" /> The AI studio for YouTube Shorts
             </p>
-            <PublicHomeTitle />
+            <PublicHomeTitle paused={headlinePaused} />
             <p className={styles.intro}>
               Turn a channel brief into a full-motion Short with narration, music, and captions. You
               set the budget. You approve the cut.
@@ -45,10 +42,21 @@ export function PublicHome(): JSX.Element {
                 <Icon name="play" /> Explore the demo
               </button>
             </div>
-            <p className={styles.note}>
-              <Icon name="check" /> Preview the cut before it goes live.
-            </p>
+            <div className={styles.heroMeta}>
+              <p className={styles.note}>
+                <Icon name="check" /> Preview the cut before it goes live.
+              </p>
+              <button
+                className={styles.motionToggle}
+                type="button"
+                onClick={() => setHeadlinePaused((paused) => !paused)}
+                aria-label={headlinePaused ? "Play headline animation" : "Pause headline animation"}
+              >
+                {headlinePaused ? "Play animation" : "Pause animation"}
+              </button>
+            </div>
           </div>
+          <PublicFurnaceMascot />
           <a className={styles.scrollCue} href="#public-demo">
             <span aria-hidden="true">↓</span> Scroll to the demo
           </a>

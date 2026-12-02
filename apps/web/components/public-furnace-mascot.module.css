@@ -1,0 +1,153 @@
+.stage {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mascot {
+  position: absolute;
+  inset-inline-end: clamp(12px, 4vw, 60px);
+  inset-block-end: clamp(82px, 15svh, 150px);
+  display: grid;
+  inline-size: clamp(68px, 8.5vw, 114px);
+  aspect-ratio: 1;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  translate: var(--furnace-x, 0px) var(--furnace-y, 0px);
+}
+
+.mascot[data-mascot-motion="dragging"] {
+  cursor: grabbing;
+}
+
+.doodle {
+  display: block;
+  inline-size: 100%;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 5px 14px #ff70384a);
+  -webkit-user-drag: none;
+}
+
+.flame,
+.body,
+.leftFoot,
+.rightFoot {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+
+.flame {
+  scale: 0.78 0.86;
+  filter: drop-shadow(0 0 5px #ff703888);
+}
+
+.shadow {
+  opacity: 0.65;
+}
+
+.scowl,
+.sparks {
+  opacity: 0;
+}
+
+.mascot[data-mascot-mood="angry"] .flame {
+  scale: 1.35 1.45;
+  filter: drop-shadow(0 0 7px #ff7938);
+}
+
+.mascot[data-mascot-mood="angry"] :is(.scowl, .sparks) {
+  opacity: 1;
+}
+
+.mascot[data-mascot-mood="angry"] .smile {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .flame,
+  .shadow {
+    transition:
+      scale 170ms ease-out,
+      opacity 140ms ease-out;
+  }
+
+  .mascot[data-mascot-motion="walking"] .body {
+    animation: furnace-step 320ms ease-in-out infinite alternate;
+  }
+
+  .mascot[data-mascot-motion="walking"] .leftFoot {
+    animation: furnace-foot 320ms ease-in-out infinite alternate;
+  }
+
+  .mascot[data-mascot-motion="walking"] .rightFoot {
+    animation: furnace-foot 320ms ease-in-out infinite alternate-reverse;
+  }
+
+  .mascot[data-mascot-motion="dragging"] .shadow,
+  .mascot[data-mascot-motion="thrown"] .shadow {
+    opacity: 0.18;
+  }
+
+  .mascot[data-mascot-motion="thrown"] .doodle {
+    animation: furnace-airborne 480ms cubic-bezier(0.15, 0.65, 0.35, 1);
+    transform-origin: center;
+  }
+
+  .mascot[data-mascot-mood="angry"] .sparks {
+    animation: furnace-sparks 550ms ease-out both;
+  }
+}
+
+@keyframes furnace-step {
+  to {
+    translate: 0 -2px;
+    rotate: 3deg;
+  }
+}
+
+@keyframes furnace-foot {
+  to {
+    translate: 2px -3px;
+    rotate: 7deg;
+  }
+}
+
+@keyframes furnace-airborne {
+  40% {
+    rotate: var(--furnace-tumble, -16deg);
+  }
+  85% {
+    rotate: 4deg;
+  }
+}
+
+@keyframes furnace-sparks {
+  0% {
+    opacity: 0;
+    translate: 0 7px;
+  }
+  24% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    translate: 0 -13px;
+  }
+}
+
+.mascot[data-mascot-motion="dragging"] .doodle {
+  scale: 1.055 0.94;
+}
+
+.mascot:is(:hover, :focus-visible) .doodle {
+  filter: drop-shadow(0 5px 18px #ff703890);
+}

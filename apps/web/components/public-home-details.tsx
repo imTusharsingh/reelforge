@@ -258,7 +258,7 @@ export function PublicHomeFooter(): JSX.Element {
     <footer className={styles.footer}>
       <BrandLogo />
       <p>A production studio for YouTube Shorts.</p>
-      <a href="#public-home-heading">Back to top ↑</a>
+      <a href="#public-home-top">Back to top ↑</a>
     </footer>
   );
 }
