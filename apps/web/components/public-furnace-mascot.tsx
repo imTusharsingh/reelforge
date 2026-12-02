@@ -61,6 +61,7 @@ function FurnaceDoodle(): JSX.Element {
           <stop offset="1" stopColor="#be4936" />
         </linearGradient>
       </defs>
+      <PowerGlow />
       <ellipse className={styles.shadow} cx="47" cy="88" rx="28" ry="5" fill="#100b11" />
       <path
         className={styles.leftFoot}
@@ -93,6 +94,22 @@ function FurnaceDoodle(): JSX.Element {
         </g>
       </g>
     </svg>
+  );
+}
+
+function PowerGlow(): JSX.Element {
+  const glow = useId();
+  return (
+    <g className={styles.powerGlow} data-furnace-power-glow="">
+      <defs>
+        <radialGradient id={glow}>
+          <stop stopColor="#ffdf8d" stopOpacity="0.83" />
+          <stop offset="0.39" stopColor="#ff843e" stopOpacity="0.47" />
+          <stop offset="1" stopColor="#f45136" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <ellipse cx="47" cy="36" rx="46" ry="44" fill={`url(#${glow})`} />
+    </g>
   );
 }
 

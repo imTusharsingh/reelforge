@@ -194,6 +194,9 @@ test("public homepage mascot stays in view and remembers the header toggle", asy
 
   await header.getByRole("button", { name: "Hide furnace mascot" }).click();
   await expect(stage).toHaveAttribute("data-powered", "false");
+  const glow = stage.locator("[data-furnace-power-glow]");
+  await expect(glow).toHaveCSS("animation-name", /furnace-ember-cool/);
+  await expect(stage).toHaveCSS("transition-delay", "0.78s");
   await expect(mascot).toBeHidden();
   await page.reload();
   await expect(header.getByRole("button", { name: "Show furnace mascot" })).toBeVisible();
@@ -201,7 +204,10 @@ test("public homepage mascot stays in view and remembers the header toggle", asy
 
   await header.getByRole("button", { name: "Show furnace mascot" }).click();
   await expect(stage).toHaveAttribute("data-powered", "true");
+  await expect(glow).toHaveCSS("animation-name", /furnace-bloom/);
   await expect(mascot).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(glow).toHaveCSS("animation-name", "none");
 
   if (page.viewportSize()!.width < 500) {
     await page.setViewportSize({ width: 320, height: 700 });
