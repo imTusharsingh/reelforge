@@ -48,7 +48,7 @@ try {
   const pause = 2.2;
   ff(["-i", a, "-f", "lavfi", "-t", String(pause), "-i", "anullsrc=r=22050:cl=mono", "-i", b, "-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1", "-ar", "22050", voice]);
   ff(["-f", "lavfi", "-i", "sine=frequency=220:duration=30", music]);
-  ff(["-f", "lavfi", "-i", "testsrc2=s=360x368:r=24:d=10", "-vf", "pad=360:640:0:64:black", "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", clip]);
+  ff(["-f", "lavfi", "-i", "testsrc2=s=720x736:r=24:d=10", "-vf", "pad=720:1280:0:128:black", "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", clip]);
   const transcript = first + " " + final;
   const footage = stage(clip);
   const manifest = mk("manifest.json");
