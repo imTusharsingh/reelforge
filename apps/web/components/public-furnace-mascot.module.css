@@ -68,7 +68,8 @@
 }
 
 .shadow {
-  opacity: 0.65;
+  --furnace-shell-opacity: 0.65;
+  opacity: var(--furnace-shell-opacity);
 }
 
 .scowl,
@@ -134,7 +135,7 @@
   }
 
   .stage[data-powered="false"] :is(.body, .leftFoot, .rightFoot, .shadow) {
-    transition: opacity 220ms ease-in 480ms;
+    animation: furnace-hide-shell 700ms ease-in both;
   }
 
   .stage[data-powered="false"] .mascot .flame {
@@ -271,6 +272,16 @@
   53% {
     opacity: 1;
     scale: 1.12 1.25;
+  }
+}
+
+@keyframes furnace-hide-shell {
+  0%,
+  68% {
+    opacity: var(--furnace-shell-opacity, 1);
+  }
+  100% {
+    opacity: 0;
   }
 }
 

@@ -115,7 +115,13 @@ function PowerGlow(): JSX.Element {
 
 function FurnaceBody({ enamel }: { enamel: string }): JSX.Element {
   return (
-    <g className={styles.body} stroke="#321e24" strokeWidth="3" strokeLinejoin="round">
+    <g
+      className={styles.body}
+      data-furnace-shell=""
+      stroke="#321e24"
+      strokeWidth="3"
+      strokeLinejoin="round"
+    >
       <path d="M29 65 15 67l-3 8 5 4 12-6M66 65l14 1 4 7-4 5-13-5" fill="#f58d61" />
       <path d="M29 63h38l4 12-5 7H29l-5-7Z" fill="#744640" />
       <path d="M38 70h20l2 4-3 4H39l-3-4Z" fill="#331e25" stroke="#a36754" strokeWidth="1.6" />

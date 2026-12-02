@@ -196,6 +196,11 @@ test("public homepage mascot stays in view and remembers the header toggle", asy
   await expect(stage).toHaveAttribute("data-powered", "false");
   const glow = stage.locator("[data-furnace-power-glow]");
   await expect(glow).toHaveCSS("animation-name", /furnace-ember-cool/);
+  await expect(mascot.locator("[data-furnace-shell]")).toHaveCSS(
+    "animation-name",
+    /furnace-hide-shell/,
+  );
+
   await expect(stage).toHaveCSS("transition-delay", "0.78s");
   await expect(mascot).toBeHidden();
   await page.reload();
