@@ -215,9 +215,21 @@ describe("authentication and Channel Brief setup", () => {
 describe("public entry and auth routes", () => {
   it("shows the public home only when the root session is cleanly anonymous", async () => {
     navigation.pathname = "/";
+    vi.stubGlobal("matchMedia", (query: string): Partial<MediaQueryList> => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
     vi.spyOn(api, "listWorkspaces").mockRejectedValue(new ApiError(401, "anonymous"));
     await mount(createElement(AuthWorkspace, null, "Private studio content"));
-    expect(container.querySelector("h1")?.textContent).toBe("Make ideas move.");
+    expect(container.querySelector("h1")?.getAttribute("aria-label")).toBe("Make ideas move.");
     expect(container.querySelector('a[href="/sign-in"]')?.textContent).toBe("Sign in");
     expect(container.querySelector('a[href="/create-account"]')?.textContent).toBe(
       "Create an account",
