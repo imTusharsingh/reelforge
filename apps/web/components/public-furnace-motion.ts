@@ -1,6 +1,18 @@
-type Point = { x: number; y: number };
-type Bounds = { left: number; right: number; top: number; bottom: number };
+import {
+  clamp,
+  clear,
+  distance,
+  floorNear,
+  home,
+  interpolate,
+  measure,
+  roamingTarget,
+  type FurnaceLayout,
+  type Point,
+} from "./public-furnace-geometry";
+
 type Motion = "idle" | "walking" | "dragging" | "thrown";
+type Mood = "idle" | "sitting" | "thinking" | "angry" | "crying";
 type Drag = {
   id: number;
   start: Point;
@@ -11,11 +23,7 @@ type Drag = {
   moved: boolean;
 };
 
-const center = { x: 0, y: 0 };
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
+const moods = ["idle", "sitting", "thinking", "angry"] as const;
 
 function pointer(event: PointerEvent): Point {
   return { x: event.clientX, y: event.clientY };
@@ -24,122 +32,192 @@ function pointer(event: PointerEvent): Point {
 class FurnaceMotion {
   private readonly listeners = new AbortController();
   private readonly reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-  private position = center;
+  private layout: FurnaceLayout;
+  private position = home;
+  private motion: Motion = "idle";
   private frame = 0;
-  private wander = 0;
-  private flare = 0;
+  private wait = 0;
+  private reaction = 0;
   private drag: Drag | null = null;
+  private hovering = false;
   private suppressClick = false;
 
   constructor(
     private readonly stage: HTMLElement,
     private readonly button: HTMLButtonElement,
   ) {
+    this.layout = measure(stage, button);
     const options = { signal: this.listeners.signal };
     button.addEventListener("pointerdown", this.grab, options);
     button.addEventListener("pointermove", this.move, options);
     button.addEventListener("pointerup", this.release, options);
     button.addEventListener("pointercancel", this.cancel, options);
     button.addEventListener("lostpointercapture", this.cancel, options);
+    button.addEventListener("pointerenter", this.hover, options);
+    button.addEventListener("pointerleave", this.leave, options);
     button.addEventListener("click", this.stoke, options);
-    button.addEventListener("focus", this.parkOnKeyboardFocus, options);
-    window.addEventListener("resize", this.park, options);
-    document.addEventListener("visibilitychange", this.park, options);
-    this.reduced.addEventListener("change", this.park, options);
-    if (!this.reduced.matches && !document.hidden) {
-      this.wander = window.setTimeout(this.patrol, 550);
-    }
+    button.addEventListener("focus", this.focus, options);
+    button.addEventListener("blur", this.resume, options);
+    window.addEventListener("resize", this.reset, options);
+    window.addEventListener("scroll", this.refresh, { ...options, passive: true });
+    document.addEventListener("visibilitychange", this.reset, options);
+    this.reduced.addEventListener("change", this.reset, options);
+    const { left, right, top, bottom } = this.layout.bounds;
+    const saved = {
+      x: clamp(Number.parseFloat(button.style.getPropertyValue("--furnace-x")) || 0, left, right),
+      y: clamp(Number.parseFloat(button.style.getPropertyValue("--furnace-y")) || 0, top, bottom),
+    };
+    this.setMood("idle");
+    this.setPosition(clear(this.layout, saved) ? saved : floorNear(this.layout, saved.x));
+    this.schedule(1_350);
   }
 
   destroy(): void {
     this.listeners.abort();
-    this.park();
-    window.clearTimeout(this.flare);
-    this.button.dataset.mascotMood = "idle";
+    this.stop();
+    this.clearDrag();
   }
 
   private setPosition(position: Point): void {
     this.position = position;
     this.button.style.setProperty("--furnace-x", `${position.x}px`);
     this.button.style.setProperty("--furnace-y", `${position.y}px`);
+    // A dragged mascot follows its active pointer. Otherwise it can never mask a control.
+    this.button.toggleAttribute("data-mascot-covered", !this.drag && !clear(this.layout, position));
+    this.button.toggleAttribute("data-mascot-hearth", Math.abs(position.x) < 5 && position.y === 0);
   }
 
   private setMotion(motion: Motion): void {
+    this.motion = motion;
     this.button.dataset.mascotMotion = motion;
   }
 
-  private stopTravel(): void {
-    window.clearTimeout(this.wander);
+  private setMood(mood: Mood): void {
+    this.button.dataset.mascotMood = mood;
+  }
+
+  private stop(): void {
+    window.clearTimeout(this.wait);
+    window.clearTimeout(this.reaction);
     window.cancelAnimationFrame(this.frame);
+    this.reaction = 0;
     this.setMotion("idle");
   }
 
-  private readonly park = (): void => {
+  private clearDrag(): void {
     const drag = this.drag;
     this.drag = null;
-    if (drag && this.button.hasPointerCapture(drag.id)) {
-      this.button.releasePointerCapture(drag.id);
+    if (drag && this.button.hasPointerCapture(drag.id)) this.button.releasePointerCapture(drag.id);
+  }
+
+  private readonly reset = (): void => {
+    this.stop();
+    this.clearDrag();
+    this.hovering = false;
+    this.layout = measure(this.stage, this.button);
+    this.setMood("idle");
+    this.setPosition(floorNear(this.layout, 0));
+    this.schedule(1_300);
+  };
+
+  private readonly refresh = (): void => {
+    this.layout = measure(this.stage, this.button);
+    if (this.motion === "idle" && !this.drag && !clear(this.layout, this.position)) {
+      this.setPosition(floorNear(this.layout, this.position.x));
+    } else {
+      this.setPosition(this.position);
     }
-    this.stopTravel();
-    this.setPosition(center);
   };
 
-  private readonly parkOnKeyboardFocus = (): void => {
-    if (this.button.matches(":focus-visible") && !this.drag) this.park();
+  private canRoam(): boolean {
+    return (
+      !this.reduced.matches &&
+      !document.hidden &&
+      !this.hovering &&
+      !this.drag &&
+      !this.button.matches(":focus-visible")
+    );
+  }
+
+  private schedule(delay: number): void {
+    window.clearTimeout(this.wait);
+    if (this.canRoam()) this.wait = window.setTimeout(this.roam, delay);
+  }
+
+  private readonly resume = (): void => {
+    if (this.motion === "idle" && !this.reaction) this.schedule(1_100);
   };
 
-  private readonly patrol = (): void => {
-    const width = this.stage.clientWidth;
-    const lane = width < 560 ? Math.min(28, width * 0.06) : Math.min(128, width * 0.14);
-    const step = 0.5 + Math.random() * 0.5;
-    this.walk({ x: -lane * step, y: -Math.random() * 6 }, 1_050);
-    this.wander = window.setTimeout((): void => {
-      this.walk(center, 1_300);
-    }, 1_440);
+  private readonly hover = (event: PointerEvent): void => {
+    if (event.pointerType !== "mouse") return;
+    this.hovering = true;
+    if (this.motion === "walking") this.stop();
   };
 
-  private walk(target: Point, length: number): void {
-    const start = this.position;
+  private readonly leave = (event: PointerEvent): void => {
+    if (event.pointerType !== "mouse") return;
+    this.hovering = false;
+    this.resume();
+  };
+
+  private readonly focus = (): void => {
+    if (this.button.matches(":focus-visible") && this.motion === "walking") this.stop();
+  };
+
+  private readonly roam = (): void => {
+    if (!this.canRoam()) return;
+    this.refresh();
+    const next = roamingTarget(this.layout, this.position);
+
+    if (next && Math.random() > 0.18) {
+      this.setMood("idle");
+      this.walk(next);
+    } else {
+      this.rest();
+    }
+  };
+
+  private rest(): void {
+    this.setMotion("idle");
+    const atHearth = this.button.hasAttribute("data-mascot-hearth");
+    const mood =
+      atHearth && Math.random() < 0.6 ? "sitting" : moods[Math.floor(Math.random() * moods.length)];
+    this.setMood(mood ?? "idle");
+    this.schedule(1_600 + Math.random() * 1_150);
+  }
+
+  private walk(target: Point): void {
+    const from = this.position;
     const since = performance.now();
+    const duration = clamp(distance(from, target) * 9, 520, 3_100);
     this.setMotion("walking");
 
     const animate = (now: number): void => {
-      const progress = clamp((now - since) / length, 0, 1);
-      const t = progress * progress * (3 - 2 * progress);
-      this.setPosition({
-        x: start.x + (target.x - start.x) * t,
-        y: start.y + (target.y - start.y) * t,
-      });
-      if (progress < 1) {
+      const t = clamp((now - since) / duration, 0, 1);
+      const next = interpolate(from, target, t * t * (3 - 2 * t));
+
+      if (!clear(this.layout, next)) {
+        this.setPosition(floorNear(this.layout, this.position.x));
+        this.rest();
+        return;
+      }
+
+      this.setPosition(next);
+      if (t < 1) {
         this.frame = requestAnimationFrame(animate);
       } else {
-        this.setMotion("idle");
+        this.rest();
       }
     };
 
     this.frame = requestAnimationFrame(animate);
   }
 
-  private bounds(): Bounds {
-    const { button, stage } = this;
-    const rect = stage.getBoundingClientRect();
-    const { offsetTop, offsetLeft, offsetWidth, offsetHeight } = button;
-    const bottom = stage.clientHeight - offsetTop - offsetHeight - 8;
-    const visibleTop = Math.max(8, -rect.top + 8) - offsetTop;
-    const visibleBottom = window.innerHeight - rect.top - offsetTop - offsetHeight - 8;
-    // Use the visible part of the hero, while retaining the original park point.
-    return {
-      left: 8 - offsetLeft,
-      right: stage.clientWidth - offsetLeft - offsetWidth - 8,
-      top: Math.min(visibleTop, 0),
-      bottom: Math.max(0, Math.min(bottom, visibleBottom)),
-    };
-  }
-
   private readonly grab = (event: PointerEvent): void => {
     if (event.button !== 0 || this.drag || !event.isPrimary) return;
     const at = pointer(event);
-    this.stopTravel();
+    this.stop();
+    this.setMood("angry");
     this.suppressClick = false;
     this.drag = {
       id: event.pointerId,
@@ -147,7 +225,7 @@ class FurnaceMotion {
       origin: this.position,
       previous: at,
       time: event.timeStamp,
-      velocity: center,
+      velocity: home,
       moved: false,
     };
     this.button.setPointerCapture(event.pointerId);
@@ -162,7 +240,7 @@ class FurnaceMotion {
     const dy = at.y - drag.start.y;
     if (!drag.moved && Math.hypot(dx, dy) < 6) return;
 
-    const bounds = this.bounds();
+    const { bounds } = this.layout;
     const elapsed = Math.max(8, event.timeStamp - drag.time);
     drag.moved = true;
     drag.velocity = {
@@ -184,51 +262,57 @@ class FurnaceMotion {
 
     this.drag = null;
     this.suppressClick = drag.moved;
-    if (!drag.moved) return;
+    if (!drag.moved) {
+      this.react("angry", 1_100);
+      return;
+    }
+
     if (this.reduced.matches) {
-      this.park();
+      this.land("angry");
       return;
     }
 
     const recent = event.timeStamp - drag.time < 95;
-    if (recent && Math.hypot(drag.velocity.x, drag.velocity.y) > 0.12) {
-      this.throwMascot(drag.velocity);
-    } else {
-      this.walk(center, 430);
-    }
+    this.throwMascot(recent ? drag.velocity : home);
   };
 
   private readonly cancel = (event: PointerEvent): void => {
-    if (this.drag?.id === event.pointerId) {
-      this.suppressClick = this.drag.moved;
-      this.park();
-    }
+    if (this.drag?.id !== event.pointerId) return;
+    this.suppressClick = this.drag.moved;
+    this.clearDrag();
+    this.land("idle");
   };
 
+  private land(mood: Mood): void {
+    this.setMotion("idle");
+    this.refresh();
+    this.setPosition(floorNear(this.layout, this.position.x));
+    this.react(mood, 1_350);
+  }
+
   private throwMascot(velocity: Point): void {
-    const { left, right, top, bottom } = this.bounds();
-    const started = performance.now();
-    let previous = started;
+    const start = performance.now();
+    let previous = start;
     let { x: vx, y: vy } = velocity;
     this.setMotion("thrown");
     this.button.style.setProperty("--furnace-tumble", vx > 0 ? "19deg" : "-19deg");
 
     const animate = (now: number): void => {
-      const dt = clamp(now - previous, 0, 40);
+      const { left, right, top, bottom } = this.layout.bounds;
+      const dt = clamp(now - previous, 0, 36);
       previous = now;
+      vy += dt * 0.006;
       const x = this.position.x + vx * dt;
       const y = this.position.y + vy * dt;
       this.setPosition({ x: clamp(x, left, right), y: clamp(y, top, bottom) });
       if (x < left || x > right) vx *= -0.48;
-      if (y < top || y > bottom) vy *= -0.48;
-      const friction = 0.993 ** dt;
-      vx *= friction;
-      vy *= friction;
+      if (y < top || y > bottom) vy *= -0.42;
+      vx *= 0.997 ** dt;
 
-      if (now - started < 530) {
+      if (now - start < 980 && (now - start < 320 || y < bottom || Math.abs(vy) > 0.23)) {
         this.frame = requestAnimationFrame(animate);
       } else {
-        this.walk(center, 540);
+        this.land("crying");
       }
     };
 
@@ -241,14 +325,19 @@ class FurnaceMotion {
       return;
     }
 
-    this.stopTravel();
-    window.clearTimeout(this.flare);
-    this.button.dataset.mascotMood = "angry";
-    this.flare = window.setTimeout((): void => {
-      this.button.dataset.mascotMood = "idle";
-      if (!this.drag && this.button.dataset.mascotMotion === "idle") this.park();
-    }, 1_100);
+    this.stop();
+    this.react("angry", 1_100);
   };
+
+  private react(mood: Mood, duration: number): void {
+    window.clearTimeout(this.reaction);
+    this.setMood(mood);
+    this.reaction = window.setTimeout((): void => {
+      this.reaction = 0;
+      this.setMood("idle");
+      this.schedule(1_200);
+    }, duration);
+  }
 }
 
 export function mountFurnaceMascot(stage: HTMLElement, button: HTMLButtonElement): () => void {

@@ -122,22 +122,31 @@ test("public homepage header stays sticky and turns to glass on scroll", async (
   await expect(header).not.toHaveAttribute("data-home-glass");
   await expect(header).toHaveCSS("position", "sticky");
   await expect(header).toHaveCSS("background-color", "rgb(20, 15, 22)");
+  await expect(page.locator("html")).toHaveCSS("scroll-behavior", "smooth");
 
   await header.getByRole("link", { name: "How it works" }).click();
   await expect(header).toHaveAttribute("data-home-glass");
   await expect(header).not.toHaveCSS("backdrop-filter", "none");
   expect((await header.boundingBox())!.y).toBe(0);
   const workflow = page.getByRole("heading", { name: "From first frame to final cut." });
-  expect((await workflow.boundingBox())!.y).toBeGreaterThan((await header.boundingBox())!.height);
+  await expect
+    .poll(async () => {
+      const top = (await workflow.boundingBox())!.y;
+      const headerHeight = (await header.boundingBox())!.height;
+      return top > headerHeight && top < headerHeight + 180;
+    })
+    .toBe(true);
 
   await page.getByRole("link", { name: "Back to top", exact: false }).click();
   await expect(header).not.toHaveAttribute("data-home-glass");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator("html")).toHaveCSS("scroll-behavior", "auto");
 });
 
 test("public homepage furnace responds to keys, flames up, and can be tossed", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
-  const mascot = page.getByRole("button", { name: "Furnace mascot" });
+  const mascot = page.getByRole("button", { name: "Furnace mascot", exact: true });
   await mascot.scrollIntoViewIfNeeded();
   await mascot.focus();
   await mascot.press("Enter");
@@ -152,14 +161,14 @@ test("public homepage furnace responds to keys, flames up, and can be tossed", a
     await page.mouse.down();
     await page.mouse.move(x - 45, y - 55, { steps: 3 });
     await expect(mascot).toHaveAttribute("data-mascot-motion", "dragging");
+    await expect(mascot).toHaveAttribute("data-mascot-mood", "angry");
     await page.mouse.move(x - 140, y - 100, { steps: 2 });
     await page.mouse.up();
   }
   await expect(mascot).toHaveAttribute("data-mascot-motion", "thrown");
   expect((await mascot.boundingBox())!.x).toBeLessThan(bounds.x);
   await expect(mascot).toHaveAttribute("data-mascot-motion", "idle");
-  await expect(mascot).toHaveAttribute("data-mascot-mood", "idle");
-  expect((await mascot.boundingBox())!.x).toBeCloseTo(bounds.x);
+  await expect(mascot).toHaveAttribute("data-mascot-mood", "crying");
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.reload();
@@ -167,6 +176,58 @@ test("public homepage furnace responds to keys, flames up, and can be tossed", a
   await mascot.press("Space");
   await expect(mascot).toHaveAttribute("data-mascot-mood", "angry");
   await expect(mascot).toHaveAttribute("data-mascot-motion", "idle");
+});
+
+test("public homepage mascot stays in view and remembers the header toggle", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const header = page.getByRole("banner");
+  const mascot = page.locator("[data-furnace-mascot]");
+  const stage = mascot.locator("..");
+  await expect(mascot).toBeVisible();
+  await expect(stage).toHaveCSS("position", "fixed");
+  await header.getByRole("link", { name: "FAQ" }).click();
+  await expect(page).toHaveURL(/#questions$/);
+  const bounds = (await mascot.boundingBox())!;
+  expect(bounds.y).toBeGreaterThan(0);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+
+  await header.getByRole("button", { name: "Hide furnace mascot" }).click();
+  await expect(stage).toHaveAttribute("data-powered", "false");
+  await expect(mascot).toBeHidden();
+  await page.reload();
+  await expect(header.getByRole("button", { name: "Show furnace mascot" })).toBeVisible();
+  await expect(mascot).toBeHidden();
+
+  await header.getByRole("button", { name: "Show furnace mascot" }).click();
+  await expect(stage).toHaveAttribute("data-powered", "true");
+  await expect(mascot).toBeVisible();
+
+  if (page.viewportSize()!.width < 500) {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await expect(header.getByRole("link", { name: "Sign in" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  }
+});
+
+test("public homepage furnace explores above the bottom rail", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript((): void => {
+    Math.random = (): number => 0.2;
+  });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const mascot = page.getByRole("button", { name: "Furnace mascot", exact: true });
+  await expect(mascot).toBeVisible();
+  const floor = (await mascot.boundingBox())!.y;
+  await page.clock.runFor(2200);
+  expect((await mascot.boundingBox())!.y).toBeLessThan(floor - 20);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(mascot).toHaveAttribute("data-mascot-motion", "idle");
+  const settled = (await mascot.boundingBox())!.y;
+  await page.clock.runFor(5000);
+  expect((await mascot.boundingBox())!.y).toBe(settled);
 });
 
 async function tossWithTouch(page: Page, x: number, y: number): Promise<void> {
@@ -180,7 +241,7 @@ async function tossWithTouch(page: Page, x: number, y: number): Promise<void> {
       type: "touchMove",
       touchPoints: [{ x: x - 38, y: y - 36 }],
     });
-    await expect(page.getByRole("button", { name: "Furnace mascot" })).toHaveAttribute(
+    await expect(page.getByRole("button", { name: "Furnace mascot", exact: true })).toHaveAttribute(
       "data-mascot-motion",
       "dragging",
     );
@@ -197,7 +258,7 @@ async function tossWithTouch(page: Page, x: number, y: number): Promise<void> {
 async function checkEmberMotion(page: Page): Promise<void> {
   const field = page.locator("[data-ember-field]");
   const orbit = field.locator("[data-ember-orbit]");
-  await page.evaluate(() => scrollTo(0, 0));
+  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
   const hero = field.locator("..");
   const bounds = (await hero.boundingBox())!;
   expect(Math.abs(bounds.x)).toBeLessThanOrEqual(1);
@@ -211,7 +272,7 @@ async function checkEmberMotion(page: Page): Promise<void> {
     )
     .toBe("1");
   const before = await orbit.evaluate((node) => getComputedStyle(node).transform);
-  await page.evaluate(() => scrollTo(0, 320));
+  await page.evaluate(() => scrollTo({ top: 320, behavior: "instant" }));
   await expect
     .poll(() => orbit.evaluate((node) => getComputedStyle(node).transform))
     .not.toBe(before);

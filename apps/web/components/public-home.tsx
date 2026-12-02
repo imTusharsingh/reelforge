@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, type JSX, type Ref } from "react";
+import { useEffect, useRef, useState, type JSX, type Ref } from "react";
 import { Icon } from "./ui/icon";
 import { PublicHomeHeader } from "./public-home-header";
 import { StoryboardPreview, type PreviewHandle } from "./public-storyboard";
@@ -11,13 +11,41 @@ import { PublicHomeTitle } from "./public-home-title";
 import { EmberField } from "./public-home-embers";
 import styles from "./public-home.module.css";
 
+const mascotPreference = "reelfurnace.home-mascot-hidden";
+
+function useMascotPreference(): [boolean | null, () => void] {
+  const [visible, setVisible] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    try {
+      setVisible(localStorage.getItem(mascotPreference) !== "true");
+    } catch {
+      setVisible(true);
+    }
+  }, []);
+
+  function toggle(): void {
+    const wasVisible = visible !== false;
+    try {
+      localStorage.setItem(mascotPreference, String(wasVisible));
+    } catch {
+      // The toggle still works when storage is unavailable.
+    }
+
+    setVisible(!wasVisible);
+  }
+
+  return [visible, toggle];
+}
+
 export function PublicHome(): JSX.Element {
   const preview = useRef<PreviewHandle>(null);
   const [headlinePaused, setHeadlinePaused] = useState(false);
+  const [mascotVisible, toggleMascot] = useMascotPreference();
 
   return (
     <div id="public-home-top" className={styles.page}>
-      <PublicHomeHeader />
+      <PublicHomeHeader mascotVisible={mascotVisible ?? true} toggleMascot={toggleMascot} />
       <main>
         <section className={styles.hero} aria-labelledby="public-home-heading">
           <EmberField />
@@ -56,7 +84,6 @@ export function PublicHome(): JSX.Element {
               </button>
             </div>
           </div>
-          <PublicFurnaceMascot />
           <a className={styles.scrollCue} href="#public-demo">
             <span aria-hidden="true">↓</span> Scroll to the demo
           </a>
@@ -67,6 +94,7 @@ export function PublicHome(): JSX.Element {
         </div>
       </main>
       <PublicHomeFooter />
+      {mascotVisible !== null && <PublicFurnaceMascot visible={mascotVisible} />}
     </div>
   );
 }

@@ -3,6 +3,11 @@
   background:
     radial-gradient(ellipse at 81% 19%, var(--rf-accent-dim), transparent 52%), var(--rf-bg);
 }
+@media (prefers-reduced-motion: no-preference) {
+  :global(html):has(.page) {
+    scroll-behavior: smooth;
+  }
+}
 .headerInner,
 .main {
   inline-size: min(100% - clamp(2rem, 8vw, 7rem), 78rem);
@@ -43,6 +48,44 @@
   align-items: center;
   gap: var(--rf-space-4);
   padding-block: var(--rf-space-4);
+}
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.headerActions :global(.rf-button) {
+  white-space: nowrap;
+}
+.mascotToggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding-inline: 10px;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  border: 1px solid #72514c;
+  border-radius: 999px;
+  background: transparent;
+  color: #e1ccc4;
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+.mascotToggle[data-mascot-visible="true"] {
+  background: #392023;
+  color: #ffd0ad;
+}
+.mascotToggle:hover {
+  background: #4b2d30;
+}
+@media (max-width: 560px) {
+  .mascotToggle span {
+    display: none;
+  }
+  .headerInner {
+    column-gap: 8px;
+  }
 }
 .main :global(:is(#public-demo, #workflow, #creator-controls, #questions)),
 .demo .preview {
