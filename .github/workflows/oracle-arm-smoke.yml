@@ -48,3 +48,54 @@ jobs:
             apps/api/src/modules/composition/media-alignment.test.ts \
             apps/api/src/modules/composition/phrase-captions.test.ts \
             apps/api/src/modules/composition/highlighted-captions.test.ts
+
+  compose-smoke:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Boot exact candidate with native ARM Compose
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          candidate=d3cfbdc8b336cf0f4f1abb3b231424d3096592ae
+          mkdir "$RUNNER_TEMP/compose-candidate"
+          git archive "$candidate" | tar -x -C "$RUNNER_TEMP/compose-candidate"
+          cd "$RUNNER_TEMP/compose-candidate"
+          export REELFURNACE_WEB_PORT=44983
+          dc=(docker compose --env-file /dev/null --project-name rf-arm-${GITHUB_RUN_ID} --file compose.yaml)
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then "${dc[@]}" ps -a; "${dc[@]}" logs --tail=75; fi
+            "${dc[@]}" down --volumes --remove-orphans
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          "${dc[@]}" up --build --wait --wait-timeout 240
+          test "$(docker image inspect --format '{{.Architecture}}' reelfurnace-local:dev)" = arm64
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$("${dc[@]}" ps -aq migrate)")" = 0
+          for n in {1..15}; do
+            if "${dc[@]}" logs --no-color worker | grep -F '[video-run-worker] ready'; then break; fi
+            sleep 2
+          done
+          "${dc[@]}" logs --no-color worker | grep -F '[video-run-worker] ready'
+          origin=http://localhost:44983
+          curl -fsS "$origin/" -o "$RUNNER_TEMP/rf-home.html"
+          grep -qi ReelFurnace "$RUNNER_TEMP/rf-home.html"
+          curl -fsS "$origin/api/v1/health" | jq -e '.database=="OK" and .queue=="CONFIGURED"'
+          jar=$(mktemp)
+          curl -fsS -o /dev/null -c "$jar" -H "Origin: $origin" -H 'Content-Type: application/json' \
+            -d '{"email":"arm-compose-smoke@example.test","password":"Fixture-only-password-123!"}' "$origin/api/v1/auth/register"
+          curl -fsS -b "$jar" "$origin/api/v1/auth/me" | jq -e 'type=="object"'
+          curl -fsS -b "$jar" "$origin/api/v1/workspaces" | jq -e 'type=="array" or type=="object"'
+          rm -f "$jar"
+          echo 'Native ARM64: built Studio, API, worker and renderer; migrated Postgres; authenticated through Studio; Redis worker ready.'
+          "${dc[@]}" stop worker
+          "${dc[@]}" run --rm --no-deps -v "$PWD/vitest.config.ts:/source/vitest.config.ts:ro" \
+            worker node_modules/.bin/vitest run --reporter=verbose \
+            apps/api/src/modules/composition/serverless-rehearsal.integration.test.ts \
+            apps/api/src/modules/composition/staged-assembly.integration.test.ts
