@@ -34,6 +34,7 @@ class FurnaceMotion {
   private readonly reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   private layout: FurnaceLayout;
   private position = home;
+  private cursor = home;
   private motion: Motion = "idle";
   private frame = 0;
   private wait = 0;
@@ -58,6 +59,7 @@ class FurnaceMotion {
     button.addEventListener("click", this.stoke, options);
     button.addEventListener("focus", this.focus, options);
     button.addEventListener("blur", this.resume, options);
+    window.addEventListener("pointermove", this.trackPointer, { ...options, passive: true });
     window.addEventListener("resize", this.reset, options);
     window.addEventListener("scroll", this.refresh, { ...options, passive: true });
     document.addEventListener("visibilitychange", this.reset, options);
@@ -93,6 +95,7 @@ class FurnaceMotion {
   }
 
   private setMood(mood: Mood): void {
+    this.endBurst();
     this.button.removeAttribute("data-mascot-volley");
     this.button.dataset.mascotMood = mood;
   }
@@ -102,8 +105,35 @@ class FurnaceMotion {
     window.clearTimeout(this.reaction);
     window.cancelAnimationFrame(this.frame);
     this.reaction = 0;
+    this.endBurst();
     this.button.removeAttribute("data-mascot-volley");
     this.setMotion("idle");
+  }
+
+  private readonly trackPointer = (event: PointerEvent): void => {
+    if (!event.isPrimary) return;
+    const active = this.button.hasAttribute("data-mascot-burst");
+    if (this.motion !== "thrown" && !active) return;
+    this.cursor = pointer(event);
+
+    if (active) this.aimBurst();
+  };
+
+  private aimBurst(): void {
+    const { anchor, size } = this.layout;
+    const x = this.cursor.x - (anchor.x + this.position.x + size.x * 0.5);
+    const y = this.cursor.y - (anchor.y + this.position.y + size.y * (28 / 96));
+    this.button.style.setProperty("--furnace-burst-angle", `${Math.atan2(y, x)}rad`);
+    this.button.style.setProperty(
+      "--furnace-burst-length",
+      String(clamp(Math.hypot(x, y) / 105, 0.28, 1)),
+    );
+  }
+
+  private endBurst(): void {
+    this.button.removeAttribute("data-mascot-burst");
+    this.button.style.removeProperty("--furnace-burst-angle");
+    this.button.style.removeProperty("--furnace-burst-length");
   }
 
   private clearDrag(): void {
@@ -129,6 +159,7 @@ class FurnaceMotion {
     } else {
       this.setPosition(this.position);
     }
+    if (this.button.hasAttribute("data-mascot-burst")) this.aimBurst();
   };
 
   private canRoam(): boolean {
@@ -278,6 +309,7 @@ class FurnaceMotion {
       return;
     }
 
+    this.cursor = pointer(event);
     const recent = event.timeStamp - drag.time < 95;
     this.throwMascot(recent ? drag.velocity : home);
   };
@@ -293,7 +325,11 @@ class FurnaceMotion {
     this.setMotion("idle");
     this.refresh();
     this.setPosition(floorNear(this.layout, this.position.x));
-    this.react(mood, 1_350);
+    this.react(mood, 1_500);
+    if (mood === "crying" && !this.reduced.matches) {
+      this.aimBurst();
+      this.button.setAttribute("data-mascot-burst", "");
+    }
   }
 
   private throwMascot(velocity: Point): void {

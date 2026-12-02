@@ -84,6 +84,7 @@ function FurnaceDoodle(): JSX.Element {
         <path d="M38 35q-5-5 1-11 5-4 8-11 6 5 7 13 4 1 6-3 5 6 1 12Z" fill="#ffe7a0" />
         <path d="M46 35q-2-3 3-8 5 4 4 8Z" fill="#fff6c7" />
       </g>
+      <FlameBurst />
       <FurnaceBody enamel={enamel} />
       <FurnaceAccents />
       <g className={styles.fireball} data-furnace-fireball="">
@@ -94,6 +95,35 @@ function FurnaceDoodle(): JSX.Element {
         </g>
       </g>
     </svg>
+  );
+}
+
+function FlameBurst(): JSX.Element {
+  const heat = useId();
+  return (
+    <g className={styles.burst} data-furnace-burst="">
+      <defs>
+        <linearGradient id={heat}>
+          <stop stopColor="#fff2b3" />
+          <stop offset=".38" stopColor="#ffc164" />
+          <stop offset=".76" stopColor="#ff7a42" />
+          <stop offset="1" stopColor="#eb5539" stopOpacity="0.12" />
+        </linearGradient>
+      </defs>
+      <g className={styles.burstTrail}>
+        <path
+          d="M48 28c9-7 16-2 25-4s12-9 27-7c-4 3-7 7-4 8 8 3 13-6 28-2-10 5-14 13-26 14-11 1-15-6-25-3-13 3-17-4-25-3Z"
+          fill={`url(#${heat})`}
+        />
+        <path
+          d="M50 28c12-2 22 3 34-1 8-3 15-3 21 0-10 1-13 8-24 5-12-3-18 2-31-1Z"
+          fill="#fff0a5"
+          opacity=".76"
+        />
+        <circle cx="126" cy="19" r="2.1" fill="#ff9455" />
+        <circle cx="132" cy="33" r="1.5" fill="#ffc167" />
+      </g>
+    </g>
   );
 }
 

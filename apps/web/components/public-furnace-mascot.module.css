@@ -364,3 +364,38 @@
     transform: translate(var(--fireball-distance), -23px) scale(0.12);
   }
 }
+
+.burst {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage[data-powered="true"] .mascot[data-mascot-burst] .burst {
+    display: block;
+    pointer-events: none;
+    transform-box: view-box;
+    transform-origin: 50% 29.167%;
+    transform: rotate(var(--furnace-burst-angle));
+    filter: drop-shadow(0 0 5px #ff86376e);
+    animation: furnace-burst-life 1500ms ease-out both;
+  }
+
+  .mascot[data-mascot-burst] .burstTrail {
+    transform-box: view-box;
+    transform-origin: 50% 29.167%;
+    transform: scaleX(var(--furnace-burst-length, 1));
+  }
+}
+
+@keyframes furnace-burst-life {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  13% {
+    opacity: 0.91;
+  }
+  69% {
+    opacity: 0.75;
+  }
+}

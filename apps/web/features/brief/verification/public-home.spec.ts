@@ -169,6 +169,17 @@ test("public homepage furnace responds to keys, flames up, and can be tossed", a
   expect((await mascot.boundingBox())!.x).toBeLessThan(bounds.x);
   await expect(mascot).toHaveAttribute("data-mascot-motion", "idle");
   await expect(mascot).toHaveAttribute("data-mascot-mood", "crying");
+  await expect(mascot).toHaveAttribute("data-mascot-burst");
+  const burst = mascot.locator("[data-furnace-burst]");
+  await expect(burst).toHaveCSS("animation-name", /furnace-burst-life/);
+  await expect(burst).toHaveCSS("pointer-events", "none");
+  if (page.viewportSize()!.width >= 500) {
+    await page.mouse.move(1100, 760);
+    const firstAim = await burst.evaluate((node) => getComputedStyle(node).transform);
+    await page.mouse.move(280, 300);
+    await expect(burst).not.toHaveCSS("transform", firstAim);
+  }
+  await expect(mascot).not.toHaveAttribute("data-mascot-burst");
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.reload();
@@ -176,6 +187,7 @@ test("public homepage furnace responds to keys, flames up, and can be tossed", a
   await mascot.press("Space");
   await expect(mascot).toHaveAttribute("data-mascot-mood", "angry");
   await expect(mascot).toHaveAttribute("data-mascot-motion", "idle");
+  await expect(burst).toHaveCSS("display", "none");
 });
 
 test("public homepage mascot stays in view and remembers the header toggle", async ({ page }) => {
