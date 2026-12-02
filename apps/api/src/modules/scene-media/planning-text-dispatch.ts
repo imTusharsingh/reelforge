@@ -5,7 +5,11 @@ import type { TextPort } from "../reference-library/planning.ports.js";
 import { planningPromptReceiptSchema } from "../script/planning.service.js";
 import type { Context, Run, Step } from "../runs/runs.types.js";
 import { InvalidCompletedScript, validationMessage } from "../script/script-repair.js";
-import { paidTextEnabled, type PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
+import {
+  DirectorSubmitted,
+  paidTextEnabled,
+  type PaidTextResult,
+} from "../usage-budget/text-attempt-runtime.js";
 import type { MediaAccounts } from "./media-accounts.js";
 import type { MediaPorts } from "./media-ports.js";
 
@@ -65,6 +69,15 @@ export async function dispatchPlanningText(
     parse: (value: unknown): unknown => (writer ? value : schema.parse(value)),
   };
   return accounts.dispatchTextAttempt(context, step, async (sent) => {
+    if (
+      input.promptVersion.role === "director" &&
+      typeof native?.text.submitPaidBackground === "function" &&
+      typeof native.text.readBackground === "function"
+    ) {
+      const id = await native.text.submitPaidBackground(spec, step.idempotencyKey, sent);
+      if (!id || id === step.idempotencyKey) throw new ProviderFailure("INVALID", true);
+      throw new DirectorSubmitted(id);
+    }
     if (!transport) throw new ProviderFailure("NOT_CONFIGURED", false);
     const result = await transport(spec, step.idempotencyKey, sent);
     if (writer && result.dispatchKey === step.idempotencyKey) {

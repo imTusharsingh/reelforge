@@ -14,6 +14,7 @@ import { RunPlanning } from "../orchestration/video-run.planning.js";
 import { RunOutputs } from "../orchestration/video-run.outputs.js";
 import { json } from "../runs/runs.types.js";
 import type { StepHandler } from "../orchestration/video-run.handlers.js";
+import { recoverDirectorBackground } from "./director-background.js";
 import { MediaAccess } from "./media-access.js";
 import { MediaAccounts } from "./media-accounts.js";
 import { recoverTextEvidence } from "../usage-budget/text-attempt-delivery.js";
@@ -57,8 +58,10 @@ export class MediaBindings {
         step,
         (await this.ports.forAdmittedStep(context, step)).image,
       );
-    planning.recoverTextJournal = (context): Promise<void> =>
-      recoverTextEvidence(this.access, context);
+    planning.recoverTextJournal = async (context): Promise<void> => {
+      await recoverTextEvidence(this.access, context);
+      await recoverDirectorBackground(this.access, this.ports, context);
+    };
     planning.admitNarration = (context, run, brief): Promise<void> =>
       this.narration.check(context, run, brief);
     planning.collectAdmittedAudio = (context, run): Promise<number | null> =>

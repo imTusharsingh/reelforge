@@ -1,4 +1,9 @@
 import {
+  archivedReceiptChanged,
+  foldPayload,
+  publishFoldEvent,
+} from "./text-attempt-receipt-changed.js";
+import {
   failedScriptValidation,
   isScriptRepair,
   scriptwriterKey,
@@ -9,7 +14,7 @@ import { invalidateAssemblyManifests } from "../composition/assembly-receipts.js
 import { ConflictException } from "@nestjs/common";
 import { Prisma } from "@reelforge/database";
 import { json, type Context, type Run, type Step, type Transaction } from "../runs/runs.types.js";
-import { deriveTextAttempt, type Evidence, type TextAttemptState } from "./text-attempt-store.js";
+import { deriveTextAttempt, type TextAttemptState } from "./text-attempt-store.js";
 import { PLANNING_MANIFEST_KEY, remainingSubmissionHold } from "../runs/run-outcomes.js";
 import { scopedTransaction } from "../runs/runs.transaction.js";
 import { unresolvedLegacyCredits } from "./legacy-text-import-credits.js";
@@ -204,7 +209,18 @@ async function postStep(tx: Transaction, step: Step, state: TextAttemptState): P
   } else
     await tx.videoRunStep.updateMany({
       where,
-      data: { costMinor: state.reservedMinor + state.netMinor },
+      data: {
+        costMinor: state.reservedMinor + state.netMinor,
+        ...(projectOutcome &&
+          state.directorAccepted && {
+            state: state.directorEnded ? "RUNNING" : "WAITING_EXTERNAL",
+            providerJobId: state.googleId,
+            output: json({ backgroundDirectorJobId: state.googleId }),
+            ...(state.directorEnded && {
+              error: { code: "DIRECTOR_BACKGROUND_ENDED", status: state.directorEnded },
+            }),
+          }),
+      },
     });
 }
 
@@ -284,25 +300,6 @@ async function closeFailedStage(
   });
 }
 
-function archivedReceiptChanged(
-  step: Step,
-  next: TextAttemptState,
-  previous: Projection,
-  journal: readonly Evidence[],
-): boolean {
-  if (failedScriptValidation(step)) return next.netMinor !== previous.netMinor;
-  return (
-    step.state === "SUCCEEDED" &&
-    next.phase === "SUCCEEDED" &&
-    (previous.netMinor !== next.netMinor ||
-      previous.grossMinor !== next.grossMinor ||
-      (!!next.googleId && next.googleId !== step.providerJobId) ||
-      (next.actualMinor !== null &&
-        deriveTextAttempt(step.idempotencyKey, journal.slice(0, previous.appliedSequence))
-          ?.actualMinor == null))
-  );
-}
-
 async function postEvent(
   tx: Transaction,
   context: Context,
@@ -315,9 +312,16 @@ async function postEvent(
   const ownHold = `RECONCILE_REQUIRED: provider submission outcome unknown (${step.id})`;
   const unresolved = next.phase === "ARMED" || next.phase === "SENT";
   const active = !run.pauseReason && !["FAILED", "CANCELED"].includes(run.state);
-  const shouldHold = active && unresolved && next.senderRetired && !supersededText(step);
-  const settledOwnHold = !unresolved && run.pauseReason === ownHold;
+  const pollingDirector =
+    next.directorAccepted && (!next.directorEnded || next.phase === "SUCCEEDED");
+  const shouldHold =
+    active && unresolved && next.senderRetired && !pollingDirector && !supersededText(step);
+  const settledOwnHold = (!unresolved || pollingDirector) && run.pauseReason === ownHold;
   const stageFailure = activeStageFailure(run, step, next);
+  const pollingPause =
+    settledOwnHold && pollingDirector
+      ? await remainingSubmissionHold(scopedTransaction(tx, context), tx, run, true)
+      : undefined;
   const canChangeReason = !run.pauseReason || settledOwnHold;
   const otherHold =
     stageFailure &&
@@ -330,6 +334,7 @@ async function postEvent(
     data: {
       revision: { increment: 1 },
       ...(shouldHold && { pauseReason: ownHold }),
+      ...(pollingPause !== undefined && { pauseReason: pollingPause }),
 
       ...(failStage && {
         state: "FAILED",
@@ -340,26 +345,17 @@ async function postEvent(
   });
   if (shouldHold)
     await recordRunHold(tx, run, { state: run.state, pauseReason: ownHold }, run.revision + 1);
-  await tx.runEvent.create({
-    data: {
-      workspaceId: run.workspaceId,
-      runId: run.id,
-      stepId: step.id,
-      sequence: run.revision + 1,
-      type: failStage ? "step_failed" : shouldHold ? "reconcile_required" : "text_attempt_folded",
-      correlationId: run.correlationId,
-      payload: {
-        dispatchKey: next.dispatchKey,
-        phase: next.phase,
-        appliedSequence: next.appliedSequence,
-        reservedDelta: next.reservedMinor - previous.reservedMinor,
-        netDelta: next.netMinor - previous.netMinor,
-        ...(receiptChanged && { manifestReceiptChanged: true }),
-        ...(receiptChanged && failedScriptValidation(step) && { failedWriterCostChanged: true }),
-        ...(shouldHold && { reason: ownHold }),
-        ...(failStage && { reason: failStage, from: run.state, to: "FAILED" }),
-      },
-    },
+  await publishFoldEvent(tx, step, run, {
+    type: failStage ? "step_failed" : shouldHold ? "reconcile_required" : "text_attempt_folded",
+    payload: foldPayload(
+      run.state,
+      next,
+      previous,
+      receiptChanged,
+      failStage,
+      shouldHold ? ownHold : null,
+      !!failedScriptValidation(step),
+    ),
   });
 }
 

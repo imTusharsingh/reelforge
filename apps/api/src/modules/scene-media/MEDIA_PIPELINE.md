@@ -151,6 +151,22 @@ The endpoint does not contact Google,
 replace the generated output, treat reported usage as verified cost, or settle
 the reservation. Terminal confirmation remains a separate operation.
 
+### Background director requests
+
+The director step uses a stored Gemini background interaction so the worker can
+recover that same interaction after a restart. Google retains the director prompt
+and response for retrieval; the other synchronous text steps still use
+`store: false`. The worker sends one POST per authorized attempt, stores the
+returned Gemini ID in the text attempt journal, then performs only GETs for that
+ID. Loss of the POST acknowledgement without a persisted ID remains an unknown
+submission and does not authorize an automatic retry.
+
+Polling is bounded. An unavailable interaction retains its budget reservation and
+requires reconciliation; it is not evidence of a refund or a new charge. An
+accepted interaction can still be collected after cancellation without restarting
+planning. Drain older workers before enabling this revision, as they cannot read
+the new journal observations.
+
 ## Local aeneas installation
 
 On Debian-based hosts, install eSpeak and its development library alongside Python 3.10 with venv support. Use the same interpreter for API and worker preflight.

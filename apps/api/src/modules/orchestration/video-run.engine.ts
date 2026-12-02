@@ -38,6 +38,8 @@ import { MissingVideoPricing } from "../scene-media/media-prices.js";
 import { transitionLocked } from "../runs/runs.store.js";
 import { InvalidVideoFormat, ShotBillingFailure, ShotMediaFailure } from "./video-run.handlers.js";
 import { RunGeneration } from "./video-run.generation.js";
+import { DirectorPending, directorPollDelayMs } from "../scene-media/director-background.js";
+import { DirectorSubmitted } from "../usage-budget/text-attempt-runtime.js";
 import { RunPlanning } from "./video-run.planning.js";
 
 @Injectable()
@@ -113,6 +115,8 @@ export class VideoRunEngine {
     error: unknown,
   ): Promise<number | null> {
     if (error instanceof SessionLockBusy) return 12000;
+    if (error instanceof DirectorPending || error instanceof DirectorSubmitted)
+      return directorPollDelayMs;
     if (error instanceof AssemblyInterrupted) return error.delay;
     const rejected = isRenderStage(run.state) && savedCaptionRejection(error);
     if (rejected) return pauseRejectedAssembly(this.runs, context, run, rejected);

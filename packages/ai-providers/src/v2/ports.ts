@@ -83,7 +83,27 @@ export type TextCompletion<T> = Readonly<{
   usage: Record<string, unknown>;
 }>;
 
+export type BackgroundTextResult<T> =
+  | { status: "pending" }
+  | {
+      status: "terminal-without-output";
+      providerStatus: "failed" | "cancelled" | "refused";
+      usage: Record<string, unknown>;
+    }
+  | { status: "completed"; result: TextCompletion<T> };
+
 export interface TextPort {
+  submitPaidBackground?<T>(
+    spec: TextSpec<T>,
+    dispatchKey: string,
+    onBodySent: () => Promise<void>,
+  ): Promise<string>;
+  readBackground?<T>(
+    providerJobId: string,
+    dispatchKey: string,
+    parse: (value: unknown) => T,
+  ): Promise<BackgroundTextResult<T>>;
+
   completePaid?<T>(
     spec: TextSpec<T>,
     dispatchKey: string,

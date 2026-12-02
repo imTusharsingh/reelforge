@@ -39,6 +39,16 @@ export function submissionHold(stepId: string): string {
 
 function recoverableJob(step: Step): boolean {
   if (!step.key.startsWith("media:text:")) return !!step.providerJobId;
+  if (
+    step.key === "media:text:director" &&
+    step.state === "WAITING_EXTERNAL" &&
+    step.providerJobId &&
+    step.output &&
+    typeof step.output === "object" &&
+    "backgroundDirectorJobId" in step.output &&
+    step.output.backgroundDirectorJobId === step.providerJobId
+  )
+    return true;
   const result = attachedTextResult(step);
   return (
     !!result &&

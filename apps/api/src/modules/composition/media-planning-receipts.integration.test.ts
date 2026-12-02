@@ -1,4 +1,5 @@
 import { DirectorShotsSchema } from "../script/director-shots.js";
+import { DirectorSubmitted } from "../usage-budget/text-attempt-runtime.js";
 import { dispatchPlanningText } from "../scene-media/planning-text-dispatch.js";
 import { GeminiText, Interactions, ProviderHttp } from "@reelforge/ai-providers";
 import { MediaReceiptSchema, words } from "@reelforge/contracts";
@@ -55,6 +56,7 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
         http.mockResolvedValueOnce(completed({ ...script, hook: "leaf ".repeat(11) }, null));
       http
         .mockResolvedValueOnce(completed(script, null))
+        .mockResolvedValueOnce(Response.json({ id: "google-director", status: "in_progress" }))
         .mockResolvedValueOnce(completed(shots, "google-director"))
         .mockResolvedValueOnce(
           completed(
@@ -94,7 +96,14 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
       await t.engine.process(t.runs.job(t.context, t.run.id));
       const run = await t.store.get(t.context, t.run.id);
       expect(run.state).toBe("SCRIPTING");
+      await expect(planning.plan(t.context, run, t.brief)).rejects.toBeInstanceOf(
+        DirectorSubmitted,
+      );
       const result = await planning.plan(t.context, run, t.brief);
+      const posts = http.mock.calls.filter(([, init]) => init?.method === "POST");
+      const gets = http.mock.calls.filter(([, init]) => init?.method === "GET");
+      expect(gets).toHaveLength(1);
+      expect(String(gets[0]?.[0])).toMatch(/\/interactions\/google-director$/);
       expect(result.script).toEqual(script);
       expect(result.manifest.shots).toHaveLength(6);
       expect(new Set(result.manifest.shots.map((shot) => shot.id)).size).toBe(6);
@@ -118,13 +127,16 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
           costBasis: "RESERVATION",
           costMinor: step.costMinor,
         });
-        const init = http.mock.calls[index + Number(repair)]?.[1];
+        const init = posts[index + Number(repair)]?.[1];
         expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(receipt.dispatchKey);
-        expect(JSON.parse(String(init?.body))).toMatchObject({ store: false });
+        expect(JSON.parse(String(init?.body))).toMatchObject({
+          store: role === "director",
+          background: role === "director",
+        });
       }
 
       expect(await planning.plan(t.context, run, t.brief)).toEqual(result);
-      expect(http).toHaveBeenCalledTimes(3 + Number(repair));
+      expect(http).toHaveBeenCalledTimes(4 + Number(repair));
       if (repair) {
         expect(String(http.mock.calls[1]![1]?.body)).toContain("at most 10 words");
         const writers = await t.db.videoRunStep.findMany({

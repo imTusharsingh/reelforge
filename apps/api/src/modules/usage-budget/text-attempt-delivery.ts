@@ -16,7 +16,15 @@ import { foldTextAttempt } from "./text-attempt-fold.js";
 import { maybeCompleteTextCancellation } from "./text-attempt-cancel.js";
 
 const observationSchema = z.object({
-  kind: z.enum(["NOT_DISPATCHED", "SENT_EVIDENCE", "REJECTED", "SUCCEEDED", "SENDER_RETIRED"]),
+  kind: z.enum([
+    "NOT_DISPATCHED",
+    "SENT_EVIDENCE",
+    "REJECTED",
+    "DIRECTOR_ACCEPTED",
+    "SUCCEEDED",
+    "DIRECTOR_ENDED",
+    "SENDER_RETIRED",
+  ]),
   data: z.record(z.string(), z.json()),
 });
 export type TextObservation = { kind: z.infer<typeof observationSchema.shape.kind>; data: Json };
@@ -70,6 +78,12 @@ async function ingest(
     if (kind === "NOT_DISPATCHED") return appendSurrender(tx, current, state, nonce, data);
     if (state?.armNonce !== nonce)
       throw new ConflictException("Text observation does not match its arm");
+    if (kind === "DIRECTOR_ACCEPTED" || kind === "DIRECTOR_ENDED") {
+      if (current.key !== "media:text:director")
+        throw new ConflictException("Background evidence is only for the director");
+      if (kind === "DIRECTOR_ENDED" && !state.directorAccepted)
+        throw new Error("Director acceptance delivery pending");
+    }
     if (kind === "REJECTED") {
       const detail = z.object({ httpStatus: z.int(), code: z.string() }).parse(data);
       if (!isDefinitiveProviderRejection(detail.httpStatus, detail.code))
@@ -77,7 +91,7 @@ async function ingest(
     }
     if (kind === "SENDER_RETIRED") {
       const { after } = z
-        .object({ after: z.enum(["SUCCEEDED", "REJECTED"]).optional() })
+        .object({ after: z.enum(["SUCCEEDED", "REJECTED", "DIRECTOR_ACCEPTED"]).optional() })
         .parse(data);
       if (
         after &&
@@ -299,7 +313,7 @@ export async function hasPendingTextOutcome(
   nonce: string,
 ): Promise<boolean> {
   if (nonce.startsWith("legacy:")) return false;
-  for (const kind of ["SUCCEEDED", "REJECTED"] as const) {
+  for (const kind of ["SUCCEEDED", "REJECTED", "DIRECTOR_ACCEPTED"] as const) {
     try {
       await artifacts.readTextSpool(context, spoolKey(step.id, nonce, kind));
       return true;

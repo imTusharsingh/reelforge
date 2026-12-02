@@ -1,4 +1,5 @@
 import { runProviderModels } from "../openai/run-provider-models.js";
+import { collectDirectorBackground } from "./director-background.js";
 import { materializeDirectorShots } from "../script/director-shots.js";
 import { pendingTextReask } from "../usage-budget/text-reask.js";
 import type { PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
@@ -262,7 +263,8 @@ export class MediaPlanning {
         true,
       ));
     const result = pending
-      ? replayPlanningText(step)
+      ? ((await collectDirectorBackground(this.access, this.ports, context, step)) ??
+        replayPlanningText(step))
       : await dispatchPlanningText(this.ports, this.accounts, context, run, step, input);
     await this.validateAcceptedPlan(
       context,
