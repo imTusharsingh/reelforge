@@ -88,10 +88,11 @@ jobs:
           grep -qi ReelFurnace "$RUNNER_TEMP/rf-home.html"
           curl -fsS "$origin/api/v1/health" | jq -e '.database=="OK" and .queue=="CONFIGURED"'
           jar=$(mktemp)
-          curl -fsS -o /dev/null -c "$jar" -H "Origin: $origin" -H 'Content-Type: application/json' \
+          csrf=$(curl -fsS -c "$jar" "$origin/api/v1/auth/csrf" | jq -er '.token')
+          curl -fsS -o /dev/null -b "$jar" -c "$jar" -H "Origin: $origin" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
             -d '{"email":"arm-compose-smoke@example.test","password":"Fixture-only-password-123!"}' "$origin/api/v1/auth/register"
-          curl -fsS -b "$jar" "$origin/api/v1/auth/me" | jq -e 'type=="object"'
-          curl -fsS -b "$jar" "$origin/api/v1/workspaces" | jq -e 'type=="array" or type=="object"'
+          curl -fsS -b "$jar" "$origin/api/v1/auth/me" | jq -e '.email=="arm-compose-smoke@example.test"'
+          curl -fsS -b "$jar" "$origin/api/v1/workspaces" | jq -e '.==[]'
           rm -f "$jar"
           echo 'Native ARM64: built Studio, API, worker and renderer; migrated Postgres; authenticated through Studio; Redis worker ready.'
           "${dc[@]}" stop worker
