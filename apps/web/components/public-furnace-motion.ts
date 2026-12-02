@@ -1,3 +1,4 @@
+import { FurnaceVolley } from "./public-furnace-volley";
 import {
   clamp,
   clear,
@@ -33,6 +34,7 @@ class FurnaceMotion {
   private readonly listeners = new AbortController();
   private readonly reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   private layout: FurnaceLayout;
+  private readonly volley: FurnaceVolley;
   private position = home;
   private cursor = home;
   private motion: Motion = "idle";
@@ -48,6 +50,7 @@ class FurnaceMotion {
     private readonly button: HTMLButtonElement,
   ) {
     this.layout = measure(stage, button);
+    this.volley = new FurnaceVolley(button);
     const options = { signal: this.listeners.signal };
     button.addEventListener("pointerdown", this.grab, options);
     button.addEventListener("pointermove", this.move, options);
@@ -95,7 +98,7 @@ class FurnaceMotion {
   }
 
   private setMood(mood: Mood): void {
-    this.endBurst();
+    this.volley.stop();
     this.button.removeAttribute("data-mascot-volley");
     this.button.dataset.mascotMood = mood;
   }
@@ -105,36 +108,19 @@ class FurnaceMotion {
     window.clearTimeout(this.reaction);
     window.cancelAnimationFrame(this.frame);
     this.reaction = 0;
-    this.endBurst();
+    this.volley.stop();
     this.button.removeAttribute("data-mascot-volley");
     this.setMotion("idle");
   }
 
   private readonly trackPointer = (event: PointerEvent): void => {
-    if (!event.isPrimary) return;
-    const active = this.button.hasAttribute("data-mascot-burst");
-    if (this.motion !== "thrown" && !active) return;
-    this.cursor = pointer(event);
-
-    if (active) this.aimBurst();
+    if (
+      event.isPrimary &&
+      (this.motion === "thrown" || this.button.hasAttribute("data-mascot-burst"))
+    ) {
+      this.cursor = pointer(event);
+    }
   };
-
-  private aimBurst(): void {
-    const { anchor, size } = this.layout;
-    const x = this.cursor.x - (anchor.x + this.position.x + size.x * 0.5);
-    const y = this.cursor.y - (anchor.y + this.position.y + size.y * (28 / 96));
-    this.button.style.setProperty("--furnace-burst-angle", `${Math.atan2(y, x)}rad`);
-    this.button.style.setProperty(
-      "--furnace-burst-length",
-      String(clamp(Math.hypot(x, y) / 105, 0.28, 1)),
-    );
-  }
-
-  private endBurst(): void {
-    this.button.removeAttribute("data-mascot-burst");
-    this.button.style.removeProperty("--furnace-burst-angle");
-    this.button.style.removeProperty("--furnace-burst-length");
-  }
 
   private clearDrag(): void {
     const drag = this.drag;
@@ -159,7 +145,6 @@ class FurnaceMotion {
     } else {
       this.setPosition(this.position);
     }
-    if (this.button.hasAttribute("data-mascot-burst")) this.aimBurst();
   };
 
   private canRoam(): boolean {
@@ -327,8 +312,7 @@ class FurnaceMotion {
     this.setPosition(floorNear(this.layout, this.position.x));
     this.react(mood, 1_500);
     if (mood === "crying" && !this.reduced.matches) {
-      this.aimBurst();
-      this.button.setAttribute("data-mascot-burst", "");
+      this.volley.start((): Point => this.cursor);
     }
   }
 

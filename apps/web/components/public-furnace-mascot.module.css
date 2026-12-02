@@ -365,37 +365,43 @@
   }
 }
 
-.burst {
+.burst,
+.projectile {
   display: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .stage[data-powered="true"] .mascot[data-mascot-burst] .burst {
+  .stage[data-powered="true"] .mascot[data-mascot-burst] .burst,
+  .projectile[data-volley-fired] {
     display: block;
     pointer-events: none;
-    transform-box: view-box;
-    transform-origin: 50% 29.167%;
-    transform: rotate(var(--furnace-burst-angle));
-    filter: drop-shadow(0 0 5px #ff86376e);
-    animation: furnace-burst-life 1500ms ease-out both;
   }
 
-  .mascot[data-mascot-burst] .burstTrail {
+  .projectile[data-volley-fired] {
     transform-box: view-box;
     transform-origin: 50% 29.167%;
-    transform: scaleX(var(--furnace-burst-length, 1));
+    transform: rotate(var(--shot-angle));
+  }
+
+  .projectile[data-volley-fired] .projectileFlight {
+    filter: drop-shadow(0 0 5px #ff81377a);
+    animation: furnace-projectile-flight 520ms ease-out both;
   }
 }
 
-@keyframes furnace-burst-life {
-  0%,
+@keyframes furnace-projectile-flight {
+  0% {
+    opacity: 0;
+    transform: translateX(0) scale(0.35);
+  }
+  22% {
+    opacity: 1;
+  }
+  65% {
+    opacity: 0.93;
+  }
   100% {
     opacity: 0;
-  }
-  13% {
-    opacity: 0.91;
-  }
-  69% {
-    opacity: 0.75;
+    transform: translateX(var(--shot-distance)) scale(0.68);
   }
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, type JSX } from "react";
+import { furnaceShots } from "./public-furnace-volley";
 import { mountFurnaceMascot } from "./public-furnace-motion";
 import styles from "./public-furnace-mascot.module.css";
 
@@ -99,30 +100,24 @@ function FurnaceDoodle(): JSX.Element {
 }
 
 function FlameBurst(): JSX.Element {
-  const heat = useId();
+  const ember = useId();
   return (
     <g className={styles.burst} data-furnace-burst="">
       <defs>
-        <linearGradient id={heat}>
-          <stop stopColor="#fff2b3" />
-          <stop offset=".38" stopColor="#ffc164" />
-          <stop offset=".76" stopColor="#ff7a42" />
-          <stop offset="1" stopColor="#eb5539" stopOpacity="0.12" />
-        </linearGradient>
+        <g id={ember}>
+          <path d="M-12 1q5 0 8-4 5-6 10-1 5 4 0 9-4 4-11-1Z" fill="#ff7445" />
+          <path d="M-7 1q3 0 6-4 4-3 7 1 2 4-1 6-4 2-8-1Z" fill="#ffb34f" />
+          <circle cx="3" cy="0" r="2.5" fill="#fff3b7" />
+          <circle cx="-13" cy="4" r="1.15" fill="#fca262" />
+        </g>
       </defs>
-      <g className={styles.burstTrail}>
-        <path
-          d="M48 28c9-7 16-2 25-4s12-9 27-7c-4 3-7 7-4 8 8 3 13-6 28-2-10 5-14 13-26 14-11 1-15-6-25-3-13 3-17-4-25-3Z"
-          fill={`url(#${heat})`}
-        />
-        <path
-          d="M50 28c12-2 22 3 34-1 8-3 15-3 21 0-10 1-13 8-24 5-12-3-18 2-31-1Z"
-          fill="#fff0a5"
-          opacity=".76"
-        />
-        <circle cx="126" cy="19" r="2.1" fill="#ff9455" />
-        <circle cx="132" cy="33" r="1.5" fill="#ffc167" />
-      </g>
+      {furnaceShots.map((index) => (
+        <g key={index} className={styles.projectile} data-furnace-projectile="">
+          <g transform="translate(48 28)">
+            <use href={`#${ember}`} className={styles.projectileFlight} />
+          </g>
+        </g>
+      ))}
     </g>
   );
 }

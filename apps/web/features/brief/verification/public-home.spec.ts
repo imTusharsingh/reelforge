@@ -171,15 +171,21 @@ test("public homepage furnace responds to keys, flames up, and can be tossed", a
   await expect(mascot).toHaveAttribute("data-mascot-mood", "crying");
   await expect(mascot).toHaveAttribute("data-mascot-burst");
   const burst = mascot.locator("[data-furnace-burst]");
-  await expect(burst).toHaveCSS("animation-name", /furnace-burst-life/);
+  const shots = burst.locator("[data-furnace-projectile]");
+  const fired = burst.locator("[data-volley-fired]");
+  await expect(shots).toHaveCount(5);
   await expect(burst).toHaveCSS("pointer-events", "none");
+  await expect(shots.first()).toHaveAttribute("data-volley-fired");
   if (page.viewportSize()!.width >= 500) {
-    await page.mouse.move(1100, 760);
-    const firstAim = await burst.evaluate((node) => getComputedStyle(node).transform);
-    await page.mouse.move(280, 300);
-    await expect(burst).not.toHaveCSS("transform", firstAim);
+    const firstAim = await shots.first().evaluate((node) => getComputedStyle(node).transform);
+    await page.mouse.move(1100, 300);
+    await expect(shots.last()).toHaveAttribute("data-volley-fired");
+    await expect(shots.first()).toHaveCSS("transform", firstAim);
+    await expect(shots.last()).not.toHaveCSS("transform", firstAim);
   }
+  await expect(fired).toHaveCount(5);
   await expect(mascot).not.toHaveAttribute("data-mascot-burst");
+  await expect(fired).toHaveCount(0);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.reload();
