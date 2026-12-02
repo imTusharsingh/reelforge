@@ -260,3 +260,42 @@
     opacity: 0.3;
   }
 }
+
+.fireball {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  filter: drop-shadow(0 0 4px #ff994b);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage[data-powered="true"] .mascot[data-mascot-volley] .fireball {
+    --fireball-distance: 37px;
+    animation: furnace-fireball 640ms ease-out both;
+  }
+
+  .stage[data-powered="true"] .mascot[data-mascot-volley="left"] .fireball {
+    --fireball-distance: -37px;
+  }
+
+  .mascot[data-mascot-volley="left"] .fireballShape {
+    transform-box: fill-box;
+    transform-origin: center;
+    scale: -1 1;
+  }
+}
+
+@keyframes furnace-fireball {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.25);
+  }
+  23% {
+    opacity: 1;
+    transform: translate(calc(var(--fireball-distance) * 0.24), -10px) scale(0.72);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--fireball-distance), -23px) scale(0.12);
+  }
+}

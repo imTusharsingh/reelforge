@@ -230,6 +230,23 @@ test("public homepage furnace explores above the bottom rail", async ({ page }) 
   expect((await mascot.boundingBox())!.y).toBe(settled);
 });
 
+test("public homepage furnace sometimes releases a small decorative fireball", async ({ page }) => {
+  await page.addInitScript((): void => {
+    Math.random = (): number => 0.95;
+  });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const mascot = page.getByRole("button", { name: "Furnace mascot", exact: true });
+  await expect(mascot.locator("[data-furnace-art]")).toHaveAttribute("data-furnace-art", "enamel");
+  const fireball = mascot.locator("[data-furnace-fireball]");
+  await expect(mascot).toHaveAttribute("data-mascot-volley", "left");
+  await expect(fireball).toHaveCSS("animation-name", /furnace-fireball/);
+  await expect(fireball).toHaveCSS("pointer-events", "none");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(mascot).not.toHaveAttribute("data-mascot-volley");
+  await expect(fireball).toHaveCSS("animation-name", "none");
+});
+
 async function tossWithTouch(page: Page, x: number, y: number): Promise<void> {
   const session = await page.context().newCDPSession(page);
   try {

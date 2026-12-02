@@ -93,6 +93,7 @@ class FurnaceMotion {
   }
 
   private setMood(mood: Mood): void {
+    this.button.removeAttribute("data-mascot-volley");
     this.button.dataset.mascotMood = mood;
   }
 
@@ -101,6 +102,7 @@ class FurnaceMotion {
     window.clearTimeout(this.reaction);
     window.cancelAnimationFrame(this.frame);
     this.reaction = 0;
+    this.button.removeAttribute("data-mascot-volley");
     this.setMotion("idle");
   }
 
@@ -183,6 +185,10 @@ class FurnaceMotion {
     const mood =
       atHearth && Math.random() < 0.6 ? "sitting" : moods[Math.floor(Math.random() * moods.length)];
     this.setMood(mood ?? "idle");
+    if (this.canRoam() && Math.random() > 0.84) {
+      const { left, right } = this.layout.bounds;
+      this.button.dataset.mascotVolley = this.position.x > (left + right) / 2 ? "left" : "right";
+    }
     this.schedule(1_600 + Math.random() * 1_150);
   }
 

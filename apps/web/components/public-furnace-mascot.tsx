@@ -39,69 +39,96 @@ export function PublicFurnaceMascot({ visible }: { visible: boolean }): JSX.Elem
 }
 
 function FurnaceDoodle(): JSX.Element {
-  const iron = useId();
   const heat = useId();
+  const enamel = useId();
 
   return (
-    <svg viewBox="0 0 96 96" aria-hidden="true" focusable="false" className={styles.doodle}>
+    <svg
+      viewBox="0 0 96 96"
+      aria-hidden="true"
+      focusable="false"
+      className={styles.doodle}
+      data-furnace-art="enamel"
+    >
       <defs>
-        <linearGradient id={iron} x2=".85" y2="1">
-          <stop stopColor="#73505a" />
-          <stop offset=".5" stopColor="#33232b" />
-          <stop offset="1" stopColor="#20151a" />
+        <linearGradient id={heat} x1="0" x2="0.3" y1="1" y2="0">
+          <stop stopColor="#ffd068" />
+          <stop offset="0.52" stopColor="#ff9c49" />
+          <stop offset="1" stopColor="#ed5137" />
         </linearGradient>
-        <linearGradient id={heat} x1="0" x2="0" y1="1" y2="0">
-          <stop stopColor="#ffe6a2" />
-          <stop offset=".44" stopColor="#ffae6c" />
-          <stop offset="1" stopColor="#ff6647" />
+        <linearGradient id={enamel} x1="0" x2="0.65" y1="0" y2="1">
+          <stop stopColor="#ff9763" />
+          <stop offset="1" stopColor="#be4936" />
         </linearGradient>
       </defs>
-      <path className={styles.shadow} d="M20 88q28-9 56 0-28 8-56 0Z" fill="#100b11" />
-      <g className={styles.flame} fill={`url(#${heat})`}>
-        <path d="M52 34c-10-7-6-16-2-23 1 7 4 10 7 9 1-6 5-9 7-15-1 11 8 19 3 25-3 4-11 5-15 4Z" />
-        <path d="M62 30c-5 3-8-3-4-9 1 3 3 4 5 3 3 3 1 5-1 6Z" fill="#fff3bb" />
-      </g>
-      <FurnaceAccents />
+      <ellipse className={styles.shadow} cx="47" cy="88" rx="28" ry="5" fill="#100b11" />
       <path
         className={styles.leftFoot}
-        d="M30 73v10h8v-8"
-        fill="none"
-        stroke="#d68c72"
-        strokeWidth="5"
-        strokeLinecap="round"
+        d="m29 77-2 9h14l1-10"
+        fill="#644041"
+        stroke="#29181e"
+        strokeWidth="3"
+        strokeLinejoin="round"
       />
       <path
         className={styles.rightFoot}
-        d="M58 75v8h8V73"
-        fill="none"
-        stroke="#d68c72"
-        strokeWidth="5"
-        strokeLinecap="round"
+        d="m55 77 2 9h13l-3-10"
+        fill="#644041"
+        stroke="#29181e"
+        strokeWidth="3"
+        strokeLinejoin="round"
       />
-      <g className={styles.body} stroke="#d68c72" strokeWidth="2.5">
-        <rect x="49" y="29" width="19" height="17" rx="3" fill={`url(#${iron})`} />
-        <path d="M49 31h19" strokeLinecap="round" stroke="#f6aa87" />
-        <rect x="21" y="38" width="54" height="39" rx="11" fill={`url(#${iron})`} />
-        <rect x="29" y="45" width="38" height="24" rx="7" fill="#29171b" stroke="#c2745c" />
-        <circle cx="25" cy="57" r="1" fill="#f6aa87" stroke="none" />
-        <circle cx="71" cy="57" r="1" fill="#f6aa87" stroke="none" />
-        <FurnaceFace />
+      <g className={styles.flame} fill={`url(#${heat})`} data-furnace-flame="">
+        <path d="M28 36q-8-7-5-15 4 5 8 4-1-7 8-12 8-5 9-12 7 5 9 15 3 1 6-4 1 6 6 11 8 8 0 15H31Z" />
+        <path d="M38 35q-5-5 1-11 5-4 8-11 6 5 7 13 4 1 6-3 5 6 1 12Z" fill="#ffe7a0" />
+        <path d="M46 35q-2-3 3-8 5 4 4 8Z" fill="#fff6c7" />
+      </g>
+      <FurnaceBody enamel={enamel} />
+      <FurnaceAccents />
+      <g className={styles.fireball} data-furnace-fireball="">
+        <g className={styles.fireballShape}>
+          <path d="M48 24c-5 .2-8 3-12 2 2 5 7 8 12 8 4 0 6-2 6-5s-2-5-6-5Z" fill="#ed6748" />
+          <circle cx="48" cy="29" r="3.4" fill="#ffb75d" />
+          <circle cx="49" cy="28" r="1.6" fill="#fff1bb" />
+        </g>
       </g>
     </svg>
   );
 }
 
+function FurnaceBody({ enamel }: { enamel: string }): JSX.Element {
+  return (
+    <g className={styles.body} stroke="#321e24" strokeWidth="3" strokeLinejoin="round">
+      <path d="M29 65 15 67l-3 8 5 4 12-6M66 65l14 1 4 7-4 5-13-5" fill="#f58d61" />
+      <path d="M29 63h38l4 12-5 7H29l-5-7Z" fill="#744640" />
+      <path d="M38 70h20l2 4-3 4H39l-3-4Z" fill="#331e25" stroke="#a36754" strokeWidth="1.6" />
+      <path
+        d="M43 73h.7m3.1 0h.7m3.1 0h.7m3.1 0h.7"
+        stroke="#ffa45d"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      <path d="M29 32h35l11 9v18l-8 9H26l-8-9V42Z" fill={`url(#${enamel})`} />
+      <path d="M29 37h33l7 6v14l-6 6H30l-6-6V44Z" fill="#ffe0a9" stroke="#ae5339" strokeWidth="2" />
+      <path d="M29 44l4-4h15" fill="none" stroke="#fff2cd" strokeWidth="2" strokeLinecap="round" />
+      <path d="M75 46h4v11h-4" fill="#9f6759" strokeWidth="2" />
+      <FurnaceFace />
+    </g>
+  );
+}
+
 function FurnaceFace(): JSX.Element {
   return (
-    <g stroke="#ffba77" strokeLinecap="round">
-      <path d="M40 55v2m16-2v2" strokeWidth="3" />
-      <path className={styles.frown} d="M44 65q4-5 8 0" fill="none" strokeWidth="2" />
-      <path className={styles.smile} d="M44 61q4 4 8 0" fill="none" strokeWidth="2" />
+    <g stroke="#4b292a" strokeLinecap="round">
+      <path d="M36 48h2v5h-2zm19 0h2v5h-2z" fill="#4b292a" strokeWidth="1.8" />
+      <path d="M30 55h3m28 0h3" stroke="#e9826a" strokeWidth="3.7" />
+      <path className={styles.frown} d="M43 58q4-4 8 0" fill="none" strokeWidth="1.8" />
+      <path className={styles.smile} d="M43 54q4 5 8 0" fill="none" strokeWidth="1.9" />
       <path
         className={styles.scowl}
-        d="m37 51 7 3m15-3-7 3m-6 9q2-3 4 0"
+        d="m33 44 6 2m20-2-6 2m-10 12q4-3 8 0"
         fill="none"
-        strokeWidth="2"
+        strokeWidth="1.8"
       />
     </g>
   );
@@ -129,8 +156,8 @@ function FurnaceAccents(): JSX.Element {
         />
       </g>
       <g className={styles.tears} fill="#86dcff">
-        <path d="M18 53c-1.5 3-4 5.8-4 7.6a4 4 0 0 0 8 0c0-1.8-2.5-4.6-4-7.6Z" />
-        <path d="M78 56c-1.5 3-4 5.8-4 7.6a4 4 0 0 0 8 0c0-1.8-2.5-4.6-4-7.6Z" />
+        <path d="M35 54c-1.5 3-4 5.8-4 7.6a4 4 0 0 0 8 0c0-1.8-2.5-4.6-4-7.6Z" />
+        <path d="M58 54c-1.5 3-4 5.8-4 7.6a4 4 0 0 0 8 0c0-1.8-2.5-4.6-4-7.6Z" />
       </g>
     </>
   );
