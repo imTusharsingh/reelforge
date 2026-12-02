@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { mkdirSync, mkdtempSync, readFileSync, writeFileSync, copyFileSync, rmSync } = require("node:fs");
-const { dirname, join } = require("node:path");
+const { dirname, join, resolve } = require("node:path");
 const { tmpdir } = require("node:os");
 
 if (process.env.RF_TEST_LOCAL !== "1") assert.equal(process.arch, "arm64");
@@ -40,6 +40,7 @@ function whiteAt(path, seconds) {
   for (let i = 0; i < frame.length; i += 3) if (frame[i] > 200 && frame[i+1] > 200 && frame[i+2] > 200) count++;
   return count;
 }
+async function main() {
 try {
   const a = mk("part-a.wav"), b = mk("part-b.wav"), voice = mk("voice.wav");
   const music = mk("music.wav"), clip = mk("clip.mp4");
@@ -58,9 +59,26 @@ try {
     clips: Array.from({ length: 3 }, () => ({ receipt: footage, seconds: 10, transition: "cut" })),
     narration: stage(voice), music: stage(music), transcript, language: "English", pace: 1,
   }));
-  const receipt = json("node", ["apps/api/dist/render-task/main.js", manifest], {
-    env: { PATH: process.env.PATH, NODE_ENV: "production", STORAGE_DRIVER: "local", STORAGE_LOCAL_ROOT: store, ALIGNMENT_PYTHON_PATH: process.env.ALIGNMENT_PYTHON_PATH, HOME: root },
-  });
+  const env = { PATH: process.env.PATH, NODE_ENV: "production", STORAGE_DRIVER: "local", STORAGE_LOCAL_ROOT: store, ALIGNMENT_PYTHON_PATH: process.env.ALIGNMENT_PYTHON_PATH, HOME: root };
+  let receipt;
+  try {
+    receipt = json("node", ["apps/api/dist/render-task/main.js", manifest], { env });
+  } catch (error) {
+    // The production CLI deliberately redacts its exception; diagnose only the
+    // generated offline fixture with the same unmodified compiled entry points.
+    const load = path => import(resolve("apps/api/dist", path));
+    await import(resolve("apps/api/node_modules/reflect-metadata/Reflect.js"));
+    const { runRenderTask } = await load("render-task/render-task.js");
+    const { createStorageAdapter } = await load("modules/asset/storage/storage.factory.js");
+    const { LocalWordAligner } = await load("modules/composition/media-alignment.js");
+    const { MediaRenderer } = await load("modules/composition/media-render.js");
+    const { SpawnProcessRunner } = await load("modules/composition/composition.engine.js");
+    const { mediaRuntimeGate } = await load("modules/composition/media-runtime.js");
+    const storage = createStorageAdapter(env);
+    await mediaRuntimeGate.activate();
+    await runRenderTask(JSON.parse(readFileSync(manifest)), new MediaRenderer(storage, new SpawnProcessRunner(), new LocalWordAligner()), storage);
+    throw error;
+  }
   const result = JSON.parse(readFileSync(verify(receipt)));
   const video = verify(result.video);
   const cover = readFileSync(verify(result.cover));
@@ -87,3 +105,5 @@ try {
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });
