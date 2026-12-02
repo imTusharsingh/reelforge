@@ -54,7 +54,10 @@ export type DirectUploadPort = {
 export interface StoragePort {
   readonly directUpload?: DirectUploadPort | undefined;
   signedVersionedDownload?(input: VersionedDownload): Promise<string | undefined>;
-  openObject?(input: { workspaceId: string; objectKey: string }): Promise<StorageReader>;
+  openObject?(
+    input: { workspaceId: string; objectKey: string },
+    signal?: AbortSignal,
+  ): Promise<StorageReader>;
   /** Publish a complete object atomically and remove temporary bytes on failure. */
   putObject(input: StoragePutInput): Promise<StoragePutResult>;
   getObject(input: { workspaceId: string; objectKey: string }): Promise<Buffer>;

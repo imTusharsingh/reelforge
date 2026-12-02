@@ -17,6 +17,13 @@ describe("outbox configuration", () => {
     ["AWS_REGION", "", "AWS_REGION"],
     ["RUN_WAKE_QUEUE_URL", "", "RUN_WAKE_QUEUE_URL"],
     ["RUN_WAKE_QUEUE_URL", `${prefix}/shorts.fifo/`, "standard HTTPS"],
+    ["RUN_WAKE_QUEUE_URL", "https://example.test/123456789012/shorts", "standard HTTPS"],
+    [
+      "RUN_WAKE_QUEUE_URL",
+      "https://sqs.us-east-1.amazonaws.com/123456789012/shorts",
+      "standard HTTPS",
+    ],
+    ["RUN_WAKE_QUEUE_URL", `${prefix}/invalid/path`, "standard HTTPS"],
     ["RUN_WAKE_NUDGE_QUEUE_URL", "", "RUN_WAKE_NUDGE_QUEUE_URL"],
     ["RUN_WAKE_NUDGE_QUEUE_URL", `${prefix}/shorts/`, "must be separate"],
   ] as const)("refuses invalid %s before enabling the API queue", (setting, value, error) => {

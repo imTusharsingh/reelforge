@@ -71,6 +71,11 @@ describe("media delivery content helpers", () => {
     expect(header).toContain("filename*=UTF-8''r%C3%A9sum%C3%A9%20%22final%22.mp4");
   });
 
+  it("keeps downloads available when truncating an emoji in a long filename", () => {
+    const name = sanitizeContentFilename(`${"a".repeat(199)}🎬.mp4`, "fallback.mp4");
+    expect(contentDisposition("attachment", name)).toContain("%EF%BF%BD");
+  });
+
   it("supports one explicit byte range and clamps its end", () => {
     expect(parseRangeHeader(undefined, 10, etag)).toEqual({ kind: "full" });
     expect(parseRangeHeader("bytes=0-3", 10, etag)).toEqual({

@@ -7,7 +7,7 @@ const envelope = z.object({
     .array(
       z.object({
         messageId: z.string().min(1).max(256),
-        body: z.string().max(4096),
+        body: z.unknown(),
       }),
     )
     .max(10),
@@ -22,6 +22,8 @@ export async function runWakeBatch(
   const results = await Promise.all(
     Records.map(async (record): Promise<boolean> => {
       try {
+        if (typeof record.body !== "string" || Buffer.byteLength(record.body, "utf8") > 4096)
+          return false;
         return (await consumeRunWake(db, JSON.parse(record.body) as unknown, process)) !== "busy";
       } catch {
         return false;

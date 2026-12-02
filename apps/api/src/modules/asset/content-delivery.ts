@@ -75,7 +75,7 @@ export function sanitizeContentFilename(
 
 export function contentDisposition(disposition: "inline" | "attachment", filename: string): string {
   const asciiFallback = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  const encoded = encodeURIComponent(filename).replace(
+  const encoded = encodeURIComponent(filename.toWellFormed()).replace(
     /['()*]/g,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
@@ -181,7 +181,8 @@ export async function readMediaBody(
     signal?.throwIfAborted();
     return { body };
   }
-  const reader = await input.storage.openObject(input).catch((error: unknown) => {
+  const reader = await input.storage.openObject(input, signal).catch((error: unknown) => {
+    signal?.throwIfAborted();
     if (error instanceof StorageObjectNotFoundError)
       throw new NotFoundException(`${input.label} content is not available`);
     throw new ServiceUnavailableException("Media storage could not be opened", { cause: error });

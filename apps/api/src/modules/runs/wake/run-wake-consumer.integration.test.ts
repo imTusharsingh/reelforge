@@ -88,6 +88,8 @@ describe.skipIf(!process.env.DATABASE_URL)("run wake processing leases", () => {
     const event = {
       Records: [
         { messageId: "invalid", body: "not-json" },
+        { messageId: "oversized", body: "é".repeat(2049) },
+        { messageId: "not-text", body: null },
         {
           messageId: "ok",
           body: JSON.stringify({ v: 1, workspaceId: job.workspaceId, wakeId: first }),
@@ -103,7 +105,9 @@ describe.skipIf(!process.env.DATABASE_URL)("run wake processing leases", () => {
       return null;
     };
     await expect(runWakeBatch(t.db, event, handler)).resolves.toEqual({
-      batchItemFailures: [{ itemIdentifier: "invalid" }, { itemIdentifier: "failed" }],
+      batchItemFailures: ["invalid", "oversized", "not-text", "failed"].map((itemIdentifier) => ({
+        itemIdentifier,
+      })),
     });
     expect(await t.db.runWake.findUniqueOrThrow({ where: { id: first } })).toMatchObject({
       completedAt: expect.any(Date),

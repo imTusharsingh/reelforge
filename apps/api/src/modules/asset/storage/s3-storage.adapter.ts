@@ -94,10 +94,11 @@ export class S3StorageAdapter implements StoragePort {
     return bufferBody(response);
   }
 
-  public async openObject(input: ObjectLocation): Promise<StorageReader> {
+  public async openObject(input: ObjectLocation, signal?: AbortSignal): Promise<StorageReader> {
     const location = this.location(input);
+    const options = signal ? { abortSignal: signal } : undefined;
     const response = await this.client
-      .send(new HeadObjectCommand(location))
+      .send(new HeadObjectCommand(location), options)
       .catch(rethrowReadError);
     const size = response.ContentLength;
     const etag = response.ETag;
@@ -121,6 +122,7 @@ export class S3StorageAdapter implements StoragePort {
         const range = await this.client
           .send(
             new GetObjectCommand({ ...location, IfMatch: etag, Range: `bytes=${offset}-${end}` }),
+            options,
           )
           .catch(rethrowReadError);
         const body = await bufferBody(range);

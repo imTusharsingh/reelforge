@@ -104,6 +104,19 @@ describe("S3-compatible storage over HTTP", () => {
     expect(clientSigner).toHaveBeenCalledTimes(1);
   });
 
+  it("passes download cancellation to both S3 metadata and range requests", async () => {
+    await storage.putObject({ ...location, body, contentType: "video/mp4" });
+    const send = vi.spyOn(client, "send");
+    const controller = new AbortController();
+    const reader = await storage.openObject(location, controller.signal);
+    await expect(reader.read(0, 2)).resolves.toEqual(body.subarray(0, 2));
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [, options] of send.mock.calls)
+      expect(options).toEqual({ abortSignal: controller.signal });
+    controller.abort();
+    await expect(reader.read(0, 2)).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("rejects an object replaced between metadata and range read", async () => {
     await storage.putObject({ ...location, body, contentType: "video/mp4" });
     const reader = await storage.openObject(location);
