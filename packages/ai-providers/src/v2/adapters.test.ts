@@ -173,6 +173,17 @@ describe("Gemini media fake-fetch contracts", () => {
       await expect(port.fetch("job", recordBilling)).rejects.toThrow("artifact write failed");
     },
   );
+  it("labels the director's visual exclusions as exclusions in the Omni request", async () => {
+    const { client, fetcher } = fixture();
+    const omni = new OmniVideo(client, catalog[0]!, { resolve: async (): Promise<[]> => [] });
+    fetcher.mockResolvedValueOnce(json({ id: "job", status: "queued" }));
+    await omni.submit({ ...shot, negativePrompt: "real person, brand logo" }, "idem");
+    const body = JSON.parse(String(fetcher.mock.calls[0]![1]!.body));
+    expect(body.input).toContainEqual({
+      type: "text",
+      text: `${shot.keyframePrompt}\n${shot.motionPrompt}\nDo not depict: real person, brand logo`,
+    });
+  });
   it("validates media requests before dispatch", async () => {
     const { client, fetcher } = fixture();
     const omni = new OmniVideo(client, catalog[0]!, { resolve: async (): Promise<[]> => [] });

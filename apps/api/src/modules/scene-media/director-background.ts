@@ -15,9 +15,14 @@ import type { MediaPorts } from "./media-ports.js";
 import { savedPlanningSpec } from "./planning-text-dispatch.js";
 
 export const directorPollDelayMs = 12_000;
-const collectionWindowMs = 15 * 60_000;
+const slowPollingAfterMs = 15 * 60_000;
+const slowPollDelayMs = 60_000;
 
-export class DirectorPending extends Error {}
+export class DirectorPending extends Error {
+  public constructor(public readonly delay = directorPollDelayMs) {
+    super();
+  }
+}
 const directorStepKey = "media:text:director";
 
 /** Never submits. A restart reads the job ID from the same arm's durable journal. */
@@ -57,24 +62,24 @@ export async function collectDirectorBackground(
     if (!(await observe(completedObservation(step, result)))) throw new DirectorPending();
     return await readAttachedResult(access, context, step, providerJobId);
   }
-  const timeout = Date.now() - (step.startedAt ?? step.createdAt).getTime() >= collectionWindowMs;
-  if (outcome?.status === "terminal-without-output" || timeout) {
-    const terminal = outcome?.status === "terminal-without-output" ? outcome : null;
+  if (outcome?.status === "terminal-without-output") {
     if (
       !(await observe({
         kind: "DIRECTOR_ENDED",
         data: json({
           dispatchKey: step.idempotencyKey,
           googleId: providerJobId,
-          providerStatus: terminal?.providerStatus ?? "unavailable",
-          ...(terminal && { usage: terminal.usage }),
+          providerStatus: outcome.providerStatus,
+          usage: outcome.usage,
         }),
       }))
     )
       throw new DirectorPending();
     throw new Error(submissionHold(step.id));
   }
-  throw new DirectorPending();
+  // A local deadline or transient read failure is not terminal provider evidence.
+  const age = Date.now() - (step.startedAt ?? step.createdAt).getTime();
+  throw new DirectorPending(age >= slowPollingAfterMs ? slowPollDelayMs : directorPollDelayMs);
 }
 
 async function readAttachedResult(
@@ -98,21 +103,30 @@ export async function recoverDirectorBackground(
   ports: Pick<MediaPorts, "forAdmittedStep">,
   context: Context,
 ): Promise<void> {
-  const rows = await access.runs.store.db.videoRunStep.findMany({
-    where: {
-      workspaceId: context.workspaceId,
-      key: directorStepKey,
-      state: "WAITING_EXTERNAL",
-      providerJobId: { not: null },
-      textEvidence: { some: { kind: "DIRECTOR_ACCEPTED" }, none: { kind: "SUCCEEDED" } },
-      run: { OR: [{ state: { in: ["FAILED", "CANCELED"] } }, { pauseReason: { not: null } }] },
-    },
-    orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
-    take: 4,
-  });
-  await Promise.all(
-    rows.map((step) =>
-      collectDirectorBackground(access, ports, context, step).catch(() => undefined),
-    ),
-  );
+  let cursor: string | undefined;
+  for (;;) {
+    const rows: Step[] = await access.runs.store.db.videoRunStep.findMany({
+      where: {
+        workspaceId: context.workspaceId,
+        key: directorStepKey,
+        state: "WAITING_EXTERNAL",
+        providerJobId: { not: null },
+        ...(cursor && { id: { gt: cursor } }),
+        textEvidence: {
+          some: { kind: "DIRECTOR_ACCEPTED" },
+          none: { kind: { in: ["SUCCEEDED", "DIRECTOR_ENDED"] } },
+        },
+        run: { OR: [{ state: { in: ["FAILED", "CANCELED"] } }, { pauseReason: { not: null } }] },
+      },
+      orderBy: { id: "asc" },
+      take: 4,
+    });
+    if (!rows.length) return;
+    await Promise.all(
+      rows.map((step) =>
+        collectDirectorBackground(access, ports, context, step).catch(() => undefined),
+      ),
+    );
+    cursor = rows.at(-1)!.id;
+  }
 }

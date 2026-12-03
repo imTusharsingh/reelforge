@@ -115,8 +115,8 @@ export class VideoRunEngine {
     error: unknown,
   ): Promise<number | null> {
     if (error instanceof SessionLockBusy) return 12000;
-    if (error instanceof DirectorPending || error instanceof DirectorSubmitted)
-      return directorPollDelayMs;
+    if (error instanceof DirectorPending) return error.delay;
+    if (error instanceof DirectorSubmitted) return directorPollDelayMs;
     if (error instanceof AssemblyInterrupted) return error.delay;
     const rejected = isRenderStage(run.state) && savedCaptionRejection(error);
     if (rejected) return pauseRejectedAssembly(this.runs, context, run, rejected);

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { reaskTextAttempt } from "../usage-budget/text-attempt-owner.js";
 import { ProviderFailure, type BackgroundTextResult } from "@reelforge/ai-providers";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -137,8 +138,8 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
     ).toMatchObject({ reservedMinor: 17, grossMinor: 0, netMinor: 0 });
   });
 
-  it.each(["failed", "unavailable"] as const)(
-    "keeps the original hold and blocks another POST when an admitted job is %s",
+  it.each(["pending", "transient read failure"] as const)(
+    "collects and settles the same job after a late %s",
     async (status) => {
       const t = await fixture.tenant("L2", 30, narrator, false);
       const provider = nativeFor(t);
@@ -147,32 +148,89 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
       await t.engine.process(job);
       expect(await t.engine.process(job)).toBe(12_000);
       const attempt = await provider.step();
-      if (status === "failed") {
-        provider.read.mockResolvedValueOnce({
-          status: "terminal-without-output",
-          providerStatus: "failed",
-          usage: {},
-        });
-      } else {
-        await t.db.videoRunStep.update({
-          where: { id: attempt.id },
-          data: { startedAt: new Date(Date.now() - 16 * 60_000) },
-        });
-      }
-      await expect(t.engine.process(job)).rejects.toThrow("RECONCILE_REQUIRED");
-      expect(await provider.step()).toMatchObject({
-        providerJobId: googleId,
-        error: { code: "DIRECTOR_BACKGROUND_ENDED", status },
+      await t.db.videoRunStep.update({
+        where: { id: attempt.id },
+        data: { startedAt: new Date(Date.now() - 16 * 60_000) },
       });
-      await expect(reaskTextAttempt(t.runs, t.context, t.run.id, attempt.id)).rejects.toMatchObject(
-        { status: 409 },
-      );
+      if (status === "transient read failure")
+        provider.read.mockRejectedValueOnce(new ProviderFailure("OUTAGE", true));
+
+      expect(await t.engine.process(job)).toBe(60_000);
+      expect((await t.store.get(t.context, t.run.id)).pauseReason).toBeNull();
+      expect(await provider.step()).toMatchObject({
+        state: "WAITING_EXTERNAL",
+        providerJobId: googleId,
+      });
+      provider.finish();
+      await t.engine.process(job);
+      expect(await provider.step()).toMatchObject({
+        id: attempt.id,
+        state: "SUCCEEDED",
+        providerJobId: googleId,
+      });
+      expect(provider.post).toHaveBeenCalledOnce();
+      expect(provider.read.mock.calls.map(([id]) => id)).toEqual([googleId, googleId]);
       expect(
         await t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: attempt.id } }),
-      ).toMatchObject({ reservedMinor: 17, grossMinor: 0, netMinor: 0 });
-      expect(provider.post).toHaveBeenCalledOnce();
+      ).toMatchObject({ reservedMinor: 0, grossMinor: 17, netMinor: 17 });
     },
   );
+
+  it("holds when Gemini explicitly reports terminal failure", async () => {
+    const t = await fixture.tenant("L2", 30, narrator, false);
+    const provider = nativeFor(t);
+    bindMedia(t, provider.native);
+    const job = t.runs.job(t.context, t.run.id);
+    await t.engine.process(job);
+    expect(await t.engine.process(job)).toBe(12_000);
+    const attempt = await provider.step();
+    provider.read.mockResolvedValueOnce({
+      status: "terminal-without-output",
+      providerStatus: "failed",
+      usage: {},
+    });
+    await expect(t.engine.process(job)).rejects.toThrow("RECONCILE_REQUIRED");
+    expect(await provider.step()).toMatchObject({
+      providerJobId: googleId,
+      error: { code: "DIRECTOR_BACKGROUND_ENDED", status: "failed" },
+    });
+    await expect(reaskTextAttempt(t.runs, t.context, t.run.id, attempt.id)).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(
+      await t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: attempt.id } }),
+    ).toMatchObject({ reservedMinor: 17, grossMinor: 0, netMinor: 0 });
+    expect(provider.post).toHaveBeenCalledOnce();
+  });
+
+  it("polls past the first batch of pending canceled jobs without resubmitting", async () => {
+    const t = await fixture.tenant("L2", 30, narrator, false);
+    const jobIds = Array.from({ length: 5 }, (_, i) => `background-batch-${i}`);
+    const providers = [];
+    for (const [i, providerId] of jobIds.entries()) {
+      const run = i === 0 ? t.run : await t.runs.create(t.context, t.brief.id, randomUUID());
+      const provider = nativeFor({ ...t, run });
+      providers.push(provider);
+      bindMedia(t, provider.native);
+      provider.post.mockImplementationOnce(
+        async (_spec, _dispatchKey, sent: () => Promise<void>) => {
+          await sent();
+          return providerId;
+        },
+      );
+      const job = t.runs.job(t.context, run.id);
+      await t.engine.process(job);
+      expect(await t.engine.process(job)).toBe(12_000);
+      await t.control.cancel(t.context, run.id);
+    }
+    const collector = nativeFor(t);
+    bindMedia(t, collector.native);
+    await t.planning.recoverText(t.context);
+
+    expect(collector.read.mock.calls.map(([id]) => id).sort()).toEqual(jobIds);
+    expect(collector.post).not.toHaveBeenCalled();
+    for (const provider of providers) expect(provider.post).toHaveBeenCalledOnce();
+  });
 
   it("collects already-accepted work after cancellation without reopening the run", async () => {
     const t = await fixture.tenant("L2", 30, narrator, false);
