@@ -95,7 +95,8 @@ export class VideoRunEngine {
               ["EMERGENCY_STOP", "OPERATOR_ABANDONED", "CANCEL_REQUESTED"].includes(
                 run.pauseReason ?? "",
               ) ||
-              run.pauseReason?.startsWith("RECONCILE_REQUIRED")
+              run.pauseReason?.startsWith("RECONCILE_REQUIRED") ||
+              (run.state === "SHOT_PLANNING" && run.pauseReason === "BUDGET_CAP")
             )
               return null;
             await this.boundary.check(context, run);

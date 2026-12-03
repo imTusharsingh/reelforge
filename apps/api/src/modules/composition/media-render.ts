@@ -1,4 +1,5 @@
-import { narrationPacingFailure } from "./narration-timing.js";
+import { narrationPacingFailure, explainerCut } from "./narration-timing.js";
+import { fittingShotFrames } from "./shot-narration-plan.js";
 import { LocalAssemblyFailure } from "./local-assembly-failure.js";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -89,7 +90,9 @@ export class MediaRenderer {
     input: NarrationInput,
     format: ChannelBrief["formatKey"],
     seconds: number,
-  ): Promise<void> {
+    shots: readonly { durationSeconds: number; voLine: string }[] = [],
+    adjustRequests = false,
+  ): Promise<{ cutSeconds: number; clipFrames: number[] } | void> {
     const root = await mkdtemp(join(tmpdir(), "reelforge-narration-"));
     try {
       // No trim here: measuring the capped render would hide speech that doesn't fit.
@@ -101,17 +104,43 @@ export class MediaRenderer {
           `Paced narration runs ${duration.toFixed(2)}s in a ${seconds.toFixed(2)}s Short.`,
         );
       };
-      if (duration > seconds + 0.15) tooLong();
-      const { words } = await this.aligner.alignMeasured(
+      if (duration > seconds + (adjustRequests ? 5 : 0.15)) tooLong();
+      const { words, highlights } = await this.aligner.alignMeasured(
         path,
         input.transcript,
         input.language,
         root,
         duration,
       );
-      if ((words.at(-1)?.end ?? 0) > seconds) tooLong();
+      const end = words.at(-1)?.end ?? 0;
       const mismatch = narrationPacingFailure(format, seconds, words);
-      if (mismatch) throw new LocalAssemblyFailure("NARRATION_TOO_SHORT", mismatch);
+      const legacyFits = duration <= seconds + 0.15 && end <= seconds && !mismatch;
+      if (
+        format === "explainer" &&
+        end > 0 &&
+        shots.length &&
+        highlights.every((word) => word !== null)
+      ) {
+        const cut = explainerCut(seconds, duration, end);
+        if (cut !== undefined && (adjustRequests || cut < seconds)) {
+          const clipFrames = fittingShotFrames(shots, words, cut, adjustRequests);
+          if (clipFrames) {
+            const phrases = await this.aligner.alignPhrases(
+              path,
+              input.transcript,
+              input.language,
+              root,
+              duration,
+              highlights,
+            );
+            highlightedCaptions(phrases, words, highlights);
+            return { cutSeconds: cut, clipFrames };
+          }
+        }
+      }
+      if (legacyFits) return;
+      if (!mismatch || duration > seconds + 0.15 || end > seconds) tooLong();
+      throw new LocalAssemblyFailure("NARRATION_TOO_SHORT", mismatch!);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

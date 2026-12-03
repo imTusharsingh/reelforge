@@ -21,7 +21,12 @@ const newerBrief = {
   id: "77777777-7777-4777-8777-777777777777",
   version: 2,
 };
-type Attempt = { workspaceId: string; channelBriefId: string; idempotencyKey: string };
+type Attempt = {
+  workspaceId: string;
+  channelBriefId: string;
+  idempotencyKey: string;
+  approvedMaxMinor: number;
+};
 let host: HTMLDivElement;
 let root: Root;
 
@@ -118,15 +123,39 @@ it("queues a second Short against the latest brief after reopening a confirmed s
   f.setNewerBrief();
   await click("New Short");
   expect(host.querySelector(`a[href="/runs/${runId}"]`)).toBeNull();
-  expect(host.textContent).toContain("30-second Short · $4.00 hard cap per Short");
+  expect(host.textContent).toContain("30-second target · $3.50 maximum for this Short");
   await click("Queue Short");
   expect(host.querySelector(`a[href="/runs/${runB}"]`)).not.toBeNull();
   expect(f.attempts.map(({ channelBriefId }) => channelBriefId)).toEqual([brief.id, newerBrief.id]);
   expect(f.attempts[0]?.idempotencyKey).not.toBe(f.attempts[1]?.idempotencyKey);
+  expect(f.attempts[1]?.approvedMaxMinor).toBe(350);
   expect(f.briefReads()).toBe(2);
   expect(onQueued).toHaveBeenCalledTimes(2);
 });
 
+it("requires a fresh opt-in for headroom and keeps it for an ambiguous replay", async () => {
+  const f = transport((index) => {
+    if (index === 1) throw new TypeError("Request timed out");
+    return Response.json({ id: runId }, { status: 202 });
+  });
+  await mount();
+  f.setNewerBrief();
+  await click("New Short");
+  const box = host.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+  expect(box.checked).toBe(false);
+  await act(async () => box.click());
+  expect(host.textContent).toContain("$4.00 maximum for this Short");
+  await click("Queue Short");
+  expect(f.attempts[0]?.approvedMaxMinor).toBe(400);
+  await click("Close");
+  await click("New Short");
+  expect(host.querySelector("input[type=checkbox]")).toBeNull();
+  await click("Retry earlier submission");
+  expect(f.attempts[1]).toEqual(f.attempts[0]);
+  await click("Close");
+  await click("New Short");
+  expect(host.querySelector<HTMLInputElement>("input[type=checkbox]")?.checked).toBe(false);
+});
 it("retries an ambiguous request with its original key and brief after reopening", async () => {
   const f = transport((index) => {
     if (index === 1) throw new TypeError("Request timed out after submission");

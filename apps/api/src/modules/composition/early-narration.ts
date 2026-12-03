@@ -15,6 +15,7 @@ import { savedCaptionRejection } from "../orchestration/saved-caption-recovery.j
 import { failedAudio } from "../runs/run-audio.js";
 import { MediaRenderer } from "./media-render.js";
 import { LocalAssemblyFailure, localRenderFailure } from "./local-assembly-failure.js";
+import { narrationCut, saveNarrationFit } from "./fitted-narration.js";
 import { submitNarration } from "./narration-job.js";
 
 const savedVoice = z.object({ spec: z.object({ text: z.string(), voice: z.string() }) });
@@ -61,11 +62,14 @@ export class EarlyNarration {
       .catch(rejectInvalidSavedCaptionPlan);
     if (!plan || !brief.narratorVoice)
       throw new LocalAssemblyFailure("ASSEMBLY_INPUTS_MISSING", "Saved plan and narrator required");
-    const seconds = plan.manifest.shots.reduce((sum, shot) => sum + shot.durationSeconds, 0);
+    const shots = plan.manifest.shots;
+    const seconds = shots.reduce((sum, shot) => sum + shot.durationSeconds, 0);
     const transcript = planningTranscript(plan.script);
     assertSavedCaptionFit(transcript, brief.targetDurationSeconds, seconds);
     const voice = brief.narratorVoice.voiceId;
-    const previous = await this.access.runs.store.scoped(context).videoRunStep.findFirst({
+    const db = this.access.runs.store.scoped(context);
+    const existingBudget = await db.budgetEnvelope.findFirst({ where: { runId: run.id } });
+    const previous = await db.videoRunStep.findFirst({
       where: { runId: run.id, key: "media:narration" },
       orderBy: { attempt: "desc" },
     });
@@ -89,7 +93,8 @@ export class EarlyNarration {
       true,
     );
     if (!completed) throw new AssemblyInterrupted(12000);
-    await this.renderer
+    if (await narrationCut(db, run.id, shots, completed.receipt)) return;
+    const fit = await this.renderer
       .checkNarrationTiming(
         {
           workspaceId: context.workspaceId,
@@ -100,10 +105,16 @@ export class EarlyNarration {
         },
         brief.formatKey,
         seconds,
+        shots,
+        !existingBudget,
       )
       .catch((error: unknown) => {
         throw localRenderFailure(error);
       });
+    if (fit) {
+      assertSavedCaptionFit(transcript, brief.targetDurationSeconds, fit.cutSeconds);
+      await saveNarrationFit(this.access.runs.store, context, run, completed.receipt, seconds, fit);
+    }
   }
 
   private async reject(context: Context, run: Run, code: string, message: string): Promise<never> {

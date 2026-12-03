@@ -1,4 +1,11 @@
+import {
+  narrationBudgetFloor,
+  heldTextCost,
+  pausePlannedBudget,
+} from "./narration-budget-floor.js";
 import { runProviderModels } from "../openai/run-provider-models.js";
+import { narrationResumeAuthorized, untouchedShots } from "../runs/run-narration-resume.js";
+import { narrationRequests } from "../composition/fitted-narration.js";
 import { isRenderStage, pendingRenderEdit } from "../runs/run-render-stage.js";
 import { Prisma } from "@reelforge/database";
 import { fitsAssemblyDuration } from "../script/planning-validation.js";
@@ -13,7 +20,14 @@ import {
   type ShotSpec,
 } from "@reelforge/contracts";
 import { RunsService } from "../runs/runs.service.js";
-import { json, type Context, type Run, type Step, type Transaction } from "../runs/runs.types.js";
+import {
+  json,
+  type Context,
+  type Run,
+  type Step,
+  type Transaction,
+  type Scoped,
+} from "../runs/runs.types.js";
 import { pinnedBudget, runEstimate } from "../usage-budget/run-envelope.js";
 import {
   AssemblyInterrupted,
@@ -149,8 +163,14 @@ export class RunPlanning {
   }
   public async prepareClips(context: Context, run: Run): Promise<Run> {
     if (run.state !== "SHOT_PLANNING" || run.pauseReason) throw new AssemblyInterrupted(null);
+    const brief = this.brief(run);
+    if (this.admitNarration && brief.formatKey === "explainer") {
+      const db = this.runs.store.scoped(context);
+      const shots = await this.plannedShots(db, run);
+      await narrationBudgetFloor(this.runs, context, run, shots);
+      await this.admitNarration(context, run, brief);
+    }
     await this.prepare(context, run);
-    await this.admitNarration?.(context, run, this.brief(run));
     const current = await this.runs.store.get(context, run.id);
     if (current.state !== "SHOT_PLANNING" || current.pauseReason)
       throw new AssemblyInterrupted(null);
@@ -160,8 +180,18 @@ export class RunPlanning {
   public async prepare(context: Context, run: Run): Promise<void> {
     const scoped = this.runs.store.scoped(context);
     if (await scoped.budgetEnvelope.findFirst({ where: { runId: run.id } })) return;
+    const shots = await this.plannedShots(scoped, run);
+    const result = await this.runs.store.mutate(
+      context,
+      run.id,
+      "budget_estimated",
+      (db, current, tx) => prepareRunBudget(db, tx, current, run, shots),
+    );
+    await this.runs.events?.publish(result.event);
+  }
+  private async plannedShots(db: Scoped, run: Run): Promise<ShotSpec[]> {
     // V4 owns shot-spec writes. V3 reads their records, or persists stub shots in its own step inputs.
-    const records = await scoped.shotSpec.findMany({
+    const records = await db.shotSpec.findMany({
       where: { runId: run.id },
       orderBy: { ordinal: "asc" },
     });
@@ -169,52 +199,7 @@ export class RunPlanning {
       ? records.map((row) => ShotSpecSchema.parse(row.document))
       : stubShots(run, this.brief(run));
     this.validateShots(run, shots);
-    const { targetMinor, hardCapMinor } = pinnedBudget(run);
-    const result = await this.runs.store.mutate(
-      context,
-      run.id,
-      "budget_estimated",
-      async (db, current, tx) => {
-        if (await db.budgetEnvelope.findFirst({ where: { runId: run.id } }))
-          return { value: null, payload: json({ replay: true }) };
-        const planningSpentMinor = await settledMediaSpend(db, run.id, true);
-        const reservedMinor = await heldTextCost(tx, run);
-        const planningCost = planningSpentMinor + reservedMinor;
-        const estimate = estimatePreparedRun(current, shots, hardCapMinor, planningCost);
-        await db.budgetEnvelope.create({
-          data: {
-            workspaceId: context.workspaceId,
-            runId: run.id,
-            targetMinor,
-            hardCapMinor,
-            baseEstimateMinor: estimate.baseEstimateMinor,
-            reshootReserveMinor: estimate.reshootReserveMinor,
-            spentMinor: planningSpentMinor,
-            reservedMinor,
-            route: estimate.route,
-          },
-        });
-        for (const shot of shots)
-          await db.videoRunStep.create({
-            data: {
-              workspaceId: context.workspaceId,
-              runId: run.id,
-              key: `shot-${shot.ordinal}`,
-              attempt: 1,
-              idempotencyKey: `${run.id}:${shot.ordinal}:1`,
-              input: json(shot),
-            },
-          });
-        return {
-          value: null,
-          payload: {
-            ...estimate,
-            warn: estimate.baseEstimateMinor + estimate.reshootReserveMinor > targetMinor,
-          },
-        };
-      },
-    );
-    await this.runs.events?.publish(result.event);
+    return shots;
   }
   private async reedit(context: Context, run: Run): Promise<void> {
     const db = this.runs.store.scoped(context);
@@ -255,12 +240,96 @@ export class RunPlanning {
   }
 }
 
-async function heldTextCost(tx: Transaction, run: Run): Promise<number> {
-  const holds = await tx.textAttemptProjection.aggregate({
-    where: { workspaceId: run.workspaceId, attempt: { runId: run.id } },
-    _sum: { reservedMinor: true },
+async function prepareRunBudget(
+  db: Scoped,
+  tx: Transaction,
+  current: Run,
+  run: Run,
+  shots: ShotSpec[],
+): Promise<{ value: null; payload: ReturnType<typeof json>; eventType?: string }> {
+  if (current.state !== run.state || current.pauseReason) throw new AssemblyInterrupted(null);
+  if (await db.budgetEnvelope.findFirst({ where: { runId: run.id } }))
+    return { value: null, payload: json({ replay: true }) };
+  const { targetMinor, hardCapMinor } = pinnedBudget(current);
+  const requested = await narrationRequests(db, run.id, shots);
+  const narrationPaid = await db.videoRunStep.count({
+    where: { runId: run.id, key: "media:narration", state: "SUCCEEDED" },
   });
-  return holds._sum.reservedMinor ?? 0;
+  const spentMinor = await settledMediaSpend(db, run.id, true);
+  const reservedMinor = await heldTextCost(tx, run);
+  let estimate: ReturnType<typeof runEstimate>;
+  try {
+    estimate = estimatePreparedRun(
+      current,
+      requested,
+      hardCapMinor,
+      spentMinor + reservedMinor,
+      !!narrationPaid,
+    );
+  } catch (error) {
+    const detail = error instanceof ConflictException ? error.getResponse() : null;
+    if (
+      !narrationPaid ||
+      typeof detail !== "object" ||
+      !detail ||
+      !("code" in detail) ||
+      detail.code !== "BUDGET_CAP"
+    )
+      throw error;
+    return pausePlannedBudget(db, run.id, hardCapMinor, spentMinor, reservedMinor);
+  }
+  await db.budgetEnvelope.create({
+    data: {
+      runId: run.id,
+      workspaceId: run.workspaceId,
+      targetMinor,
+      hardCapMinor,
+      baseEstimateMinor: estimate.baseEstimateMinor,
+      reshootReserveMinor: estimate.reshootReserveMinor,
+      spentMinor,
+      reservedMinor,
+      route: estimate.route,
+    },
+  });
+  await seedPreparedShots(db, tx, run, requested);
+  return {
+    value: null,
+    payload: json({ ...estimate, warn: estimate.baseEstimateMinor > targetMinor }),
+  };
+}
+
+async function seedPreparedShots(
+  db: Scoped,
+  tx: Transaction,
+  run: Run,
+  shots: readonly ShotSpec[],
+): Promise<void> {
+  if (await narrationResumeAuthorized(db, run.id)) {
+    const pending = await untouchedShots(db, tx, run);
+    if (pending.length) {
+      if (pending.length !== shots.length) throw new ConflictException("Saved shot list changed");
+      for (const shot of shots) {
+        const saved = pending.find((step) => step.key === `shot-${shot.ordinal}`);
+        if (!saved || ShotSpecSchema.parse(saved.input).id !== shot.id)
+          throw new ConflictException("Saved shot identity changed");
+        await db.videoRunStep.update({
+          where: { id: saved.id },
+          data: { input: json(shot) },
+        });
+      }
+      return;
+    }
+  }
+  await db.videoRunStep.createMany({
+    data: shots.map((shot) => ({
+      runId: run.id,
+      workspaceId: run.workspaceId,
+      key: `shot-${shot.ordinal}`,
+      attempt: 1,
+      idempotencyKey: `${run.id}:${shot.ordinal}:1`,
+      input: json(shot),
+    })),
+  });
 }
 
 function estimatePreparedRun(
@@ -268,6 +337,7 @@ function estimatePreparedRun(
   shots: Parameters<typeof runEstimate>[0],
   hardCapMinor: number,
   planningCost: number,
+  narrationPaid: boolean,
 ): ReturnType<typeof runEstimate> {
   return runEstimate(
     shots,
@@ -275,5 +345,6 @@ function estimatePreparedRun(
     hardCapMinor,
     planningCost,
     runProviderModels(run.inputSnapshot),
+    narrationPaid,
   );
 }

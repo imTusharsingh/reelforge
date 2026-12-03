@@ -5,7 +5,7 @@ import { ShotSpecSchema } from "../../../../packages/contracts/src/foundations";
 import type { TimelineDetail } from "./client";
 import { Badge, Button, Card } from "../../components/ui/primitives";
 import { EmptyState, VideoPlayer } from "../../components/ui/studio";
-import { dollars, stateLabel } from "./view-model";
+import { dollars, stateLabel, stepRunStopped } from "./view-model";
 
 export function Storyboard({
   detail,
@@ -39,6 +39,7 @@ export function Storyboard({
           <ShotCard
             key={step.id}
             step={step}
+            stopped={stepRunStopped(detail.run.state)}
             media={shotMedia(detail, step)}
             remaining={detail.remainingReshoots[step.key] ?? 0}
             onRedo={onRedo}
@@ -75,6 +76,7 @@ function shotMedia(
 
 function ShotCard({
   step,
+  stopped,
   media,
   remaining,
   onRedo,
@@ -83,6 +85,7 @@ function ShotCard({
   selectClip,
 }: {
   step: TimelineDetail["steps"][number];
+  stopped: boolean;
   remaining: number;
   media: TimelineDetail["artifactUrls"][number]["artifacts"];
   onRedo: ((ordinal: number, sourceStepId: string) => void) | undefined;
@@ -104,7 +107,7 @@ function ShotCard({
         select={selectClip}
       />
       <h3>{shot.success ? `Shot ${shot.data.ordinal + 1}` : step.key}</h3>
-      <Badge>{stateLabel(step.state)}</Badge>
+      <Badge>{stopped && step.state === "PENDING" ? "Not started" : stateLabel(step.state)}</Badge>
       <p>
         Attempt {step.attempt}
         {step.costMinor === null ? "" : ` · ${dollars(step.costMinor)}`}

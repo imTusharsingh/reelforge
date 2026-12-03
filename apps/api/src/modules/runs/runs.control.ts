@@ -36,6 +36,7 @@ import {
 } from "../usage-budget/run-admission-state.js";
 import { closeReleasedMedia } from "../usage-budget/run-paid-admission.js";
 import { openCritics } from "../usage-budget/critic-admission.js";
+import { resumeSavedNarration } from "./run-narration-resume.js";
 import { saveResume } from "./wake/wake-queue.js";
 
 const resumableStoppedStages = [
@@ -247,7 +248,8 @@ export class RunsControl {
       });
   }
 
-  public async resume(context: Context, id: string): Promise<void> {
+  public async resume(context: Context, id: string, reuseSavedNarration = false): Promise<void> {
+    if (reuseSavedNarration) return resumeSavedNarration(this.runs, this.boundary, context, id);
     this.runs.editor(context);
     const run = await this.runs.store.get(context, id);
     await this.boundary.check(context, run);

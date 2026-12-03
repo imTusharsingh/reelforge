@@ -11,6 +11,7 @@ import { AutonomyPanel } from "./autonomy-panel";
 import { ProgressStream } from "./progress-stream";
 import { Storyboard } from "./storyboard";
 import { useRun } from "./use-run";
+import { mayReuseNarration, SavedNarrationResume } from "./saved-narration-resume";
 import { RunNextStep } from "./run-next-step";
 import { StudioLink } from "../../components/studio-link";
 import { RunCost } from "./run-cost";
@@ -135,9 +136,8 @@ function RunContent({
       : undefined;
   const operatorControls = editable &&
     (!["LEARNING", "FAILED", "CANCELED"].includes(detail.run.state) ||
-      detail.steps.some((step) => step.confirmTerminalText)) && (
-      <RunOperatorControls detail={detail} controls={controls} />
-    );
+      detail.steps.some((step) => step.confirmTerminalText) ||
+      mayReuseNarration(detail)) && <RunOperatorControls detail={detail} controls={controls} />;
   return (
     <section className="rf-stack">
       <RunHeading detail={detail} review={review} />
@@ -210,6 +210,11 @@ function RunOperatorControls({
   const cancelable = !["PUBLISHED", "LEARNING", "FAILED", "CANCELED"].includes(detail.run.state);
   return (
     <div className="rf-actions">
+      <SavedNarrationResume
+        detail={detail}
+        busy={busy}
+        resume={() => action("resume", { reuseSavedNarration: true })}
+      />
       {cancelable && (
         <Button tone="danger" disabled={busy} onClick={() => void action("cancel")}>
           Cancel run

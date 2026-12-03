@@ -32,7 +32,11 @@ export interface SetupPorts {
   keys(): Promise<KeyStatus>;
   saveKey(provider: "gemini" | "xai", key: string): Promise<void>;
   capabilities(): Promise<ProviderCapability[]>;
-  queue(brief: ChannelBrief, idempotencyKey: string): Promise<{ id: string }>;
+  queue(
+    brief: ChannelBrief,
+    idempotencyKey: string,
+    approvedMaxMinor?: number,
+  ): Promise<{ id: string }>;
 }
 /** V2/V3 HTTP boundary. Tests supply a stub transport; production never fabricates success. */
 export class BriefClient implements SetupPorts {
@@ -185,11 +189,16 @@ export class BriefClient implements SetupPorts {
       return capability;
     });
   }
-  public async queue(brief: ChannelBrief, idempotencyKey: string): Promise<{ id: string }> {
+  public async queue(
+    brief: ChannelBrief,
+    idempotencyKey: string,
+    approvedMaxMinor?: number,
+  ): Promise<{ id: string }> {
     const run = await this.json("/runs", "POST", {
       workspaceId: this.workspaceId,
       channelBriefId: brief.id,
       idempotencyKey,
+      ...(approvedMaxMinor !== undefined && { approvedMaxMinor }),
     });
     if (
       typeof run !== "object" ||

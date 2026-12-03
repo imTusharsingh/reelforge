@@ -34,7 +34,7 @@ function stepName(key: string): string {
   return key.includes(":") ? "Internal step" : stateLabel(key);
 }
 
-function attemptStatus(attempt: Attempt): string {
+function attemptStatus(attempt: Attempt, stopped: boolean): string {
   if (attempt.awaitingReconciliation) return "Awaiting reconciliation";
   switch (attempt.state) {
     case "SUCCEEDED":
@@ -42,7 +42,7 @@ function attemptStatus(attempt: Attempt): string {
     case "WAITING_EXTERNAL":
       return "Waiting for provider";
     case "PENDING":
-      return "Queued";
+      return stopped ? "Not started" : "Queued";
     default:
       return stateLabel(attempt.state);
   }
@@ -53,7 +53,13 @@ function statusTone({ state, awaitingReconciliation }: Attempt): "success" | "wa
   return state === "SUCCEEDED" ? "success" : "neutral";
 }
 
-export function StepHistory({ steps }: { steps: readonly Attempt[] }): JSX.Element | null {
+export function StepHistory({
+  steps,
+  stopped,
+}: {
+  steps: readonly Attempt[];
+  stopped: boolean;
+}): JSX.Element | null {
   if (!steps.length) return null;
   const groups = new Map<string, Attempt[]>();
   for (const attempt of steps) {
@@ -70,7 +76,7 @@ export function StepHistory({ steps }: { steps: readonly Attempt[] }): JSX.Eleme
       <ul className="rf-step-history-list">
         {[...groups].map(([key, attempts]) => (
           <li key={key}>
-            <StepHistoryRow stepKey={key} attempts={attempts} />
+            <StepHistoryRow stepKey={key} attempts={attempts} stopped={stopped} />
           </li>
         ))}
       </ul>
@@ -81,9 +87,11 @@ export function StepHistory({ steps }: { steps: readonly Attempt[] }): JSX.Eleme
 function StepHistoryRow({
   stepKey,
   attempts,
+  stopped,
 }: {
   stepKey: string;
   attempts: Attempt[];
+  stopped: boolean;
 }): JSX.Element {
   const ordered = attempts.toSorted((a, b) => b.attempt - a.attempt);
   const latest = ordered[0]!;
@@ -91,7 +99,7 @@ function StepHistoryRow({
     <details className="rf-step-history-row">
       <summary>
         <span className="rf-step-history-name">{stepName(stepKey)}</span>
-        <Badge tone={statusTone(latest)}>{attemptStatus(latest)}</Badge>
+        <Badge tone={statusTone(latest)}>{attemptStatus(latest, stopped)}</Badge>
         <span className="rf-step-history-count">
           {attempts.length} {attempts.length === 1 ? "attempt" : "attempts"}
         </span>
@@ -102,7 +110,7 @@ function StepHistoryRow({
           {ordered.map((attempt) => (
             <li key={attempt.id}>
               <strong>Attempt {attempt.attempt}</strong>
-              <Badge tone={statusTone(attempt)}>{attemptStatus(attempt)}</Badge>
+              <Badge tone={statusTone(attempt)}>{attemptStatus(attempt, stopped)}</Badge>
               {attempt.providerId && <span>{attempt.providerId}</span>}
             </li>
           ))}

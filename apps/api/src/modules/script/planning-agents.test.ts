@@ -100,6 +100,17 @@ describe("V4 structured planning", () => {
     request.brief.languages.script = "Hindi";
     expect(() => validatePlanningScript(scriptFixture(), request)).toThrow("Brief language");
   });
+  it.each([30, 45])("sets a spoken ending for a %is explainer", async (duration) => {
+    const request = planningFixture();
+    request.brief.targetDurationSeconds = duration;
+    const generate = vi.fn().mockResolvedValue(scriptFixture());
+    await new ScriptwriterService({ generate }, prompts).write(context, request);
+    expect(generate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining(`last spoken word at ${duration - 2} seconds`),
+      }),
+    );
+  });
   it("prompts and validates the same pace-adjusted narration limit", async () => {
     const request = planningFixture();
     request.brief.targetDurationSeconds = 30;

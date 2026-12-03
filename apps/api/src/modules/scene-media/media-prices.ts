@@ -125,6 +125,7 @@ export function audioCosts(seconds: number): { narration: number; music: number 
 export function plannedRunOverheadCents(
   shots: readonly Pick<ShotSpec, "durationSeconds">[],
   planningSpentMinor = 3 * textCallCents(),
+  narrationPaid = false,
 ): number {
   if (!Number.isSafeInteger(planningSpentMinor) || planningSpentMinor < 0)
     throw new Error("Invalid recorded planning cost");
@@ -132,7 +133,7 @@ export function plannedRunOverheadCents(
   return (
     planningSpentMinor +
     shots.length * imageCallCents() +
-    audio.narration +
+    (narrationPaid ? 0 : audio.narration) +
     audio.music +
     textCallCents()
   );

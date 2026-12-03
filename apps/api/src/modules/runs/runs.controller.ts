@@ -61,6 +61,7 @@ export class RunsController {
       context,
       parsed.data.channelBriefId,
       parsed.data.idempotencyKey,
+      parsed.data.approvedMaxMinor,
     );
     // Durable mode writes the wake in the creation transaction; Redis mode uses worker recovery.
     return { id: run.id };
@@ -130,8 +131,17 @@ export class RunsController {
     @Req() request: AuthenticatedRequest,
     @Param("id") id: string,
     @Query("workspaceId") workspaceId: string,
+    @Body() body?: unknown,
   ): Promise<void> {
-    await this.control.resume(await this.context(request, workspaceId), this.id(id));
+    const parsed = z
+      .strictObject({ reuseSavedNarration: z.literal(true).optional() })
+      .safeParse(body ?? {});
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    await this.control.resume(
+      await this.context(request, workspaceId),
+      this.id(id),
+      parsed.data.reuseSavedNarration,
+    );
   }
   @Post(":id/cancel")
   public async cancel(

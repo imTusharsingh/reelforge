@@ -1,4 +1,5 @@
 import type { WordAligner, WordAlignment } from "./media-alignment.js";
+import { vi } from "vitest";
 import { createHash } from "node:crypto";
 import type {
   ClipArtifact,
@@ -174,3 +175,63 @@ export const fixtureWordAligner: WordAligner = {
     });
   },
 };
+
+/** Fit fixture speech into concrete scene windows with deterministic silent cut points. */
+export function fixtureSceneWords(
+  lines: readonly string[],
+  lengths: readonly number[],
+  lastWord?: number,
+): AlignedWord[] {
+  const boundaries = [0];
+  for (const length of lengths) boundaries.push(boundaries.at(-1)! + length);
+  return lines.flatMap((line, index) => {
+    const start = boundaries[index]! + 0.25;
+    const end =
+      index === lines.length - 1 && lastWord !== undefined
+        ? lastWord
+        : boundaries[index + 1]! - 0.25;
+    const terms = line.split(/\s+/u);
+    const gap = (end - start) / terms.length;
+    const words = terms.map((text, i) => ({
+      text,
+      start: start + i * gap,
+      end: start + (i + 0.9) * gap,
+    }));
+    words.at(-1)!.end = end;
+    return words;
+  });
+}
+
+export function fixturePinnedAlignment(measured: AlignedWord[]): Disposable {
+  const words = vi.spyOn(fixtureWordAligner, "alignMeasured").mockResolvedValue({
+    words: measured,
+    highlights: measured,
+  });
+  const phrases = vi
+    .spyOn(fixtureWordAligner, "alignPhrases")
+    .mockImplementation(async (_path, text): ReturnType<WordAligner["alignPhrases"]> => {
+      let offset = 0;
+      return captionPhrases(text).map((phrase) => {
+        const start = measured[offset]!.start;
+        offset += phrase.split(/\s+/u).length;
+        return { text: phrase, start, end: measured[offset - 1]!.end };
+      });
+    });
+  return {
+    [Symbol.dispose]: (): void => {
+      phrases.mockRestore();
+      words.mockRestore();
+    },
+  };
+}
+
+export function fixtureSceneAlignment(
+  shots: readonly Pick<ShotSpec, "voLine" | "durationSeconds">[],
+): Disposable {
+  return fixturePinnedAlignment(
+    fixtureSceneWords(
+      shots.map((shot) => shot.voLine),
+      shots.map((shot) => shot.durationSeconds),
+    ),
+  );
+}

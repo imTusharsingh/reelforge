@@ -13,7 +13,7 @@ import { scriptFixture, shotsFixture, planningFixture } from "../script/planning
 import { ReferenceLibraryService } from "../reference-library/reference-library.service.js";
 import { AssetService } from "../asset/asset.service.js";
 import { fixtureMedia } from "./media-fixture.fixture.js";
-import { fakeMediaPorts } from "./media-recovery.fixture.js";
+import { fakeMediaPorts, fixtureSceneAlignment } from "./media-recovery.fixture.js";
 import { bindMedia } from "./media-bindings.fixture.js";
 
 const narrator = {
@@ -48,6 +48,7 @@ describe.skipIf(
         transition: ordinal === 0 ? "crossfade" : "cut",
       }),
     );
+    using _aligned = fixtureSceneAlignment(shots);
     const bytes = await fixtureMedia();
     const native = fakeMediaPorts(t.context.workspaceId, t.storage, bytes, [
       scriptFixture(),

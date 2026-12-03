@@ -5,6 +5,7 @@ import { RunPaidCalls } from "../usage-budget/run-paid.js";
 import type { PaidTextInvocation, PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
 import { MediaAccounts } from "../scene-media/media-accounts.js";
 import type { MediaAccess } from "../scene-media/media-access.js";
+import { pinnedBudget } from "../usage-budget/run-envelope.js";
 import { RunsBoundary } from "./runs.boundary.js";
 import { runsFixture } from "./runs.fixture.js";
 
@@ -24,6 +25,22 @@ describe.skipIf(!process.env.DATABASE_URL)("pinned run budget", () => {
     await expect(t.engine.process(t.runs.job(t.context, t.run.id))).rejects.toThrow("$8");
     expect(submit).not.toHaveBeenCalled();
   });
+  it("pins explicit user headroom and refuses an increased authorization on replay", async () => {
+    const t = await fixture.tenant();
+    const target = await t.runs.create(t.context, t.brief.id, "target", 550);
+    const flexible = await t.runs.create(t.context, t.brief.id, "flexible", 600);
+    expect(pinnedBudget(target).hardCapMinor).toBe(550);
+    expect(pinnedBudget(flexible).hardCapMinor).toBe(600);
+    expect((await t.runs.create(t.context, t.brief.id, "target", 550)).id).toBe(target.id);
+    await expect(t.runs.create(t.context, t.brief.id, "target", 600)).rejects.toThrow(
+      "Idempotency key reused",
+    );
+    await expect(t.runs.create(t.context, t.brief.id, "above", 801)).rejects.toThrow(
+      "Approved maximum",
+    );
+    expect(await t.db.videoRun.count({ where: { workspaceId: t.run.workspaceId } })).toBe(3);
+  });
+
   it.each(["DAY", "MONTH", "RUN"] as const)(
     "uses the pinned Brief before and after envelope creation for the %s limit",
     async (period) => {

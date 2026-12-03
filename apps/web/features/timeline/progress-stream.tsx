@@ -3,7 +3,7 @@ import { VideoRunStateSchema } from "../../../../packages/contracts/src/foundati
 import type { RunDetailView } from "../../../../packages/contracts/src/run-experience";
 import { Badge, Card } from "../../components/ui/primitives";
 import { StepHistory } from "./step-history";
-import { runStateLabel, stateLabel } from "./view-model";
+import { runStateLabel, stateLabel, stepRunStopped } from "./view-model";
 
 export function ProgressStream({
   detail,
@@ -50,7 +50,7 @@ export function ProgressStream({
             );
           })}
       </ol>
-      <StepHistory steps={detail.steps} />
+      <StepHistory steps={detail.steps} stopped={stepRunStopped(detail.run.state)} />
     </Card>
   );
 }

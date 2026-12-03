@@ -12,3 +12,17 @@ export function narrationPacingFailure(
   if (end !== undefined && duration - end > 4)
     return `Narration ends at ${end.toFixed(1)}s in a ${duration.toFixed(1)}s Short. Shorten the outro or revise the narration before review.`;
 }
+
+/** Select a supported cut around the planned length without trimming the source audio. */
+export function explainerCut(
+  planned: number,
+  audioEnd: number,
+  spokenEnd: number,
+): number | undefined {
+  if (audioEnd <= planned && spokenEnd < planned && planned - spokenEnd <= 4)
+    return Number.isInteger(planned) ? planned : undefined;
+  const shortest = Math.max(30, planned - 10);
+  const longest = Math.min(45, planned + 5);
+  const cut = Math.ceil(Math.max(shortest, spokenEnd + 2, audioEnd));
+  return cut <= longest && cut - spokenEnd <= 4 ? cut : undefined;
+}

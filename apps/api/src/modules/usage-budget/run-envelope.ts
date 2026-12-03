@@ -16,10 +16,19 @@ import {
 import { z } from "zod";
 import type { Run, Scoped, Step } from "../runs/runs.types.js";
 
-const snapshotPolicy = z.object({ brief: z.object({ budgetPolicy: BudgetPolicySchema }) });
+const snapshotPolicy = z.object({
+  brief: z.object({ budgetPolicy: BudgetPolicySchema }),
+  approvedMaxMinor: z.int().positive().max(800).optional(),
+});
+export function approvedRunMaximum(run: Pick<Run, "inputSnapshot">): number | undefined {
+  return snapshotPolicy.parse(run.inputSnapshot).approvedMaxMinor;
+}
 export function pinnedBudget(run: Pick<Run, "inputSnapshot">): ChannelBrief["budgetPolicy"] {
-  const { budgetPolicy } = snapshotPolicy.parse(run.inputSnapshot).brief;
-  const hardCapMinor = Math.min(800, budgetPolicy.hardCapMinor);
+  const {
+    brief: { budgetPolicy },
+    approvedMaxMinor,
+  } = snapshotPolicy.parse(run.inputSnapshot);
+  const hardCapMinor = Math.min(800, budgetPolicy.hardCapMinor, approvedMaxMinor ?? Infinity);
   return {
     ...budgetPolicy,
     hardCapMinor,
@@ -99,9 +108,11 @@ export function runEstimate(
   hardCapMinor = 800,
   planningSpentMinor?: number,
   models?: ProviderModels,
+  narrationPaid = false,
 ): Estimate & { expectedSpendMinor: number; receiptBufferMinor: number } {
   const { clipsMinor, receiptBufferMinor } = clipCoverage(shots, fallback, models);
-  const expectedSpendMinor = clipsMinor + plannedRunOverheadCents(shots, planningSpentMinor);
+  const expectedSpendMinor =
+    clipsMinor + plannedRunOverheadCents(shots, planningSpentMinor, narrationPaid);
   const baseEstimateMinor = expectedSpendMinor + receiptBufferMinor;
   if (baseEstimateMinor > hardCapMinor)
     throw new ConflictException({

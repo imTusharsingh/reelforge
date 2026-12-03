@@ -49,10 +49,8 @@ export function pauseLabel(reason: string): string {
         LOCAL_RENDER_FAILED: "Local rendering failed. Check the input media and local tools.",
         LOCAL_RENDER_RETRIES_EXHAUSTED: "Local rendering stopped after two retries.",
         CAPTIONS_UNREADABLE: "The rendered captions aren’t readable. Try shorter narration.",
-        NARRATION_TOO_SHORT:
-          "Narration ends too early. Start a new Short with a fuller script or a slower narration pace.",
-        NARRATION_TOO_LONG:
-          "Narration does not fit. Start a new Short with a shorter script or a faster narration pace.",
+        NARRATION_TOO_SHORT: "Narration ends too early for the planned shots.",
+        NARRATION_TOO_LONG: "The narration is too long for the planned shots.",
         NARRATION_INPUT_CHANGED:
           "Saved narration does not match the pinned Short. Start a new Short.",
         NARRATION_PACE_UNSUPPORTED: "The saved narrator pace isn’t supported.",
@@ -79,6 +77,8 @@ export function canSettleTerminalText(run: RunSummary): boolean {
 export function runPauseLabel(detail: RunDetailView): string {
   const reason = detail.run.pauseReason;
   if (!reason || reason === "PUBLISH_DRY_RUN") return "";
+  if (reason === "BUDGET_CAP" && detail.run.state === "SHOT_PLANNING")
+    return "The shot plan exceeds this Short’s approved maximum. No clips were started. Completed narration is saved.";
   if (reason.startsWith("RECONCILE_REQUIRED: provider submission outcome unknown")) {
     const step = detail.steps.find((step) => reason.includes(step.id));
     const estimate =
@@ -124,6 +124,10 @@ export function runStateLabel(run: RunSummary): string {
   return run.state === "SCHEDULED" && run.publishingSlotReserved === false
     ? "Approved · awaiting slot"
     : stateLabel(run.state);
+}
+
+export function stepRunStopped(state: RunSummary["state"]): boolean {
+  return state === "FAILED" || state === "CANCELED";
 }
 
 export function stateLabel(state: string): string {

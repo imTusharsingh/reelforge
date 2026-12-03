@@ -21,6 +21,7 @@ import { MediaAccess } from "../scene-media/media-access.js";
 import { MediaJobs } from "../scene-media/media-jobs.js";
 import { MediaPorts } from "../scene-media/media-ports.js";
 import { MediaPlanning } from "../scene-media/media-planning.js";
+import { narrationCut, narrationDeliveryDuration } from "./fitted-narration.js";
 import { submitNarration } from "./narration-job.js";
 import { audioCosts } from "../scene-media/media-prices.js";
 import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
@@ -68,12 +69,14 @@ export class MediaAssembly {
       run.id,
       plan.manifest.shots.map((shot) => shot.ordinal),
     );
+    const delivery = await narrationDeliveryDuration(db, run.id, plan.manifest.shots);
+    const { narration, music } = await this.audio(context, run, brief, transcript, delivery);
+    const lengths = await narrationCut(db, run.id, plan.manifest.shots, narration.receipt);
     const clips = plan.manifest.shots.map((shot, i) => ({
       receipt: selected[i]!,
-      seconds: shot.durationSeconds,
+      seconds: lengths?.[i] ?? shot.durationSeconds,
       transition: shot.transition,
     }));
-    const { narration, music } = await this.audio(context, run, brief, transcript, seconds);
     await assertCurrentAssemblyCost(db, run.id);
     const receipts = [...(await assemblyReceipts(db, run.id)), ...selected];
     const inputs = {
@@ -202,7 +205,7 @@ export class MediaAssembly {
       .safeParse(shots.map((row) => row.document));
     // A malformed storyboard must not strand an already submitted audio job.
     const seconds = parsed.success
-      ? parsed.data.reduce((total, shot) => total + shot.durationSeconds, 0)
+      ? await narrationDeliveryDuration(db, run.id, parsed.data)
       : await this.savedAudioDuration(context, run, accepted);
     await this.drainAudio(context, run, await this.ports.forRun(context, run), seconds, accepted);
     return (await acceptedAudio(db, this.access.runs.store.db, run)).length ? 12000 : null;

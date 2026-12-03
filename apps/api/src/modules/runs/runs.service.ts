@@ -1,7 +1,7 @@
 import { supersededText } from "../usage-budget/text-reask.js";
 import { canOwnerConfirmText } from "../usage-budget/text-attempt-owner.js";
 import { completedStages } from "./completed-stages.js";
-import { claimedRunCost, pinnedBudget } from "../usage-budget/run-envelope.js";
+import { approvedRunMaximum, claimedRunCost, pinnedBudget } from "../usage-budget/run-envelope.js";
 import { canAdvancePastRender } from "./run-render-stage.js";
 import { MAX_SHOT_RESHOOTS, shotReshoots } from "./shot-reshoots.js";
 import { currentContext, formatTraceparent, parseTraceparent } from "@reelforge/observability";
@@ -59,11 +59,16 @@ export class RunsService {
   public editor(context: Context): void {
     if (context.role === "VIEWER") throw new ForbiddenException("Editor permission required");
   }
-  public async create(context: Context, briefId: string, idempotencyKey: string): Promise<Run> {
+  public async create(
+    context: Context,
+    briefId: string,
+    idempotencyKey: string,
+    approvedMaxMinor?: number,
+  ): Promise<Run> {
     this.editor(context);
     const db = this.store.scoped(context);
     const previous = await db.videoRun.findFirst({ where: { idempotencyKey } });
-    if (previous) return this.replay(previous, briefId);
+    if (previous) return this.replay(previous, briefId, approvedMaxMinor);
     const briefRow = await db.channelBrief.findFirst({ where: { id: briefId } });
     if (!briefRow) throw new NotFoundException("Brief not found");
     const brief = StoredChannelBriefSchema.parse(briefRow.document);
@@ -74,6 +79,7 @@ export class RunsService {
       brief.channelId !== briefRow.channelId
     )
       throw new ConflictException("Brief ownership/version mismatch");
+    assertApprovedMaximum(approvedMaxMinor, brief.budgetPolicy.hardCapMinor);
     await this.assertAdmission(context, brief);
     const approvedShorts = await countApprovedShorts(db, brief.channelId);
     const requestContext = currentContext(),
@@ -95,6 +101,7 @@ export class RunsService {
             revision: 1,
             inputSnapshot: json({
               brief,
+              ...(approvedMaxMinor !== undefined && { approvedMaxMinor }),
               actorId: context.userId,
               ...(await this.providerSnapshot(context, tx)),
               ...(traceparent ? { traceparent } : {}),
@@ -108,7 +115,7 @@ export class RunsService {
       return created;
     } catch (error) {
       const winner = await db.videoRun.findFirst({ where: { idempotencyKey } });
-      if (winner) return this.replay(winner, briefId);
+      if (winner) return this.replay(winner, briefId, approvedMaxMinor);
       throw error;
     }
   }
@@ -146,8 +153,8 @@ export class RunsService {
     assertVideoRunLanguage(() => brief.languages.narration);
     await this.keys.requireGenerationKey(context);
   }
-  private replay(run: Run, briefId: string): Run {
-    if (run.channelBriefId !== briefId)
+  private replay(run: Run, briefId: string, approvedMaxMinor?: number): Run {
+    if (run.channelBriefId !== briefId || approvedRunMaximum(run) !== approvedMaxMinor)
       throw new ConflictException("Idempotency key reused with different input");
     return run;
   }
@@ -347,4 +354,12 @@ export class RunsService {
       ...(stepId ? { stepId } : {}),
     };
   }
+}
+
+function assertApprovedMaximum(approved: number | undefined, briefMax: number): void {
+  if (
+    approved !== undefined &&
+    (!Number.isSafeInteger(approved) || approved <= 0 || approved > Math.min(800, briefMax))
+  )
+    throw new ConflictException("Approved maximum exceeds the saved Brief limit or is invalid");
 }

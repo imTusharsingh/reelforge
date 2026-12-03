@@ -51,6 +51,11 @@ export class ScriptwriterService implements Scriptwriter {
       request.brief.targetDurationSeconds,
       request.brief.narratorVoice?.pace,
     );
+    const timing =
+      request.brief.formatKey === "explainer"
+        ? `At the configured narration pace, aim for the last spoken word at ${request.brief.targetDurationSeconds - 2} seconds, leaving about 2 seconds of outro. If the read would be short, add a useful explanation or concrete example, not filler or written-out pauses.
+`
+        : "";
     const validate = (
       value: unknown,
       version?: PlanningPromptReceipt["version"],
@@ -70,7 +75,7 @@ export class ScriptwriterService implements Scriptwriter {
       onPromptUsed: (receipt) => {
         usedPrompt = receipt;
       },
-      prompt: `${prompt.prompt}\nUse at most ${maxWords} words for the entire narration, including the hook and CTA.\n${JSON.stringify({ request, formatTemplate })}`,
+      prompt: `${prompt.prompt}\nUse at most ${maxWords} words for the entire narration, including the hook and CTA.\n${timing}${JSON.stringify({ request, formatTemplate })}`,
     });
     return { script: validate(output, usedPrompt.version), prompt: usedPrompt };
   }

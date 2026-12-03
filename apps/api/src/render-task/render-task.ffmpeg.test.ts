@@ -16,9 +16,13 @@ const exec = promisify(execFile);
 const workspaceId = "8448b925-3e38-4455-9c33-91ce2302be5c";
 const word = { text: "Demo", start: 0.1, end: 0.8 };
 
-it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1")(
-  "renders a 30-second MP4 and JPEG without a DB, queue or provider credentials",
-  async () => {
+it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1").each([
+  { seconds: 30, clipSeconds: [10, 10, 10], audio: 1, spokenEnd: 0.8 },
+  { seconds: 42, clipSeconds: [5, 8.5, 8.5, 5, 6.5, 8.5], audio: 40, spokenEnd: 39.4 },
+])(
+  "renders a $seconds-second MP4 and JPEG without a DB, queue or provider credentials",
+  async ({ seconds, clipSeconds, audio, spokenEnd }) => {
+    const alignedWord = { ...word, start: spokenEnd - 0.7, end: spokenEnd };
     const root = await mkdtemp(join(tmpdir(), "reelfurnace-render-smoke-"));
     try {
       const storage = new LocalFilesystemStorageAdapter(root);
@@ -56,18 +60,21 @@ it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1")(
         "-f",
         "lavfi",
         "-i",
-        "sine=frequency=440:duration=1",
+        `sine=frequency=440:duration=${audio}`,
       ]);
       const music = await upload("music.wav", "audio/wav", [
         "-f",
         "lavfi",
         "-i",
-        "sine=frequency=220:duration=30",
+        `sine=frequency=220:duration=${seconds}`,
       ]);
       // Fixture timings isolate the real FFmpeg and storage path from aeneas.
       const renderer = new MediaRenderer(storage, new SpawnProcessRunner(), {
-        alignMeasured: async (): Promise<WordAlignment> => ({ words: [word], highlights: [word] }),
-        alignPhrases: async (): Promise<CaptionCue[]> => [word],
+        alignMeasured: async (): Promise<WordAlignment> => ({
+          words: [alignedWord],
+          highlights: [alignedWord],
+        }),
+        alignPhrases: async (): Promise<CaptionCue[]> => [alignedWord],
       });
       const receipt = await runRenderTask(
         {
@@ -75,9 +82,9 @@ it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1")(
           workspaceId,
           runId: "dcc6f193-a20f-4368-95e1-69b191df8df9",
           attemptId: "e7bb94e8-751f-43ed-9de5-5d7fc6b6e12c",
-          clips: Array.from({ length: 3 }, () => ({
+          clips: clipSeconds.map((length) => ({
             receipt: clip,
-            seconds: 10,
+            seconds: length,
             transition: "cut",
           })),
           narration: voice,
@@ -96,8 +103,14 @@ it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1")(
             objectKey: receipt.objectKey,
           })
         ).toString(),
-      ) as { duration: number; video: { objectKey: string }; cover: { objectKey: string } };
-      expect(manifest.duration).toBe(30);
+      ) as {
+        duration: number;
+        words: unknown[];
+        video: { objectKey: string };
+        cover: { objectKey: string };
+      };
+      expect(manifest.duration).toBe(seconds);
+      expect(manifest.words).toEqual([alignedWord]);
       const video = await storage.getObject({ workspaceId, objectKey: manifest.video.objectKey });
       const cover = await storage.getObject({ workspaceId, objectKey: manifest.cover.objectKey });
       expect(video.subarray(4, 8).toString("ascii")).toBe("ftyp");

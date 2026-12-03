@@ -21,7 +21,7 @@ import type { Channel } from "../publishing/model";
 import { useResource } from "../../components/ui/use-resource";
 import { dollars } from "./view-model";
 
-type QueuedAttempt = { key: string; brief: ChannelBrief };
+type QueuedAttempt = { key: string; brief: ChannelBrief; approvedMaxMinor: number };
 
 export function NewShort({ onQueued }: { onQueued?: () => void }): JSX.Element {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -85,20 +85,35 @@ type QueueProps = {
 
 function QueueShort(props: QueueProps): JSX.Element {
   const keys = useGenerationKeys(props.channel.workspaceId, props.openedCycle);
+  const [approval, setApproval] = useState<HeadroomApproval>();
   const providerReady = keys.ready;
   const { role } = usePublishingClient();
   const { run, brief, busy, pending, error, selection, queue } = useQueueShort(
     props,
     providerReady,
     keys.retry,
+    approval,
   );
   return (
     <div className="rf-stack">
       {!run && brief && (
-        <p>
-          {brief.targetDurationSeconds}-second Short · {dollars(brief.budgetPolicy.hardCapMinor)}{" "}
-          hard cap per Short
-        </p>
+        <ShortBudget
+          brief={brief}
+          flexible={hasHeadroom(approval, brief, props.openedCycle)}
+          pending={pending}
+          busy={busy}
+          change={(value) =>
+            setApproval(
+              value
+                ? {
+                    cycle: props.openedCycle,
+                    briefId: brief.id,
+                    maximum: budgetChoices(brief).maximum,
+                  }
+                : undefined,
+            )
+          }
+        />
       )}
       {!run && !pending && selection.loading && <p role="status">Loading Channel Brief…</p>}
       {!run && !pending && <GenerationKeyNotice keys={keys} owner={role === "OWNER"} />}
@@ -128,6 +143,61 @@ function QueueShort(props: QueueProps): JSX.Element {
   );
 }
 
+type HeadroomApproval = { cycle: number; briefId: string; maximum: number };
+
+function hasHeadroom(
+  approval: HeadroomApproval | undefined,
+  brief: ChannelBrief,
+  cycle: number,
+): boolean {
+  return (
+    approval?.cycle === cycle &&
+    approval.briefId === brief.id &&
+    approval.maximum === budgetChoices(brief).maximum
+  );
+}
+
+function budgetChoices(brief: ChannelBrief): { target: number; maximum: number } {
+  const maximum = Math.min(800, brief.budgetPolicy.hardCapMinor);
+  const target = Math.min(maximum, brief.budgetPolicy.targetMinor || maximum);
+  return { target, maximum };
+}
+
+function ShortBudget({
+  brief,
+  flexible,
+  pending,
+  busy,
+  change,
+}: {
+  brief: ChannelBrief;
+  flexible: boolean;
+  pending?: QueuedAttempt | undefined;
+  busy: boolean;
+  change: (value: boolean) => void;
+}): JSX.Element {
+  const { target, maximum } = budgetChoices(brief);
+  const approved = pending?.approvedMaxMinor ?? (flexible ? maximum : target);
+  return (
+    <>
+      <p>
+        {brief.targetDurationSeconds}-second target · {dollars(approved)} maximum for this Short
+      </p>
+      {maximum > target && !pending && (
+        <label>
+          <input
+            type="checkbox"
+            checked={flexible}
+            disabled={busy}
+            onChange={(event) => change(event.currentTarget.checked)}
+          />
+          Allow up to {dollars(maximum)} if needed (target {dollars(target)})
+        </label>
+      )}
+    </>
+  );
+}
+
 type BriefSelection = { brief: ChannelBrief; cycle: number };
 type QueueState = {
   run: string;
@@ -143,6 +213,7 @@ function useQueueShort(
   { channel, attempts, openedCycle, cycle, inFlight, onBusy, onQueued }: QueueProps,
   providerReady: boolean,
   refreshKeys: () => void,
+  approval: HeadroomApproval | undefined,
 ): QueueState {
   const [busy, setBusy] = useState(false);
   const [queued, setQueued] = useState<{ id: string; cycle: number }>();
@@ -162,7 +233,13 @@ function useQueueShort(
     onBusy(true);
     setError("");
     try {
-      const id = await submitScopedAttempt(brief, attempts, scope);
+      const { target, maximum } = budgetChoices(brief);
+      const id = await submitScopedAttempt(
+        brief,
+        attempts,
+        scope,
+        hasHeadroom(approval, brief, openedCycle) ? maximum : target,
+      );
       // Reopening while the same request is in flight must not discard its result.
       setQueued({ id, cycle: cycle.current });
       onQueued?.();
@@ -237,13 +314,15 @@ async function submitScopedAttempt(
   brief: ChannelBrief,
   attempts: Map<string, QueuedAttempt>,
   scope: string,
+  maximum: number,
 ): Promise<string> {
   const client = new BriefClient(brief.workspaceId);
   const pending = attempts.get(scope);
   const key = pending?.key ?? crypto.randomUUID();
   await ensureCsrfToken();
-  attempts.set(scope, { key, brief });
-  const { id } = await client.queue(brief, key);
+  const approvedMaxMinor = pending?.approvedMaxMinor ?? maximum;
+  attempts.set(scope, { key, brief, approvedMaxMinor });
+  const { id } = await client.queue(brief, key, approvedMaxMinor);
   attempts.delete(scope);
   return id;
 }
