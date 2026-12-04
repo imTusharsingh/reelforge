@@ -1,6 +1,10 @@
 import { ConflictException, ForbiddenException } from "@nestjs/common";
 import { ProviderKeyUnavailable } from "../openai/provider-keys.js";
-import { ProviderFailure, InvalidCompletedText } from "@reelforge/ai-providers";
+import {
+  ProviderFailure,
+  InvalidCompletedText,
+  type BackgroundTextResult,
+} from "@reelforge/ai-providers";
 import { directorShotSchema } from "../script/director-shots.js";
 import { submissionHold } from "../runs/run-outcomes.js";
 import { json, type Context, type Step } from "../runs/runs.types.js";
@@ -53,29 +57,37 @@ export async function collectDirectorBackground(
     (evidence.directorEnded && !(manual && evidence.directorEnded === "unavailable"))
   )
     throw new Error(submissionHold(step.id));
-  return withDirectorCollection(access, context, step, evidence.armNonce, (observe) =>
-    readDirectorBackground(access, ports, context, step, providerJobId, observe),
+  return withDirectorCollection(
+    access,
+    context,
+    step,
+    evidence.armNonce,
+    (observe, authorizeRead) =>
+      readDirectorBackground(access, context, step, providerJobId, observe, async (parse) => {
+        const { text } = await ports.forAdmittedStep(context, step);
+        if (!text.readBackground) return undefined;
+        await authorizeRead();
+        return text.readBackground(providerJobId, step.idempotencyKey, parse);
+      }),
   );
 }
 
 async function readDirectorBackground(
   access: MediaAccess,
-  ports: Pick<MediaPorts, "forAdmittedStep">,
   context: Context,
   step: Step,
   providerJobId: string,
   observe: (event: TextObservation) => Promise<boolean>,
+  read: (parse: (value: unknown) => unknown) => Promise<BackgroundTextResult<unknown> | undefined>,
 ): Promise<PaidTextResult | null> {
   const schema = directorShotSchema(savedPlanningSpec(step).promptVersion.version);
   const hold = (status: string, usage?: Record<string, unknown>): Promise<never> =>
     holdDirector(observe, step, providerJobId, status, usage);
   let outcome;
   try {
-    const { text } = await ports.forAdmittedStep(context, step);
-    outcome = await text.readBackground?.(providerJobId, step.idempotencyKey, (value) =>
-      schema.parse(value),
-    );
+    outcome = await read((value) => schema.parse(value));
   } catch (error) {
+    if (error instanceof ConflictException) throw error;
     if (error instanceof InvalidCompletedText && error.providerJobId === providerJobId) {
       const observation = textFailureObservation(step, error);
       if (!observation || !(await observe(observation))) throw new DirectorPending();

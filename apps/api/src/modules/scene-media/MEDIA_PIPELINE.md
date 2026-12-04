@@ -164,8 +164,10 @@ submission and does not authorize an automatic retry.
 Polling slows after 15 minutes and stops after 30 minutes or a permanent read denial. After restoring access, a workspace owner can issue one read-only probe of the pinned interaction via `POST /api/v1/workspaces/:workspaceId/runs/:runId/steps/:stepId/probe-director`. An unavailable interaction retains its budget reservation and
 requires reconciliation; it is not evidence of a refund or a new charge. An
 accepted interaction can still be collected after cancellation without restarting
-planning. Each GET registers a durable intent on the original attempt before
-calling Google. Completed output or reported terminal usage is copied under that
+planning. Each GET prepares a durable intent and authorizes it on the original
+attempt immediately before calling Google. A terminal result retires preparations
+that were never authorized, without discarding any in-flight read. Existing
+pre-upgrade tokens have no separate preparation marker and remain conservative. Completed output or reported terminal usage is copied under that
 intent before journal ingestion, so losing database access cannot hide a stored
 receipt from recovery even if Google later expires the interaction. If a process
 dies before either store accepts the response, no copy can be recovered; keep the

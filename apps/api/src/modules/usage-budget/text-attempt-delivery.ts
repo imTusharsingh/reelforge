@@ -14,7 +14,11 @@ import {
 } from "./text-attempt-store.js";
 import { foldTextAttempt } from "./text-attempt-fold.js";
 import { maybeCompleteTextCancellation } from "./text-attempt-cancel.js";
-import { finishDirectorCollection, startDirectorCollection } from "./text-director-intent.js";
+import {
+  authorizeDirectorCollection,
+  finishDirectorCollection,
+  startDirectorCollection,
+} from "./text-director-intent.js";
 
 const observationSchema = z.object({
   kind: z.enum([
@@ -58,13 +62,20 @@ export async function withDirectorCollection<T>(
   context: Context,
   step: Step,
   nonce: string,
-  collect: (observe: DirectorObserver) => Promise<T>,
+  collect: (observe: DirectorObserver, authorizeRead: () => Promise<void>) => Promise<T>,
 ): Promise<T> {
   const db = access.runs.store.db;
   const collectionId = await startDirectorCollection(db, context, step, nonce);
   let needsRecovery = false;
+  let canSpool = false;
+  const authorize = async (): Promise<void> => {
+    await authorizeDirectorCollection(db, context, step, nonce, collectionId);
+    canSpool = true;
+  };
   try {
     return await collect(async (event) => {
+      if (!canSpool && event.kind !== "DIRECTOR_UNREADABLE")
+        throw new Error("Director read was not authorized");
       needsRecovery = true;
       const key = directorSpoolKey(step.id, nonce, collectionId);
       // Store a complete copy before risking an interrupted database ingest.
@@ -98,7 +109,7 @@ export async function withDirectorCollection<T>(
       needsRecovery = false;
       await applyTextObservation(access, context, step).catch(() => undefined);
       return true;
-    });
+    }, authorize);
   } finally {
     if (!needsRecovery)
       await finishDirectorCollection(db, context, step, collectionId).catch((error: unknown) =>

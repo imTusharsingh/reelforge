@@ -2779,6 +2779,7 @@ model TextRecoveryWork {
   token String @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   hasSpool Boolean @default(false) @map("has_spool")
   directorCollections String[] @default([]) @map("director_collections") @db.Uuid
+  preparedDirectorCollections String[] @default([]) @map("prepared_director_collections") @db.Uuid
   lastProbedAt DateTime @default(now()) @map("last_probed_at") @db.Timestamptz(6)
   attempt VideoRunStep @relation(fields: [workspaceId, attemptId], references: [workspaceId, id], onDelete: Cascade)
   @@id([workspaceId, attemptId])

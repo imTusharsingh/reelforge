@@ -7,6 +7,7 @@ import {
   recoverDirectorCollectionSpool,
   reportSweepFailure,
 } from "./text-attempt-delivery.js";
+import { retirePreparedDirectorCollections } from "./text-director-intent.js";
 import { foldTextAttempt } from "./text-attempt-fold.js";
 import {
   appendTextEvidence,
@@ -73,7 +74,12 @@ async function applyDisabledRefusals(access: MediaAccess, context: Context): Pro
 async function processRecoveryWork(
   access: MediaAccess,
   context: Context,
-  row: { attempt: Step; hasSpool: boolean; directorCollections: readonly string[] },
+  row: {
+    attempt: Step;
+    hasSpool: boolean;
+    directorCollections: readonly string[];
+    preparedDirectorCollections: readonly string[];
+  },
 ): Promise<boolean> {
   const { attempt, directorCollections } = row;
   const state = await applyTextObservation(access, context, attempt);
@@ -90,9 +96,13 @@ async function processRecoveryWork(
       ? armNonce
       : null;
   if (senderSpool) await importArmSpool(access, context, attempt, senderSpool);
-  if (senderSpool || directorCollections.length) {
-    const updated = await applyTextObservation(access, context, attempt);
-    if (awaitsSender(updated)) return false;
+  const foldedEvidence = Boolean(senderSpool || directorCollections.length);
+  if (foldedEvidence && awaitsSender(await applyTextObservation(access, context, attempt)))
+    return false;
+  if (row.preparedDirectorCollections.length) {
+    if (armNonce)
+      await retirePreparedDirectorCollections(access.runs.store.db, context, attempt, armNonce);
+    return false; // Only a later pass with the fresh token can delete the work row.
   }
   return !pending;
 }
