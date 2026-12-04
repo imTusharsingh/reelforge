@@ -1,30 +1,65 @@
 # ReelFurnace
 
-ReelFurnace is an AI production pipeline for YouTube Shorts. It turns a channel brief into a script and shot plan, generates keyframes with Gemini image models, and generates clips with Gemini Omni Flash. xAI Grok Imagine is the clip fallback when a pre-dispatch outage is confirmed and the fallback fits the budget. Gemini generates narration and music. ReelFurnace aligns captions to the narration locally and uses FFmpeg to assemble a vertical H.264/AAC video with burned-in captions. The Short then goes through review and approval before it can be scheduled and published.
+ReelFurnace is an AI production pipeline for YouTube Shorts. It turns a channel brief into a script and shot plan, generates keyframes with Gemini image models, and generates clips with Gemini Omni Flash. xAI Grok Imagine is the clip fallback when a pre-dispatch outage is confirmed and the fallback fits the budget. Gemini generates narration and music. ReelFurnace aligns captions to the narration locally and uses FFmpeg to assemble a vertical H.264/AAC video with burned-in captions. The Short then goes through review and approval before it can be exported or scheduled for a dry run.
 
-Run and workspace budget caps govern paid calls. A PostgreSQL ledger records reservations and outcomes so uncertain submissions can be reconciled before another paid attempt. YouTube publishing defaults to dry-run. AI generation still uses configured providers and can incur charges. The repository and internal runtime identifiers still use `reelforge`.
+Run and workspace budget caps govern paid calls. A PostgreSQL ledger records reservations and outcomes so uncertain submissions can be reconciled before another paid attempt. Native YouTube scheduling is dry-run-only. AI generation still uses configured providers and can incur charges. The repository and internal runtime identifiers still use `reelforge`.
 
 ## Architecture and project structure
 
+ReelFurnace is a modular monolith with separate Studio, API, and worker processes. PostgreSQL is the source of truth for runs, provider attempts, budgets, and approvals. A queue delivers work; it does not decide whether a paid call may be sent.
+
+### Default runtime (local and self-hosted beta)
+
 ```mermaid
 flowchart LR
-    Web["Next.js web"] -->|HTTP / SSE| API["NestJS API"]
-    API -->|Enqueue runs| Redis["Redis / BullMQ"]
-    Redis -->|Deliver jobs| Worker["Worker"]
-    API --> DB["PostgreSQL"]
-    Worker --> DB
-    API --> Storage["Local asset storage"]
-    Worker --> Storage
-    Worker --> AI["AI providers"]
-    Worker --> Media["FFmpeg / aeneas"]
-    Worker -->|Scheduled live uploads| YouTube["YouTube"]
+    User["Creator"] --> Web["Next.js Studio"]
+    Web -->|"Same-origin API and run events"| API["NestJS HTTP API"]
+    API -->|"Enqueue VideoRun"| Redis["Redis / BullMQ"]
+    Redis --> Worker["VideoRun worker"]
+    API --- DB["PostgreSQL: runs, attempts, budgets, approvals"]
+    Worker --- DB
+    API --- Storage["Shared persistent media: clips, exports, covers"]
+    Worker --- Storage
+    Worker --> Providers["Gemini; eligible xAI fallback"]
+    Worker --> Render["Local alignment + FFmpeg"]
+    Render --> Storage
+    Web -->|"Approve, export, or schedule a simulation"| API
 ```
+
+The API authenticates requests and scopes them to a workspace. The worker runs planning, narration, clip generation, assembly, and Critic without an open browser. Studio shows progress and the review state; the native Shorts path can export a final video and cover or schedule a dry run. A dry run never uploads to YouTube.
+
+### Why the deployment architecture changed
+
+The old layout assumed a running Next.js origin, Redis, a worker, and disk shared by the API and renderer. That remains the easiest setup to operate for a small beta, now reproducible with one Docker Compose command. The new, opt-in paths let a hosted deployment move static files, queued VideoRun work, and initial rendering onto services that can scale separately. The goal is to reduce **idle infrastructure cost**, not to make generation cheaper by substituting still images or lowering quality. Provider charges, PostgreSQL, media storage, and the remaining background worker still have costs. No cloud deployment or savings are implied by this PR.
+
+- **Studio and API:** Next.js plus a full NestJS HTTP origin is the default. An optional static Studio uses the same authorized API on the same HTTPS origin. The full HTTP origin remains the beta recommendation for uploads, downloads, and streaming. The buffered Lambda HTTP adapter is experimental and is not the queue consumer.
+- **Queue and recovery:** Redis/BullMQ remains the default. In opt-in outbox mode, PostgreSQL records a wake with run state and a relay sends a small pointer to SQS. Leases and replay checks keep duplicate delivery from authorizing another provider call. A background worker is still needed for discovery, notifications, publishing, and recovery sweeps.
+- **Storage and rendering:** The default API and worker share a persistent disk. Optional private S3-compatible storage lets them share media without a mounted disk. Opt-in ECS/Fargate initial assembly reads pinned inputs and returns a verified result for the current render claim. Local FFmpeg is still the default, and Critic re-edits remain local. The render task's 30-minute deadline is not a limit on video duration or provider processing.
+
+With all hosted options enabled, the VideoRun path is: static Studio → full HTTP API →
+PostgreSQL outbox → relay and SQS → VideoRun consumer → private media storage and on-demand
+initial render. The consumer and renderer write back to the same run; the hosted path does not
+introduce another generation pipeline.
+
+See the [hosted deployment design](docs/proposals/REELFURNACE_SERVERLESS.md) for configuration, IAM, recovery, and cutover details. Hosted options were rehearsed offline and still need production-like staging.
+
+### What changed in the release candidate (PR #182)
+
+- **Generation and spend:** The full-motion AI pipeline, captions, Critic, approval gates, and hard spend cap are retained. For explainers, measured narration can adjust the supported cut and shot timing before clips are purchased. An early budget check pauses before paid narration if even the cheapest supported cut cannot fit. The measured cut is priced again before paid clips. Saved receipts let eligible retries reuse accepted work; an uncertain submission is reconciled instead of being blindly resent.
+- **Workspace control:** Owners configure their provider keys and models in Settings. New runs pin credential versions and model choices so edits in Settings do not silently change accepted work. Server-side provider-key and model overrides are no longer used for new runs. Missing credentials block paid generation.
+- **Studio and delivery:** Onboarding, navigation, themes, the guided tour, run progress, approval, and usage views were updated. The final video and cover are retained together; stable signing keys make authorized artifact links work across API and worker instances. Native YouTube scheduling stays dry-run-only.
+- **Review and rollout:** [PR #182](https://github.com/imTusharsingh/reelforge/pull/182) consolidates the Studio, pipeline, and server changes for Minu. Review the default Compose path, the migration and queue cutover order, credential and spend isolation, recovery under duplicate delivery, and signed media access. Before enabling a hosted option, verify HTTPS and OAuth origins, private media permissions, and recovery after interruption. Before public beta, rehearse a database and media restore and verify one explicitly capped end-to-end run.
+
+For review evidence, see the [native ARM64 Compose rehearsal](https://github.com/imTusharsingh/reelforge/actions/runs/46867852001)
+and [CI on the runtime baseline before this README update](https://github.com/imTusharsingh/reelforge/actions/runs/47299761513).
+The offline rehearsal reached approval with fixture providers and real rendered media. It does not
+verify a production deploy, a paid generation run, or a live YouTube upload.
 
 | Path                                                 | Responsibility                                                                               |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `apps/web`                                           | Next.js studio for briefs, generation, review, and publishing. Proxies `/api/v1` to the API. |
 | `apps/api`                                           | NestJS HTTP API, domain services, and pipeline handlers shared with the worker.              |
-| `apps/worker`                                        | BullMQ VideoRun consumer, recovery, and background discovery, notifications, and publishing. |
+| `apps/worker`                                        | Default BullMQ VideoRun consumer, plus recovery and background jobs.                         |
 | `packages/contracts`, `packages/database`            | Shared schemas and types, Prisma client, and PostgreSQL migrations.                          |
 | `packages/ai-providers`, `packages/social-providers` | AI adapters and social platform connectors.                                                  |
 | `packages/config-engine`, `packages/media`           | Configuration and prompt resolution, media utilities, and FFmpeg helpers.                    |
@@ -79,7 +114,7 @@ Run these steps from the repository root.
    | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | `DATABASE_URL`, `DIRECT_DATABASE_URL`, `REDIS_URL`                                             | PostgreSQL and Redis connections. Use a direct/session-mode endpoint for runtime advisory locks if the main connection uses transaction pooling. For migrations, give the migration job the direct endpoint as its `DATABASE_URL`. |
    | `API_TRUSTED_PROXIES`                                                                          | IPs or CIDRs of proxies trusted to supply client addresses.                                                                                                                                                                        |
-   | `STORAGE_DRIVER`, `STORAGE_LOCAL_ROOT`, `ASSET_MAX_BYTES`                                      | Select the local filesystem storage driver, its root, and the upload size limit. Share the storage root between the API and worker.                                                                                                |
+   | `STORAGE_DRIVER`, `STORAGE_LOCAL_ROOT`, `ASSET_MAX_BYTES`                                      | Select local or S3-compatible storage and the upload limit. For local storage, share the root between the API and worker.                                                                                                          |
    | `REELFORGE_API_ORIGIN`, `WEB_APP_ORIGIN`                                                       | API origin for the Next.js proxy and browser origin for OAuth returns and origin checks.                                                                                                                                           |
    | `PROVIDER_KEY_ENCRYPTION_KEY`                                                                  | Encrypts workspace provider credentials saved in Settings.                                                                                                                                                                         |
    | `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `YOUTUBE_OAUTH_CALLBACK_URL`         | Google OAuth credentials and redirect URI for connecting a YouTube account.                                                                                                                                                        |
@@ -128,7 +163,8 @@ The API and worker use only the current workspace’s saved AI provider keys, in
 
 ### Staging and production
 
-- Set `NODE_ENV=production` for the API and worker, and `STORAGE_LOCAL_ROOT` to an absolute path on the same persistent volume in both processes. Database health checks don't verify this mount or prove a worker is consuming jobs. Verify a real queue-to-download smoke test and rehearse a restore of PostgreSQL **and** the media volume.
+- Apply migrations before starting the new API and worker. Keep Redis/BullMQ for the initial beta unless the outbox path has been staged. Before switching queues, pause new work and drain old jobs and provider reconciliation holds; changing the backend does not move in-flight jobs.
+- Set `NODE_ENV=production` for the API and worker. In local-storage mode, use an absolute `STORAGE_LOCAL_ROOT` on the same persistent volume in both processes. Database health checks don't verify this mount or prove a worker is consuming jobs. Verify a queue-to-download smoke test and rehearse a restore of PostgreSQL **and** media.
 - Set the same `RUN_ARTIFACT_SIGNING_KEY` on every API and worker instance. Use a dedicated random 32-byte key encoded as unpadded base64url and store it in your secret manager. Keep it stable across releases; replacing it invalidates outstanding signed download URLs, which normally last five minutes. Local development can omit it if cross-process links are not needed.
 - Use UTC for the API, worker, and PostgreSQL session timezone. Set the HTTPS browser origin for OAuth and request-origin checks, then verify account email and a test alert from staging before inviting users. Keep YouTube in dry-run until live publication has been validated separately.
 
@@ -149,7 +185,7 @@ Scheduled discovery is opt-in. Set `DISCOVERY_ENABLED=true` and configure a posi
 1. Enable the YouTube Data API v3 for your Google Cloud project and configure a web OAuth client. Register the exact redirect URI configured in `YOUTUBE_OAUTH_CALLBACK_URL`. The local template uses `http://localhost:3001/api/v1/social-accounts/oauth/youtube/callback`.
 2. Set `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, and `WEB_APP_ORIGIN` for the studio return. Supply `SOCIAL_TOKEN_ENCRYPTION_KEY` for stored OAuth tokens and `PUBLISH_SESSION_ENCRYPTION_KEY` for resumable uploads. Each key is 32 bytes encoded as base64url.
 3. With those settings loaded, connect the channel in **Settings → YouTube connection** and grant the requested `youtube.upload` and `youtube.readonly` scopes.
-4. When ready to upload, set `PUBLISH_DRY_RUN=false` and restart the API and worker with the updated environment. Publish an approved Short through the studio. The automated publishing flow submits live uploads as private videos.
+4. Keep `PUBLISH_DRY_RUN=true` to rehearse Studio scheduling with an approved Short. If dry-run mode is disabled, the native Short remains exportable but cannot be scheduled through Studio. A connected channel is not proof that live publishing is available. Test the separate legacy live-upload path independently before enabling it.
 
 ## Toolchain and checks
 
