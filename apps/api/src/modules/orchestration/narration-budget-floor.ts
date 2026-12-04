@@ -1,9 +1,13 @@
 import { ConflictException } from "@nestjs/common";
 import type { ShotSpec } from "@reelforge/contracts";
+import { reservationCents, type ProviderModels } from "@reelforge/ai-providers";
+import { shortestExplainerCut } from "../composition/narration-timing.js";
+import { maxProviderSeconds, minProviderSeconds } from "../composition/shot-narration-plan.js";
+import { clipMoney } from "../scene-media/media-prices.js";
 import { runProviderModels } from "../openai/run-provider-models.js";
 import type { RunsService } from "../runs/runs.service.js";
 import { json, type Context, type Run, type Scoped, type Transaction } from "../runs/runs.types.js";
-import { pinnedBudget, runEstimate } from "../usage-budget/run-envelope.js";
+import { pinnedBudget, runEstimate, shotReceiptBufferMinor } from "../usage-budget/run-envelope.js";
 import { settledMediaSpend } from "../usage-budget/run-media-spend.js";
 import { AssemblyInterrupted } from "./video-run.handlers.js";
 
@@ -15,9 +19,6 @@ export async function narrationBudgetFloor(
 ): Promise<void> {
   const db = runs.store.scoped(context);
   if (await hasNarrationOrEnvelope(db, run.id)) return;
-  // Three seconds is the minimum request length. Even an optimistically fitted cut
-  // cannot cost less than these clips, fixed overhead, and existing spend and holds.
-  const minimum = shots.map((shot) => ({ ...shot, durationSeconds: 3 }));
   const result = await runs.store.mutate(
     context,
     run.id,
@@ -27,11 +28,47 @@ export async function narrationBudgetFloor(
         throw new AssemblyInterrupted(null);
       if (await hasNarrationOrEnvelope(scoped, current.id))
         return { value: null, payload: { replay: true } };
-      return checkFloor(scoped, current, tx, minimum);
+      return checkFloor(scoped, current, tx, shots);
     },
   );
   await runs.events?.publish(result.event);
   if (result.event.type === "budget_paused") throw new AssemblyInterrupted(null);
+}
+
+type Split = { covered: number; durations: number[] };
+
+function cheapestMinimumRequests(
+  shots: readonly ShotSpec[],
+  models: ProviderModels,
+): { durationSeconds: number }[] {
+  const planned = shots.reduce((total, shot) => total + shot.durationSeconds, 0);
+  const shortest = Math.max(shortestExplainerCut(planned), shots.length * minProviderSeconds);
+  const prices = Array.from({ length: maxProviderSeconds + 1 }, (_, durationSeconds) => {
+    if (durationSeconds < minProviderSeconds) return 0;
+    const quote = reservationCents(clipMoney({ durationSeconds }, false, models));
+    return quote + shotReceiptBufferMinor(quote);
+  });
+  // Relax speech boundaries but keep whole-second provider requests and per-clip
+  // rounding. A greedy split could charge too much for the supposedly cheapest cut.
+  let splits = new Map<number, Split>([[0, { covered: 0, durations: [] }]]);
+  for (let i = 0; i < shots.length; i++) {
+    const next = new Map<number, Split>();
+    for (const [total, split] of splits) {
+      for (
+        let seconds = minProviderSeconds;
+        seconds <= maxProviderSeconds && total + seconds <= shortest;
+        seconds++
+      ) {
+        const covered = split.covered + prices[seconds]!;
+        if (covered < (next.get(total + seconds)?.covered ?? Infinity))
+          next.set(total + seconds, { covered, durations: [...split.durations, seconds] });
+      }
+    }
+    splits = next;
+  }
+  const minimum = splits.get(shortest);
+  if (!minimum) throw new Error("Cannot price the shortest explainer cut");
+  return minimum.durations.map((durationSeconds) => ({ durationSeconds }));
 }
 
 async function hasNarrationOrEnvelope(db: Scoped, runId: string): Promise<boolean> {
@@ -48,19 +85,15 @@ async function checkFloor(
   db: Scoped,
   run: Run,
   tx: Transaction,
-  minimum: readonly ShotSpec[],
+  shots: readonly ShotSpec[],
 ): Promise<{ value: null; payload: ReturnType<typeof json>; eventType?: string }> {
   const { hardCapMinor } = pinnedBudget(run);
   const spentMinor = await settledMediaSpend(db, run.id, true, false);
   const reservedMinor = await heldTextCost(tx, run);
+  const models = runProviderModels(run.inputSnapshot);
+  const minimum = cheapestMinimumRequests(shots, models);
   try {
-    const estimate = runEstimate(
-      minimum,
-      false,
-      hardCapMinor,
-      spentMinor + reservedMinor,
-      runProviderModels(run.inputSnapshot),
-    );
+    const estimate = runEstimate(minimum, false, hardCapMinor, spentMinor + reservedMinor, models);
     return { value: null, payload: { minimumMinor: estimate.baseEstimateMinor, hardCapMinor } };
   } catch (error) {
     const detail = error instanceof ConflictException ? error.getResponse() : null;

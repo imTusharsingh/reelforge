@@ -1,8 +1,8 @@
 import type { AlignedWord } from "@reelforge/contracts";
 
 const fps = 24;
-const minProviderSeconds = 3;
-const maxProviderSeconds = 10;
+export const minProviderSeconds = 3;
+export const maxProviderSeconds = 10;
 const tokens = (text: string): string[] => text.trim().split(/\s+/u).filter(Boolean);
 
 export type NarratedShotWindow = {

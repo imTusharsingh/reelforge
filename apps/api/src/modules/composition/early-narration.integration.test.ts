@@ -119,17 +119,20 @@ it.skipIf(!database || !ffmpeg)(
   },
 );
 
-it.skipIf(!database || !ffmpeg)(
-  "pauses below the minimum clip budget before the first narration dispatch",
-  async () => {
-    const { t, run, job, native, bindings } = await atShotPlanning(fixture, 42, "L2", 40);
+it.skipIf(!database || !ffmpeg).each([
+  [40, 100],
+  [45, 300],
+] as const)(
+  "pauses a %is plan with a %i¢ cap before the first narration dispatch",
+  async (target, approvedMaxMinor) => {
+    const { t, run, job, native, bindings } = await atShotPlanning(fixture, 42, "L2", target);
     bindings();
     await t.db.videoRun.update({
       where: { id: run.id },
       data: {
         inputSnapshot: {
           ...(run.inputSnapshot as Record<string, string>),
-          approvedMaxMinor: 100,
+          approvedMaxMinor,
         },
       },
     });
@@ -160,7 +163,7 @@ it.skipIf(!database || !ffmpeg).each([true, false])(
         data: {
           inputSnapshot: {
             ...(run.inputSnapshot as Record<string, string>),
-            approvedMaxMinor: 250,
+            approvedMaxMinor: 350,
           },
         },
       });
