@@ -171,8 +171,12 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
       pending: 0,
     });
     const snapshot = await t.store.get(t.context, run.id);
-    const next = await claimAssemblyRender(t.store, t.context, snapshot, stageId, inputs);
-    expect(next.scope.attemptId).not.toBe(scope.attemptId);
+    await expect(
+      claimAssemblyRender(t.store, t.context, snapshot, stageId, inputs),
+    ).rejects.toMatchObject({
+      event: { type: "render_reconciliation_required" },
+    });
+    expect(await t.db.runRenderTask.count({ where: { runId: run.id } })).toBe(1);
   });
 
   it("adopts the same verified claim after a stopped render outlives the launch window", async () => {

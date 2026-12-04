@@ -6,7 +6,8 @@ import {
 import { audioOwnerHold, completeAudioOwnerResume, setSubmissionHold } from "./run-audio.js";
 import { confirmTextAttempt } from "../usage-budget/text-attempt-owner.js";
 import { assertAssemblyResumable, terminalRenderFailure } from "./run-render-stage.js";
-import { checkParkedRender, resumeTarget } from "./run-resume-target.js";
+import { resumeTarget } from "./run-resume-target.js";
+import { checkParkedRender, type RenderRecoveryRequest } from "./run-render-recovery.js";
 import {
   preserveRateLimitPause,
   rateLimitReason,
@@ -245,13 +246,13 @@ export class RunsControl {
     context: Context,
     id: string,
     reuseSavedNarration = false,
-    checkOriginalRender = false,
+    renderAction: RenderRecoveryRequest = {},
   ): Promise<void> {
     if (reuseSavedNarration) return resumeSavedNarration(this.runs, this.boundary, context, id);
     this.runs.editor(context);
     const run = await this.runs.store.get(context, id);
     await this.boundary.check(context, run);
-    if (await checkParkedRender(this.runs, context, run, checkOriginalRender)) return;
+    if (await checkParkedRender(this.runs, context, run, renderAction)) return;
     const result = await this.runs.store.mutate(context, id, "resumed", async (db, current, tx) => {
       if (current.revision !== run.revision) throw new ConflictException("Run changed");
       if (current.pauseReason === textCancellationRequested)

@@ -90,12 +90,25 @@ describe("render recovery in the mounted run screen", () => {
         ?.body;
     await act(async () => button("Check original render")!.click());
     expect(actionBody()).toBe(JSON.stringify({ checkOriginalRender: true }));
+    await act(async () => button("Retire stopped render")!.click());
+    expect(actionBody()).toBe(JSON.stringify({ retireOriginalRender: true }));
 
+    const attemptId = "3fc1aa5f-0000-4000-8000-000000000002";
+    data.steps.push({
+      id: "3fc1aa5f-0000-4000-8000-000000000001",
+      key: "ASSEMBLING",
+      attempt: 1,
+      state: "RUNNING",
+      costMinor: null,
+      providerId: null,
+      input: { standaloneRender: { attemptId } },
+      output: null,
+    });
     data.run.pauseReason = "RENDER_SHUTDOWN_CONFIRMED";
     await act(async () => FakeEventSource.instances[0]!.emit("render_shutdown_confirmed", 8));
     expect(host.textContent).not.toContain("Check original render");
-    await act(async () => button("Resume rendering")!.click());
-    expect(actionBody()).toBe("{}");
+    await act(async () => button("Start replacement render")!.click());
+    expect(actionBody()).toBe(JSON.stringify({ replaceStoppedRender: attemptId }));
   });
   it("explains an invalid saved assembly manifest in the run banner", async () => {
     const data = detail();

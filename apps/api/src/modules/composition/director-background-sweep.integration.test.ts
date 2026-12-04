@@ -2,6 +2,7 @@ import { ProviderFailure } from "@reelforge/ai-providers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runsFixture } from "../runs/runs.fixture.js";
 import { recoverDirectorBackground } from "../scene-media/director-background.js";
+import { startDirectorCollection } from "../usage-budget/text-director-intent.js";
 import { WorkspaceRepository } from "../workspace/workspace.repository.js";
 import { WorkspaceService } from "../workspace/workspace.service.js";
 import { bindMedia } from "./media-bindings.fixture.js";
@@ -13,6 +14,10 @@ describe.skipIf(!process.env.DATABASE_URL)("existing director settlement sweeps"
 
   it("parks an archived accepted director after draining its signaled probe once", async () => {
     const { t, provider, step } = await acceptedDirector(fixture);
+    const evidence = await t.db.textAttemptEvidence.findFirstOrThrow({
+      where: { attemptId: step.id, kind: "DIRECTOR_ACCEPTED" },
+    });
+    await startDirectorCollection(t.db, t.context, step, evidence.nonce!);
     const workspace = new WorkspaceService(t.db, new WorkspaceRepository(t.db));
     await workspace.archive(t.context);
     // Simulate the upgrade's one-time historical arm probe.
@@ -24,12 +29,16 @@ describe.skipIf(!process.env.DATABASE_URL)("existing director settlement sweeps"
     const generation = vi.spyOn(t.runs, "enqueue");
     await t.engine.recover();
     expect(storage).toHaveBeenCalled();
-    expect(await t.db.textRecoveryWork.count({ where: { workspaceId: step.workspaceId } })).toBe(0);
+    expect(await t.db.textRecoveryWork.findFirst({ where: { attemptId: step.id } })).toMatchObject({
+      hasSpool: false,
+      preparedDirectorCollections: [],
+    });
 
     storage.mockClear();
     await t.engine.recover();
     await t.engine.recover();
     expect(storage).not.toHaveBeenCalled();
+    expect(await t.db.textRecoveryWork.count({ where: { attemptId: step.id } })).toBe(0);
     expect(generation).not.toHaveBeenCalled();
     expect(provider.read).not.toHaveBeenCalled();
     expect(provider.post).toHaveBeenCalledOnce();
@@ -59,7 +68,7 @@ describe.skipIf(!process.env.DATABASE_URL)("existing director settlement sweeps"
     } finally {
       journal.mockRestore();
     }
-    expect(storage).toHaveBeenCalledOnce();
+    expect(storage.mock.calls.filter(([, key]) => key.includes("/collections/"))).toHaveLength(1);
     const ledger = (): ReturnType<typeof t.db.textAttemptProjection.findFirstOrThrow> =>
       t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: step.id } });
     expect(await ledger()).toMatchObject({ reservedMinor: 17, netMinor: 0 });

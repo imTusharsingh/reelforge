@@ -136,4 +136,20 @@ describe("one-off Fargate render transport", () => {
       ecs.destroy();
     }
   });
+
+  it("rejects a paginated recovery listing even when its first page has one ARN", async () => {
+    const ecs = client();
+    const send = vi.spyOn(ecs, "send").mockImplementation((command) => {
+      expect(command).toBeInstanceOf(ListTasksCommand);
+      return Promise.resolve({ taskArns: [arn], nextToken: "next", $metadata: {} });
+    });
+    try {
+      await expect(
+        new FargateRenderTransport(ecs).activeTasks(config, ref.attemptId),
+      ).rejects.toThrow("discovery is incomplete");
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      ecs.destroy();
+    }
+  });
 });

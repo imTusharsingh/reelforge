@@ -15,20 +15,27 @@ import {
 } from "./text-attempt-delivery.js";
 import {
   authorizeDirectorCollection,
+  deferDirectorReceipt,
   directorReaderExited,
   DirectorCollectionFenced,
   finishDirectorCollection,
   finishDirectorCopyCleanup,
+  readDirectorRecord,
+  rotateDirectorWork,
   startDirectorCollection,
   stopDirectorReader,
 } from "./text-director-intent.js";
 
 type Observer = (event: TextObservation) => Promise<boolean>;
 type CollectionScope = { access: MediaAccess; context: Context; step: Step; nonce: string };
-type ReaderEnd = "unwritten" | "unresolved" | "applied";
-const seal = Buffer.from('{"directorReaderFenced":true}');
+type ReaderEnd = "unwritten" | "unresolved" | "applied" | "applied-without-copy";
+type Control = "started" | "unwritten";
+const foldedSeal = Buffer.from('{"directorReaderFenced":true}');
 const directorSpoolKey = (step: Step, nonce: string, id: string): string =>
   `runs/text-evidence/${step.id}/${nonce}/collections/${id}.json`;
+const controlKey = ({ step, nonce }: CollectionScope, id: string): string =>
+  `runs/text-evidence/${step.id}/${nonce}/collection-control/${id}.json`;
+const perQueueProbeLimit = 2;
 
 export async function withDirectorCollection<T>(
   access: MediaAccess,
@@ -62,10 +69,51 @@ export async function withDirectorCollection<T>(
     );
   } finally {
     stopDirectorReader(id);
-    if (progress.end !== "unresolved")
-      await finish(scope, id, progress.end === "applied").catch((error: unknown) =>
-        reportSweepFailure(step.id, error),
-      );
+    await finishRead(scope, id, progress.end, authorized);
+  }
+}
+
+async function finishRead(
+  scope: CollectionScope,
+  id: string,
+  end: ReaderEnd,
+  authorized: boolean,
+): Promise<void> {
+  if (end === "unresolved") return;
+  try {
+    await finish(scope, id, end === "applied");
+  } catch (error) {
+    reportSweepFailure(scope.step.id, error);
+    // A healthy API process can finish without the recovery worker seeing its memory.
+    // This acknowledgment never shares the immutable result key.
+    if (end === "unwritten" && authorized)
+      await writeControl(scope, id, "unwritten")
+        .catch(() => writeControl(scope, id, "unwritten"))
+        .catch((error: unknown) => reportSweepFailure(scope.step.id, error));
+  }
+}
+
+async function readControl(scope: CollectionScope, id: string): Promise<Control | undefined> {
+  const body = await read(scope, controlKey(scope, id));
+  if (!body) return undefined;
+  const value = body.toString("utf8");
+  if (value !== "started" && value !== "unwritten")
+    throw new Error("Unrecognized director collection control record");
+  return value;
+}
+
+async function writeControl(scope: CollectionScope, id: string, value: Control): Promise<void> {
+  const { access, context } = scope;
+  try {
+    await access.artifacts.writeTextSpool(
+      context,
+      controlKey(scope, id),
+      Buffer.from(value),
+      false,
+      true,
+    );
+  } catch (error) {
+    if ((await readControl(scope, id)) !== value) throw error;
   }
 }
 
@@ -78,12 +126,15 @@ async function capture(
   const key = directorSpoolKey(step, nonce, id);
   const bytes = Buffer.from(JSON.stringify(event));
   let backedUp = false;
+  let started = false;
   try {
+    // A dead process cannot send the result until this separate immutable write is known durable.
+    await writeControl(scope, id, "started");
+    started = true;
     await access.artifacts.writeTextSpool(context, key, bytes, false, true);
     backedUp = true;
   } catch (error) {
-    // A result or seal already won the slot. Never fall through to ingest this write.
-    if (error instanceof StorageObjectAlreadyExistsError) return "unresolved";
+    if (started && error instanceof StorageObjectAlreadyExistsError) return "unresolved";
     // A temporary storage outage must not discard the receipt if the journal can still
     // accept it. The exact durable authorization is checked in the ingest transaction.
   }
@@ -101,7 +152,7 @@ async function capture(
   }
   try {
     await applyTextObservation(access, context, step);
-    return "applied";
+    return started ? "applied" : "applied-without-copy";
   } catch {
     return "unresolved";
   }
@@ -121,43 +172,43 @@ export async function recoverDirectorCollectionSpool(
   if (!nonce)
     return Boolean(work.directorCollections.length || work.directorCollectionCleanup.length);
   const scope = { access, context, step, nonce };
-  let pending = false;
-  for (const id of work.directorCollections) {
+  const pending = await boundedDirectorWork(scope, work.directorCollections, (id) =>
+    recoverOne(scope, id, work.directorReaderIdentities),
+  );
+  const removing = await boundedDirectorWork(scope, work.directorCollectionCleanup, async (id) => {
+    await cleanup(scope, id);
+    return true;
+  });
+  return pending || removing;
+}
+
+async function boundedDirectorWork(
+  scope: CollectionScope,
+  ids: readonly string[],
+  handle: (id: string) => Promise<boolean>,
+): Promise<boolean> {
+  const { access, context, step } = scope;
+  let pending = ids.length > perQueueProbeLimit;
+  for (const id of ids.slice(0, perQueueProbeLimit)) {
     try {
-      if (!(await recoverOne(scope, id, work.directorReaderIdentities))) pending = true;
+      if (await handle(id)) continue;
     } catch (error) {
       reportSweepFailure(step.id, error);
-      pending = true;
     }
-  }
-  for (const id of work.directorCollectionCleanup) {
-    try {
-      await cleanup(scope, id);
-    } catch (error) {
-      reportSweepFailure(step.id, error);
-      pending = true;
-    }
+    pending = true;
+    await rotateDirectorWork(access.runs.store.db, context, step, id);
   }
   return pending;
 }
 
 async function recoverOne(scope: CollectionScope, id: string, readers: unknown): Promise<boolean> {
   const { access, context, step, nonce } = scope;
+  const record = readDirectorRecord(id, readers);
+  if (record?.retryAt && Date.parse(record.retryAt) > Date.now()) return false;
   const key = directorSpoolKey(step, nonce, id);
-  let bytes = await read(scope, key);
-  if (!bytes) {
-    if (!directorReaderExited(id, readers)) return false;
-    try {
-      // A conditional fence and an already issued result PUT cannot both win.
-      await access.artifacts.writeTextSpool(context, key, seal, false, true);
-      bytes = seal;
-    } catch (error) {
-      if (!(error instanceof StorageObjectAlreadyExistsError)) throw error;
-      bytes = await read(scope, key);
-      if (!bytes) return false;
-    }
-  }
-  if (bytes.equals(seal)) {
+  const bytes = await read(scope, key);
+  if (!bytes) return recoverMissingReceipt(scope, id, readers);
+  if (bytes.equals(foldedSeal)) {
     await finish(scope, id, false);
     return true;
   }
@@ -177,6 +228,33 @@ async function recoverOne(scope: CollectionScope, id: string, readers: unknown):
   return true;
 }
 
+async function recoverMissingReceipt(
+  scope: CollectionScope,
+  id: string,
+  readers: unknown,
+): Promise<boolean> {
+  const { access, context, step } = scope;
+  const record = readDirectorRecord(id, readers);
+  if (record?.lateReceiptOnly) {
+    await deferDirectorReceipt(access.runs.store.db, context, step, id);
+    return false;
+  }
+  const marker = await readControl(scope, id);
+  if (marker === "unwritten") {
+    await finish(scope, id, true); // Durable no-write acknowledgment; retire its control copy.
+    return true;
+  }
+  if (!directorReaderExited(id, readers)) return false;
+  if (!marker && record?.writeProtocol === "independent-control") {
+    await finish(scope, id, false); // No writer could have issued a result PUT.
+    return true;
+  }
+  // Exit is not proof an already issued object PUT was dropped. Permit terminal booking
+  // without losing this watch; a late result will adjust the existing posting.
+  await deferDirectorReceipt(access.runs.store.db, context, step, id);
+  return false;
+}
+
 async function read({ access, context }: CollectionScope, key: string): Promise<Buffer | null> {
   return access.artifacts.readTextSpool(context, key).catch((error: unknown) => {
     if (error instanceof StorageObjectNotFoundError) return null;
@@ -193,19 +271,22 @@ async function finish(scope: CollectionScope, id: string, applied: boolean): Pro
 async function cleanup(scope: CollectionScope, id: string): Promise<void> {
   const { access, context, step, nonce } = scope;
   const key = directorSpoolKey(step, nonce, id);
+  const marker = await readControl(scope, id);
   let body = await read(scope, key);
-  if (!body) {
-    // The journal may have applied while the original object PUT had an ambiguous
-    // transport error. Seal a missing slot before forgetting the cleanup intent.
+  if (!body && marker !== "unwritten") {
+    // Cleanup here follows durable ledger application. A duplicate PUT need not
+    // survive, unlike one that races a reader's exit before journal application.
     try {
-      await access.artifacts.writeTextSpool(context, key, seal, false, true);
-      body = seal;
+      await access.artifacts.writeTextSpool(context, key, foldedSeal, false, true);
+      body = foldedSeal;
     } catch (error) {
       if (!(error instanceof StorageObjectAlreadyExistsError)) throw error;
       body = await read(scope, key);
       if (!body) throw new Error("Director collection cleanup is still racing a writer");
     }
   }
-  if (!body.equals(seal)) await access.artifacts.retireDirectorTextSpool(context, key);
+  if (body && !body.equals(foldedSeal))
+    await access.artifacts.retireDirectorTextSpool(context, key);
+  if (marker) await access.artifacts.retireDirectorTextSpool(context, controlKey(scope, id));
   await finishDirectorCopyCleanup(access.runs.store.db, context, step, id);
 }

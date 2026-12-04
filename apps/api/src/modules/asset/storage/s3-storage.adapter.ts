@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -13,6 +14,7 @@ import { workspaceObjectKey } from "./storage-path.js";
 import {
   StorageObjectAlreadyExistsError,
   StorageObjectNotFoundError,
+  type DirectorCopy,
   type StoragePort,
   type StoragePutInput,
   type StoragePutResult,
@@ -147,8 +149,15 @@ export class S3StorageAdapter implements StoragePort {
             options,
           )
           .catch(rethrowReadError);
+        if (
+          range.ContentRange !== `bytes ${offset}-${end}/${size}` ||
+          (range.ContentLength !== undefined && range.ContentLength !== count)
+        ) {
+          if (range.Body instanceof Readable) range.Body.destroy();
+          throw new Error("Storage returned an inconsistent object range");
+        }
         const body = await bufferBody(range);
-        if (range.ContentRange !== `bytes ${offset}-${end}/${size}` || body.byteLength !== count)
+        if (body.byteLength !== count)
           throw new Error("Storage returned an inconsistent object range");
         return body;
       },
@@ -195,6 +204,54 @@ export class S3StorageAdapter implements StoragePort {
     }
     // Don't allow the current object to expire while older copies still need tagging.
     if (latest) await tag(latest.versionId);
+  }
+
+  public async *listDirectorCopies(input: ObjectLocation): AsyncGenerator<DirectorCopy> {
+    const { Bucket, Key } = this.location(input);
+    const prefix = `${Key}/`;
+    let marker: { KeyMarker?: string; VersionIdMarker?: string } = {};
+    for (;;) {
+      const page = await this.client.send(
+        new ListObjectVersionsCommand({
+          Bucket,
+          Prefix: prefix,
+          MaxKeys: 100,
+          ...marker,
+        }),
+      );
+      for (const entry of page.Versions ?? []) {
+        if (!entry.Key?.startsWith(prefix) || !entry.VersionId) continue;
+        const file = entry.Key.slice(prefix.length);
+        if (!/^[0-9a-f-]{36}\.json$/u.test(file)) continue;
+        const location = { Bucket, Key: entry.Key, VersionId: entry.VersionId };
+        yield {
+          objectKey: `${input.objectKey}/${file}`,
+          read: async (): Promise<Buffer> =>
+            bufferBody(
+              await this.client.send(new GetObjectCommand(location)).catch(rethrowReadError),
+            ),
+          retire: async (): Promise<void> => {
+            await this.client.send(
+              new PutObjectTaggingCommand({
+                ...location,
+                Tagging: { TagSet: [{ Key: "rf-retention", Value: "director-applied" }] },
+              }),
+            );
+          },
+        };
+      }
+      if (!page.IsTruncated) return;
+      if (
+        !page.NextKeyMarker ||
+        (marker.KeyMarker === page.NextKeyMarker &&
+          marker.VersionIdMarker === page.NextVersionIdMarker)
+      )
+        throw new Error("Director copy inventory did not advance");
+      marker = {
+        KeyMarker: page.NextKeyMarker,
+        ...(page.NextVersionIdMarker && { VersionIdMarker: page.NextVersionIdMarker }),
+      };
+    }
   }
 
   public async deleteObject(input: ObjectLocation): Promise<void> {

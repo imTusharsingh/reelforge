@@ -208,16 +208,19 @@ async function fenceInterruptedRender(
   run: Run,
   current: Pick<Run, "state" | "pauseReason">,
 ): Promise<void> {
-  if (
-    run.state !== "ASSEMBLING" ||
-    !(
-      (current.pauseReason && current.pauseReason !== RENDER_RECONCILIATION_REQUIRED) ||
-      current.state === "CANCELED" ||
-      current.state === "FAILED"
-    )
-  )
+  if (run.state !== "ASSEMBLING" || (current.state === "ASSEMBLING" && !current.pauseReason))
     return;
   const scope = { workspaceId: run.workspaceId, runId: run.id };
+  await tx.runRenderTask.updateMany({
+    where: { ...scope, replacementAuthorizedActorId: { not: null } },
+    data: { replacementAuthorizedActorId: null },
+  });
+  if (
+    !(current.pauseReason && current.pauseReason !== RENDER_RECONCILIATION_REQUIRED) &&
+    current.state !== "CANCELED" &&
+    current.state !== "FAILED"
+  )
+    return;
   await tx.runRenderTask.updateMany({
     where: { ...scope, reapedAt: null, stopRequestedAt: null },
     data: { stopRequestedAt: new Date() },

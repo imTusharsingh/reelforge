@@ -224,7 +224,7 @@ function RunOperatorControls({
         </Button>
       )}
       <AbandonControls detail={detail} controls={controls} />
-      <RenderRecoveryAction {...controls} reason={detail.run.pauseReason} />
+      <RenderRecoveryAction {...controls} detail={detail} />
       {(detail.run.pauseReason === "OPERATOR_ABANDONED" ||
         detail.run.pauseReason === "EMERGENCY_STOP") && (
         <Button disabled={busy} onClick={() => void action("resume")}>

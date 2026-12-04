@@ -22,7 +22,11 @@ export const preparedRecoveryBatchSize = 20;
 const oldestFirst = [{ lastProbedAt: "asc" }, { attemptId: "asc" }] as const;
 type WorkIdentity = { workspaceId: string; attemptId: string; token: string };
 
-export async function recoverTextEvidence(access: MediaAccess, context: Context): Promise<void> {
+export async function recoverTextEvidence(
+  access: MediaAccess,
+  context: Context,
+  archived: boolean,
+): Promise<void> {
   await recoverPreparations(access, context, process.env.PAID_TEXT_V3_ENABLED === "1");
   // Settlement of existing attempts does not authorize new paid dispatch.
   const db = access.runs.store.db;
@@ -38,7 +42,7 @@ export async function recoverTextEvidence(access: MediaAccess, context: Context)
   });
   for (const row of rows) {
     try {
-      if (await processRecoveryWork(access, context, row)) {
+      if (await processRecoveryWork(access, context, row, archived)) {
         await db.textRecoveryWork.deleteMany({ where: workIdentity(row) });
         continue;
       }
@@ -65,7 +69,7 @@ async function rotateDeferredWork(db: Database, row: WorkIdentity): Promise<void
 async function processRecoveryWork(
   access: MediaAccess,
   context: Context,
-  row: {
+  row: WorkIdentity & {
     attempt: Step;
     hasSpool: boolean;
     directorCollections: readonly string[];
@@ -73,25 +77,39 @@ async function processRecoveryWork(
     directorCollectionCleanup: readonly string[];
     preparedDirectorCollections: readonly string[];
   },
+  archived: boolean,
 ): Promise<boolean> {
-  const { attempt, directorCollections } = row;
+  const { attempt } = row;
   const state = await applyTextObservation(access, context, attempt);
   const { armNonce } = state;
-  const pending = await recoverDirectorCollectionSpool(access, context, attempt, armNonce, row);
   const senderSpool =
     armNonce && !armNonce.startsWith("legacy:") && (row.hasSpool || awaitsSender(state))
       ? armNonce
       : null;
-  if (senderSpool) await importArmSpool(access, context, attempt, senderSpool);
-  const foldedEvidence = Boolean(senderSpool || directorCollections.length);
-  if (foldedEvidence && awaitsSender(await applyTextObservation(access, context, attempt)))
-    return false;
+  let senderPending = false;
+  if (senderSpool) {
+    const drained = await importArmSpool(access, context, attempt, senderSpool);
+    const after = await applyTextObservation(access, context, attempt);
+    senderPending = !drained || awaitsSender(after);
+    if (row.hasSpool && !senderPending)
+      await access.runs.store.db.textRecoveryWork.updateMany({
+        where: workIdentity(row),
+        data: { hasSpool: false },
+      });
+  }
+  const pending = await recoverDirectorCollectionSpool(access, context, attempt, armNonce, row);
   if (row.preparedDirectorCollections.length) {
     if (armNonce)
-      await retirePreparedDirectorCollections(access.runs.store.db, context, attempt, armNonce);
+      await retirePreparedDirectorCollections(
+        access.runs.store.db,
+        context,
+        attempt,
+        armNonce,
+        archived,
+      );
     return false; // Only a later pass with the fresh token can delete the work row.
   }
-  return !pending;
+  return !pending && !senderPending;
 }
 
 function awaitsSender(state: TextAttemptState): boolean {

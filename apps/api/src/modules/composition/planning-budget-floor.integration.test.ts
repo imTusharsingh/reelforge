@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
+import type { Context, Step } from "../runs/runs.types.js";
+import type { PaidTextInvocation, PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
 import { RunsQueue } from "../runs/runs.queue.js";
 import { defaultProviderModels, type TextSpec, type TextCompletion } from "@reelforge/ai-providers";
 import { imageCallCents } from "../scene-media/media-prices.js";
 import { reaskTextAttempt } from "../usage-budget/text-attempt-owner.js";
+import { ingestMatchedTextReceipt } from "../usage-budget/text-attempt-receipt-recovery.js";
 import { planningFixture, scriptFixture, shotsFixture } from "../script/planning.fixture.js";
 import { bindMedia } from "./media-bindings.fixture.js";
 import { fakeMediaPorts, fixtureNarrator } from "./media-recovery.fixture.js";
@@ -56,6 +59,34 @@ function plannerPorts(t: Tenant, hasCharacter = false): ReturnType<typeof fakeMe
       },
     ],
   );
+}
+
+async function correctWriterCharge(t: Tenant): Promise<void> {
+  const writer = await t.db.videoRunStep.findFirstOrThrow({
+    where: { runId: t.run.id, key: "media:text:scriptwriter", state: "SUCCEEDED" },
+  });
+  const arm = await t.db.textAttemptEvidence.findFirstOrThrow({
+    where: { attemptId: writer.id, kind: "ARMED" },
+  });
+  const where = { correlationId: writer.id };
+  expect(await t.db.usageReservation.findFirst({ where })).toMatchObject({ committedMinor: 17n });
+  await ingestMatchedTextReceipt(t.db, {
+    target: {
+      workspaceId: t.context.workspaceId,
+      attemptId: writer.id,
+      dispatchKey: writer.idempotencyKey,
+      armNonce: arm.nonce,
+      incarnation: (arm.data as { incarnation: string }).incarnation,
+    },
+    source: "google-project-audit",
+    actor: "billing-fixture",
+    reference: "corrected-writer-charge",
+    observedAt: new Date().toISOString(),
+    googleId: writer.providerJobId,
+    actualMinor: 18,
+    currency: "USD",
+  });
+  expect(await t.db.usageReservation.findFirst({ where })).toMatchObject({ committedMinor: 18n });
 }
 
 describe.skipIf(!process.env.DATABASE_URL)("first-run art spend and narration budget floor", () => {
@@ -232,6 +263,63 @@ describe.skipIf(!process.env.DATABASE_URL)("first-run art spend and narration bu
         expect(artDispatches).toEqual([original.idempotencyKey, replacement.idempotencyKey]);
         expect(reference).toHaveBeenCalledOnce();
         expect(await t.store.get(t.context, t.run.id)).toMatchObject({ state: "SHOT_PLANNING" });
+      }
+    },
+  );
+
+  it.each([413, 414])(
+    "prices a proved undispatched art retry after a corrected writer bill at %i¢",
+    async (cap) => {
+      const { t, native, media } = await setup(fixture, cap);
+      const dispatch = media.accounts.dispatchTextAttempt.bind(media.accounts);
+      media.accounts.dispatchTextAttempt = async <T>(
+        context: Context,
+        step: Step,
+        invoke: PaidTextInvocation<T>,
+      ): Promise<PaidTextResult<T>> => {
+        // A crashed worker committed PREPARED but did not reach the arm or transport.
+        if (step.key === "media:text:art-director" && step.attempt === 1)
+          throw new Error("art worker exited before arm");
+        return dispatch(context, step, invoke);
+      };
+      const text = vi.spyOn(native.text, "completePaid");
+      const reference = vi.spyOn(native.image, "submit");
+      const job = t.runs.job(t.context, t.run.id);
+      await t.engine.process(job);
+      await expect(t.engine.process(job)).rejects.toThrow("art worker exited before arm");
+      await correctWriterCharge(t);
+      await t.engine.recover();
+      const where = { runId: t.run.id, key: "media:text:art-director" };
+      const first = await t.db.videoRunStep.findFirstOrThrow({ where });
+      expect(first).toMatchObject({
+        state: "CANCELLED",
+        costMinor: 0,
+        output: { closedBy: "NOT_DISPATCHED" },
+      });
+      expect(await t.db.usageReservation.count({ where: { correlationId: first.id } })).toBe(0);
+      await t.engine.process(job);
+      const artDispatches = text.mock.calls
+        .map(([, key]) => key)
+        .filter((key) => key.includes("media:text:art-director"));
+      if (cap === 413) {
+        expect(artDispatches).toEqual([]);
+        expect(reference).not.toHaveBeenCalled();
+        expect(await t.db.videoRunStep.count({ where })).toBe(1);
+        expect(await t.store.get(t.context, t.run.id)).toMatchObject({
+          state: "SCRIPTING",
+          pauseReason: "BUDGET_CAP",
+        });
+      } else {
+        const second = await t.db.videoRunStep.findFirstOrThrow({
+          where: { ...where, attempt: 2 },
+        });
+        expect(second.state).toBe("SUCCEEDED");
+        expect(artDispatches).toEqual([second.idempotencyKey]);
+        expect(reference).toHaveBeenCalledOnce();
+        expect(await t.store.get(t.context, t.run.id)).toMatchObject({
+          state: "SHOT_PLANNING",
+          pauseReason: null,
+        });
       }
     },
   );

@@ -18,6 +18,9 @@ export const directorReaderRecord = z.object({
   authorizedAt: z.iso.datetime().optional(),
   location: z.string().optional(),
   supervisedExit: z.literal(true).optional(),
+  writeProtocol: z.literal("independent-control").optional(),
+  lateReceiptOnly: z.literal(true).optional(),
+  retryAt: z.iso.datetime().optional(),
 });
 
 export function stopDirectorReader(collectionId: string): void {
@@ -25,8 +28,7 @@ export function stopDirectorReader(collectionId: string): void {
 }
 
 export function directorReaderExited(collectionId: string, metadata: unknown): boolean {
-  const row = z.record(z.string(), z.unknown()).safeParse(metadata);
-  const identity = directorReaderRecord.safeParse(row.data?.[collectionId]).data;
+  const identity = readDirectorRecord(collectionId, metadata);
   if (identity?.supervisedExit) return true;
   if (!identity?.reader) return false;
   if (identity.reader.incarnation === readerProcess.incarnation)
@@ -37,6 +39,52 @@ export function directorReaderExited(collectionId: string, metadata: unknown): b
   } catch {
     return false;
   }
+}
+
+export function readDirectorRecord(
+  id: string,
+  metadata: unknown,
+): z.infer<typeof directorReaderRecord> | undefined {
+  const row = z.record(z.string(), z.unknown()).safeParse(metadata);
+  return directorReaderRecord.safeParse(row.data?.[id]).data;
+}
+
+export async function deferDirectorReceipt(
+  db: Database,
+  { workspaceId }: Context,
+  step: Step,
+  id: string,
+): Promise<void> {
+  const retryAt = new Date(Date.now() + 60_000).toISOString();
+  await db.$executeRaw`
+    UPDATE text_recovery_work
+    SET director_reader_identities = jsonb_set(director_reader_identities, ARRAY[${id}::text],
+          coalesce(director_reader_identities -> ${id}::text, '{}'::jsonb)
+          || jsonb_build_object('lateReceiptOnly', true, 'retryAt', ${retryAt}::text)),
+        token = gen_random_uuid(), last_probed_at = clock_timestamp()
+    WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${step.id}::uuid
+      AND ${id}::uuid = ANY(director_collections)
+  `;
+}
+
+export async function rotateDirectorWork(
+  db: Database,
+  { workspaceId }: Context,
+  step: Step,
+  id: string,
+): Promise<void> {
+  // Effect only in the surviving queue; never restore a concurrently finished ID.
+  await db.$executeRaw`
+    UPDATE text_recovery_work
+    SET director_collections = CASE WHEN ${id}::uuid = ANY(director_collections)
+          THEN array_append(array_remove(director_collections, ${id}::uuid), ${id}::uuid)
+          ELSE director_collections END,
+        director_collection_cleanup = CASE WHEN ${id}::uuid = ANY(director_collection_cleanup)
+          THEN array_append(array_remove(director_collection_cleanup, ${id}::uuid), ${id}::uuid)
+          ELSE director_collection_cleanup END
+    WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${step.id}::uuid
+      AND (${id}::uuid = ANY(director_collections) OR ${id}::uuid = ANY(director_collection_cleanup))
+  `;
 }
 
 /** A durable, independent token per read. No observer can clear another read's fallback signal. */
@@ -99,6 +147,7 @@ export async function authorizeDirectorCollection(
             ${collectionId}::text, jsonb_build_object(
               'reader', ${JSON.stringify(readerProcess)}::jsonb,
               'location', ${readerLocation}::text,
+              'writeProtocol', 'independent-control',
               'authorizedAt', to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
             )
           ),
@@ -120,13 +169,15 @@ export async function retirePreparedDirectorCollections(
   { workspaceId }: Context,
   step: Step,
   nonce: string,
+  archived = false,
 ): Promise<void> {
   await db.$transaction(async (tx) => {
     const current = await lockTextAttempt(tx, workspaceId, step.id);
     const state = await readTextAttempt(tx, current);
     if (
       state?.armNonce !== nonce ||
-      (!["SUCCEEDED", "OWNER_CONFIRMED"].includes(state.phase) &&
+      (!archived &&
+        !["SUCCEEDED", "OWNER_CONFIRMED"].includes(state.phase) &&
         (!state.directorEnded || state.directorEnded === "unavailable"))
     )
       return;
@@ -193,6 +244,7 @@ export async function requireLiveDirectorWriter(
     WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${step.id}::uuid
       AND ${id}::uuid = ANY(director_collections)
       AND NOT coalesce((director_reader_identities -> ${id}::text ->> 'supervisedExit')::boolean, false)
+      AND NOT coalesce((director_reader_identities -> ${id}::text ->> 'lateReceiptOnly')::boolean, false)
     FOR UPDATE
   `;
   if (!authorized) throw new DirectorCollectionFenced();

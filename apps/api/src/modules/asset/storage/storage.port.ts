@@ -60,6 +60,12 @@ export type DirectUploadPort = {
   remove(input: DirectUpload): Promise<void>;
 };
 
+export type DirectorCopy = {
+  objectKey: string;
+  read(): Promise<Buffer>;
+  retire(): Promise<void>;
+};
+
 export interface StoragePort {
   readonly expiresRunDrafts?: boolean;
   readonly directUpload?: DirectUploadPort | undefined;
@@ -72,6 +78,11 @@ export interface StoragePort {
   putObject(input: StoragePutInput): Promise<StoragePutResult>;
   /** Retire verified, applied director copies without discarding versioned bytes blindly. */
   retireDirectorCopy?(input: { workspaceId: string; objectKey: string }): Promise<void>;
+  /** Inventory one arm’s collection directory, with per-version read and retirement. */
+  listDirectorCopies?(input: {
+    workspaceId: string;
+    objectKey: string;
+  }): AsyncIterable<DirectorCopy>;
   getObject(input: { workspaceId: string; objectKey: string }): Promise<Buffer>;
   deleteObject(input: { workspaceId: string; objectKey: string }): Promise<void>;
 }

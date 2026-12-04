@@ -14,7 +14,7 @@ import {
 } from "./text-attempt-store.js";
 import { foldTextAttempt } from "./text-attempt-fold.js";
 import { maybeCompleteTextCancellation } from "./text-attempt-cancel.js";
-import { requireLiveDirectorWriter } from "./text-director-intent.js";
+import { readDirectorRecord, requireLiveDirectorWriter } from "./text-director-intent.js";
 export const observationSchema = z.object({
   kind: z.enum([
     "NOT_DISPATCHED",
@@ -169,20 +169,22 @@ export async function importArmSpool(
   step: Step,
   nonce: string,
   probe: readonly TextObservation["kind"][] = kinds,
-): Promise<void> {
+): Promise<boolean> {
   const db = access.runs.store.db;
   const rows = await db.textAttemptEvidence.findMany({
     where: { workspaceId: context.workspaceId, attemptId: step.id },
     orderBy: { sequence: "asc" },
   });
+  let drained = true;
   for (const kind of probe) {
     const recorded = rows.find(
       (row) => row.nonce === nonce && row.eventKey === observationKey(nonce, kind),
     );
     if (recorded) continue;
     const key = spoolKey(step.id, nonce, kind);
-    await importSpoolObject(access, context, step, nonce, key, [kind]);
+    if (!(await importSpoolObject(access, context, step, nonce, key, [kind]))) drained = false;
   }
+  return drained;
 }
 
 async function importSpoolObject(
@@ -197,7 +199,7 @@ async function importSpoolObject(
     if (error instanceof StorageObjectNotFoundError) return null;
     throw error;
   });
-  if (!bytes) return false;
+  if (!bytes) return true;
   try {
     const observation = observationSchema.parse(JSON.parse(bytes.toString("utf8")));
     if (!expected.includes(observation.kind))
@@ -229,14 +231,14 @@ export async function hasPendingTextOutcome(
   nonce: string,
 ): Promise<boolean> {
   if (nonce.startsWith("legacy:")) return false;
+  const work = await tx.textRecoveryWork.findUnique({
+    where: { workspaceId_attemptId: { workspaceId: context.workspaceId, attemptId: step.id } },
+    select: { directorCollections: true, directorReaderIdentities: true },
+  });
   if (
-    await tx.textRecoveryWork.count({
-      where: {
-        workspaceId: context.workspaceId,
-        attemptId: step.id,
-        directorCollections: { isEmpty: false },
-      },
-    })
+    work?.directorCollections.some(
+      (id) => !readDirectorRecord(id, work.directorReaderIdentities)?.lateReceiptOnly,
+    )
   )
     return true;
   for (const kind of ["SUCCEEDED", "REJECTED", "DIRECTOR_ACCEPTED"] as const) {

@@ -2,7 +2,7 @@ import { narrationBudgetFloor } from "../orchestration/narration-budget-floor.js
 import { runProviderModels } from "../openai/run-provider-models.js";
 import { collectDirectorBackground } from "./director-background.js";
 import { materializeDirectorShots } from "../script/director-shots.js";
-import { pendingTextReask } from "../usage-budget/text-reask.js";
+import { needsPlanningTextDispatch, pendingTextReask } from "../usage-budget/text-reask.js";
 import type { PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
 import {
   InvalidCompletedScript,
@@ -252,8 +252,7 @@ export class MediaPlanning {
     const modelId = runProviderModels(run.inputSnapshot).text;
     const pending =
       previous &&
-      !pendingTextReask(previous) &&
-      !this.accounts.abandoned(previous) &&
+      !needsPlanningTextDispatch(previous) &&
       !(await this.accounts.recoverUndispatched(context, previous))
         ? previous
         : null;

@@ -51,7 +51,7 @@ export function pauseLabel(reason: string): string {
         RENDER_RECONCILIATION_REQUIRED:
           "ReelFurnace couldn’t confirm the original cloud render. Check the ECS task and its permissions. An owner can check for the original result without starting another render.",
         RENDER_SHUTDOWN_CONFIRMED:
-          "The original render has stopped. A workspace owner can resume rendering.",
+          "The original cloud render is retired. An owner can start a replacement from the saved inputs. The replacement may incur another render charge.",
         LOCAL_RENDER_FAILED: "Local rendering failed. Check the input media and local tools.",
         LOCAL_RENDER_RETRIES_EXHAUSTED: "Local rendering stopped after two retries.",
         CAPTIONS_UNREADABLE: "The rendered captions aren’t readable. Try shorter narration.",

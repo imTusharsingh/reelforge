@@ -1,9 +1,19 @@
 import {
+  claimSchema,
+  consumeRenderReplacement,
+  dispatchSchema,
   parkCurrentRenderJournal,
   priorRenderCleanup,
   renderTaskIdentity,
+  stageInput,
+  type RenderDispatch,
 } from "./render-task-journal.js";
-export { renderTaskIdentity } from "./render-task-journal.js";
+export {
+  dispatchSchema,
+  parkedRenderTask,
+  renderTaskIdentity,
+  type RenderDispatch,
+} from "./render-task-journal.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -19,7 +29,7 @@ import {
   type Scoped,
   type Transaction,
 } from "../modules/runs/runs.types.js";
-import { fargateConfig, fargateTaskArn, renderLaunchWindowMs } from "./fargate-render.js";
+import { fargateTaskArn, renderLaunchWindowMs } from "./fargate-render.js";
 import { renderTaskChecksum, renderTaskSchema } from "./render-task.js";
 
 type Task = z.infer<typeof renderTaskSchema>;
@@ -35,22 +45,6 @@ type ClaimedRender = {
   fargateAdmitted: boolean;
   fargateParked: boolean;
 };
-
-export const dispatchSchema = z.strictObject({
-  region: z.string().regex(/^[a-z0-9-]+$/u),
-  config: fargateConfig,
-  admittedAt: z.iso.datetime(),
-  taskArn: fargateTaskArn.optional(),
-});
-export type RenderDispatch = z.infer<typeof dispatchSchema>;
-
-const claimSchema = z.strictObject({
-  attemptId: z.uuid(),
-  inputChecksumSha256: z.string().regex(/^[a-f0-9]{64}$/u),
-  consumed: z.boolean(),
-  dispatch: dispatchSchema.optional(),
-});
-const stageInput = z.object({ standaloneRender: claimSchema.optional() }).passthrough();
 
 async function activeAssembly(
   db: Scoped,
@@ -95,17 +89,16 @@ export async function claimAssemblyRender(
         if (parked) return markRenderHold(db, run.id, stage.id);
         throw new AssemblyInterrupted(15_000);
       }
-      const task = prepareTask(
-        inputs,
-        context.workspaceId,
-        run.id,
-        previous?.attemptId ?? nextAttempt,
-      );
-      const reuse =
-        !(cleanup && cleanup.reapedAt && !cleanup.adoptAfterExpiry) &&
-        previous?.inputChecksumSha256 === renderTaskChecksum(task);
-      if (!reuse && parked && !(cleanup?.reapedAt && !cleanup.adoptAfterExpiry))
+      const task = prepareTask(inputs, run, previous?.attemptId ?? nextAttempt);
+      const matching = previous?.inputChecksumSha256 === renderTaskChecksum(task);
+      const retired = !!(cleanup?.reapedAt && !cleanup.adoptAfterExpiry);
+      if (
+        retired &&
+        !(await consumeMatchingReplacement(tx, previous, cleanup, run, stageId, matching))
+      )
         return markRenderHold(db, run.id, stage.id);
+      const reuse = matching && !retired;
+      if (!reuse && parked && !retired) return markRenderHold(db, run.id, stage.id);
       if (!reuse) task.attemptId = nextAttempt;
       const scope = {
         workspaceId: task.workspaceId,
@@ -131,6 +124,22 @@ export async function claimAssemblyRender(
   return claimed.value;
 }
 
+async function consumeMatchingReplacement(
+  tx: Transaction,
+  prior: z.infer<typeof claimSchema> | undefined,
+  journal: Awaited<ReturnType<typeof priorRenderCleanup>>,
+  run: Run,
+  stageId: string,
+  matching: boolean,
+): Promise<boolean> {
+  if (!matching || !prior || !journal?.replacementAuthorizedActorId) return false;
+  return consumeRenderReplacement(
+    tx,
+    { workspaceId: run.workspaceId, runId: run.id, stageId, ...prior },
+    journal.replacementAuthorizedActorId,
+  );
+}
+
 function writeScopeClaim(
   db: Scoped,
   stage: Awaited<ReturnType<typeof activeAssembly>>,
@@ -139,12 +148,7 @@ function writeScopeClaim(
   return writeClaim(db, stage, { attemptId, inputChecksumSha256, consumed: false });
 }
 
-function prepareTask(
-  inputs: TaskInputs,
-  workspaceId: string,
-  runId: string,
-  attemptId: string,
-): Task {
+function prepareTask(inputs: TaskInputs, { workspaceId, id: runId }: Run, attemptId: string): Task {
   return renderTaskSchema.parse({ ...inputs, workspaceId, runId, attemptId, schemaVersion: 1 });
 }
 
@@ -302,43 +306,6 @@ export async function hasAdmittedFargateRender(db: Scoped, runId: string): Promi
     select: { input: true },
   });
   return !!stageInput.safeParse(stage?.input).data?.standaloneRender?.dispatch;
-}
-
-/** Only an owner checking this exact stopped automatic claim may look for its staged receipt. */
-export async function parkedRenderTask(
-  store: Pick<RunsStore, "db" | "scoped">,
-  context: Context,
-  run: Pick<Run, "id" | "pauseReason" | "state">,
-): Promise<{
-  scope: RenderClaimScope;
-  adoptAfterExpiry: boolean;
-  taskArn: string | null;
-  launch: unknown;
-  reapedAt: Date | null;
-} | null> {
-  if (run.state !== "ASSEMBLING" || run.pauseReason !== RENDER_RECONCILIATION_REQUIRED) return null;
-  const stage = await store.scoped(context).videoRunStep.findFirst({
-    where: { runId: run.id, key: "ASSEMBLING", state: "RUNNING", attempt: 1 },
-    select: { id: true, input: true },
-  });
-  const claim = stageInput.safeParse(stage?.input).data?.standaloneRender;
-  if (!stage || !claim?.dispatch || claim.consumed) return null;
-  const scope = {
-    workspaceId: context.workspaceId,
-    runId: run.id,
-    stageId: stage.id,
-    attemptId: claim.attemptId,
-    inputChecksumSha256: claim.inputChecksumSha256,
-  };
-  const task = await store.db.runRenderTask.findFirst({
-    where: {
-      ...renderTaskIdentity(scope),
-      stopRequestedAt: { not: null },
-      OR: [{ reconciliationBlockedAt: { not: null } }, { cleanupBlockedAt: { not: null } }],
-    },
-    select: { adoptAfterExpiry: true, taskArn: true, launch: true, reapedAt: true },
-  });
-  return task ? { scope, ...task } : null;
 }
 
 async function assertLiveTask(

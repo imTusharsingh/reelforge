@@ -7,10 +7,7 @@ import {
   stopDirectorReader,
 } from "../usage-budget/text-director-intent.js";
 import { currentTextSenderIdentity } from "../usage-budget/text-sender-identity.js";
-import {
-  StorageObjectAlreadyExistsError,
-  StorageObjectNotFoundError,
-} from "../asset/storage/storage.port.js";
+import { StorageObjectNotFoundError } from "../asset/storage/storage.port.js";
 import { recordDirectorReaderExit } from "../usage-budget/text-director-operator.js";
 import { googleId, narrator, nativeFor } from "./director-background.fixture.js";
 import { bindMedia } from "./media-bindings.fixture.js";
@@ -96,7 +93,11 @@ describe.skipIf(!process.env.DATABASE_URL)("director collection authorization", 
             }
           : {}), // An unobservable supervisor-managed reader.
       };
-      const record = { reader, authorizedAt: new Date(Date.now() - 1000).toISOString() };
+      const record = {
+        reader,
+        authorizedAt: new Date(Date.now() - 1000).toISOString(),
+        writeProtocol: "independent-control",
+      };
       await t.db.textRecoveryWork.update({
         where,
         data: { directorReaderIdentities: { [id]: record } },
@@ -108,6 +109,7 @@ describe.skipIf(!process.env.DATABASE_URL)("director collection authorization", 
         usage: {},
       });
       await t.planning.recoverText(t.context);
+      let checkReplay: (() => Promise<void>) | undefined;
       if (proof === "supervisor") {
         await expect(t.control.abandonTerminalText(t.context, t.run.id, step.id)).rejects.toThrow();
         const audit = {
@@ -126,12 +128,20 @@ describe.skipIf(!process.env.DATABASE_URL)("director collection authorization", 
           recordDirectorReaderExit(t.db, { ...audit, reader: { ...reader, pid: reader.pid + 1 } }),
         ).rejects.toThrow();
         await recordDirectorReaderExit(t.db, audit);
+        checkReplay = async (): Promise<void> => {
+          await expect(recordDirectorReaderExit(t.db, audit)).resolves.toBeUndefined();
+          await expect(
+            recordDirectorReaderExit(t.db, { ...audit, reference: "changed-proof" }),
+          ).rejects.toThrow("does not match the recorded proof");
+        };
+        await checkReplay();
       }
       await t.planning.recoverText(t.context);
       const key = `runs/text-evidence/${step.id}/${arm.nonce}/collections/${id}.json`;
-      await expect(
-        t.artifacts.writeTextSpool(t.context, key, Buffer.from("late"), false, true),
-      ).rejects.toBeInstanceOf(StorageObjectAlreadyExistsError);
+      await expect(t.artifacts.readTextSpool(t.context, key)).rejects.toBeInstanceOf(
+        StorageObjectNotFoundError,
+      );
+      await checkReplay?.();
       await t.control.abandonTerminalText(t.context, t.run.id, step.id);
       await t.control.abandonTerminalText(t.context, t.run.id, step.id);
       expect(
@@ -176,9 +186,9 @@ describe.skipIf(!process.env.DATABASE_URL)("director collection authorization", 
     await expect(t.artifacts.readTextSpool(t.context, key)).rejects.toBeInstanceOf(
       StorageObjectNotFoundError,
     );
-    expect(cleanup).toHaveBeenCalledTimes(2);
+    expect(cleanup.mock.calls.filter(([, object]) => object === key)).toHaveLength(2);
     await t.planning.recoverText(t.context);
-    expect(cleanup).toHaveBeenCalledTimes(2);
+    expect(cleanup.mock.calls.filter(([, object]) => object === key)).toHaveLength(2);
     expect(provider.post).toHaveBeenCalledOnce();
   });
 
@@ -193,7 +203,10 @@ describe.skipIf(!process.env.DATABASE_URL)("director collection authorization", 
       await t.engine.process(job);
       const step = await provider.step();
       const write = t.artifacts.writeTextSpool.bind(t.artifacts);
-      vi.spyOn(t.artifacts, "writeTextSpool").mockImplementationOnce(async (...args) => {
+      let intercepted = false;
+      vi.spyOn(t.artifacts, "writeTextSpool").mockImplementation(async (...args) => {
+        if (intercepted || !args[1].includes("/collections/")) return write(...args);
+        intercepted = true;
         if (point === "after committed storage put") await write(...args);
         throw new Error("storage connection ended without a response");
       });

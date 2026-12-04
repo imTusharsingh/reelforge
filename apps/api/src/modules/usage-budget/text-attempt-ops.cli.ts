@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { createDatabaseClient } from "@reelforge/database";
+import { z } from "zod";
+import { createStorageAdapter } from "../asset/storage/storage.factory.js";
+import { inventoryDirectorCopies } from "./text-director-copy-cutover.js";
 import {
   ingestMatchedTextReceipt,
   ingestMatchedTextRejection,
@@ -17,16 +20,38 @@ const commands = {
 
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
-    options: { proof: { type: "string" }, apply: { type: "boolean" } },
+    options: {
+      proof: { type: "string" },
+      workspace: { type: "string" },
+      after: { type: "string" },
+      apply: { type: "boolean" },
+    },
     allowPositionals: true,
   });
   const [command] = positionals;
   const connection = process.env.DATABASE_URL;
+  if (!connection || positionals.length !== 1)
+    throw new Error("Pass one operator command and DATABASE_URL.");
+  if (command === "inventory-director-copies") {
+    const workspaceId = z.uuid().parse(values.workspace);
+    const after = z.uuid().optional().parse(values.after);
+    const db = createDatabaseClient(connection);
+    try {
+      console.log(
+        await inventoryDirectorCopies(db, createStorageAdapter(), {
+          workspaceId,
+          ...(after && { after }),
+          apply: values.apply === true,
+        }),
+      );
+    } finally {
+      await db.$disconnect();
+    }
+    return;
+  }
   if (
-    !connection ||
     !values.apply ||
     !values.proof ||
-    positionals.length !== 1 ||
     (command !== "retire" &&
       command !== "retire-director" &&
       command !== "receipt" &&
@@ -39,7 +64,11 @@ async function main(): Promise<void> {
   const db = createDatabaseClient(connection);
   try {
     await commands[command](db, input);
-    console.log("Operator evidence recorded and folded, or exact replay confirmed.");
+    console.log(
+      command === "retire-director"
+        ? "Director reader exit proof recorded or exact replay confirmed. Recovery will reconcile settlement separately."
+        : "Operator evidence recorded and folded, or exact replay confirmed.",
+    );
   } finally {
     await db.$disconnect();
   }

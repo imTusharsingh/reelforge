@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { link, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, open, opendir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { sha256Hex } from "./checksum.js";
 import { StorageObjectAlreadyExistsError, StorageObjectNotFoundError } from "./storage.port.js";
 import type {
+  DirectorCopy,
   StoragePort,
   StorageReader,
   StoragePutInput,
@@ -83,6 +84,29 @@ export class LocalFilesystemStorageAdapter implements StoragePort {
     } catch (error) {
       await handle.close();
       throw error;
+    }
+  }
+
+  public async *listDirectorCopies(input: {
+    workspaceId: string;
+    objectKey: string;
+  }): AsyncGenerator<DirectorCopy> {
+    const directory = await opendir(
+      this.resolveWorkspaceObject(input.workspaceId, input.objectKey),
+    ).catch((error: unknown) => {
+      if (!isMissingFile(error)) throw error;
+      return null;
+    });
+    if (!directory) return;
+    for await (const entry of directory) {
+      if (!entry.isFile() || !/^[0-9a-f-]{36}\.json$/u.test(entry.name)) continue;
+      const objectKey = `${input.objectKey}/${entry.name}`;
+      const location = { workspaceId: input.workspaceId, objectKey };
+      yield {
+        objectKey,
+        read: (): Promise<Buffer> => this.getObject(location),
+        retire: (): Promise<void> => this.deleteObject(location),
+      };
     }
   }
 

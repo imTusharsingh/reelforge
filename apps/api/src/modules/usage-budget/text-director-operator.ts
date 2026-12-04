@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { ConflictException } from "@nestjs/common";
 import { z } from "zod";
-import { json, type Database } from "../runs/runs.types.js";
+import { json, type Database, type Transaction } from "../runs/runs.types.js";
 import { lockTextAttempt, readTextAttempt } from "./text-attempt-store.js";
 import { directorReaderRecord } from "./text-director-intent.js";
 import { textSenderIdentity } from "./text-sender-identity.js";
@@ -27,6 +28,8 @@ const proofSchema = z.discriminatedUnion("source", [
 export async function recordDirectorReaderExit(db: Database, input: unknown): Promise<void> {
   const proof = proofSchema.parse(input);
   const { workspaceId, attemptId, collectionId, armNonce, dispatchKey } = proof;
+  // Zod constructs the strict proof in schema key order, including the reader.
+  const proofDigest = createHash("sha256").update(JSON.stringify(proof)).digest("hex");
   await db.$transaction(async (tx) => {
     const step = await lockTextAttempt(tx, workspaceId, attemptId);
     const state = await readTextAttempt(tx, step);
@@ -38,12 +41,13 @@ export async function recordDirectorReaderExit(db: Database, input: unknown): Pr
       throw new ConflictException(
         "Director exit proof does not match the original accepted attempt",
       );
+    if (await isProofReplay(tx, proof, step.runId, proofDigest)) return;
     const where = { workspaceId, attemptId, directorCollections: { has: collectionId } };
     const row = await tx.textRecoveryWork.findFirst({ where });
     if (!row) throw new ConflictException("Director collection is not awaiting exit proof");
     const records = z.record(z.string(), z.unknown()).parse(row.directorReaderIdentities);
     const record = directorReaderRecord.parse(records[collectionId] ?? {});
-    if (record.supervisedExit) return;
+    if (record.supervisedExit) throw new ConflictException("Exact supervisor proof is unavailable");
     if (proof.source === "supervisor-exit") {
       if (!record.authorizedAt || !isDeepStrictEqual(record.reader, proof.reader))
         throw new ConflictException("Exit proof does not match the authorized reader process");
@@ -61,7 +65,7 @@ export async function recordDirectorReaderExit(db: Database, input: unknown): Pr
       WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${attemptId}::uuid
         AND ${collectionId}::uuid = ANY(director_collections)
     `;
-    if (!changed) return; // Reconciled by the recovery worker during proof intake.
+    if (!changed) throw new ConflictException("Director collection is not awaiting exit proof");
     await tx.auditEvent.create({
       data: {
         workspaceId,
@@ -71,6 +75,7 @@ export async function recordDirectorReaderExit(db: Database, input: unknown): Pr
         outcome: "SUCCESS",
         targetIds: json({ attemptId, collectionId }),
         metadata: json({
+          proofDigest,
           source: proof.source,
           actor: proof.actor,
           reference: proof.reference,
@@ -79,4 +84,30 @@ export async function recordDirectorReaderExit(db: Database, input: unknown): Pr
       },
     });
   });
+}
+
+async function isProofReplay(
+  tx: Transaction,
+  { workspaceId, attemptId, collectionId }: z.infer<typeof proofSchema>,
+  runId: string,
+  proofDigest: string,
+): Promise<boolean> {
+  const audited = await tx.auditEvent.findFirst({
+    where: {
+      workspaceId,
+      correlationId: runId,
+      action: "director.reader.exit-verified",
+      targetIds: { equals: { attemptId, collectionId } },
+    },
+    select: { metadata: true },
+  });
+  if (audited) {
+    if (
+      z.object({ proofDigest: z.string() }).safeParse(audited.metadata).data?.proofDigest ===
+      proofDigest
+    )
+      return true;
+    throw new ConflictException("Exit proof does not match the recorded proof");
+  }
+  return false;
 }

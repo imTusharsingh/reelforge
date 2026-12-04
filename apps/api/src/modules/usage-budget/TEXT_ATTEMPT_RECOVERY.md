@@ -90,10 +90,43 @@ node apps/api/dist/modules/usage-budget/text-attempt-ops.cli.js retire-director 
   --proof /approved/director-reader-exit.json --apply
 ```
 
-The command records exit evidence; the recovery worker checks storage and
-retires the token. This does not confirm provider spend or release the hold
+The command records exit evidence (including a digest for exact replay); settlement
+is a separate recovery worker step. An older audit lacking the digest cannot
+prove an identical retry; its applied exit evidence is not removed. This does not confirm provider spend or release the hold
 without separate matching outcome evidence. Do not attach expiry rules to
 director fences or pending and quarantined copies.
+
+Before writing an output, the reader persists a separate immutable `started`
+control record. A reader that finishes without output retries an independent
+`unwritten` acknowledgment if database finalization fails. If neither store
+can establish completion, the authorization stays held and an operator needs
+verified supervisor evidence. An exited reader with a possibly in-flight write
+keeps a bounded recovery probe. Once the provider's terminal result is verified,
+owner confirmation can book the existing attempt without discarding that probe.
+Any later matching output corrects the same posting; it does not resubmit work.
+
+## Inventory applied preview director copies
+
+Earlier preview writers could save an output, fold it, and remove the reader
+token without scheduling storage cleanup. After draining preview writers, run
+the operator CLI for each affected workspace with the app's database and
+storage configuration:
+
+```sh
+node apps/api/dist/modules/usage-budget/text-attempt-ops.cli.js inventory-director-copies --workspace <workspace-uuid>
+node apps/api/dist/modules/usage-budget/text-attempt-ops.cli.js inventory-director-copies --workspace <workspace-uuid> --apply
+```
+
+Without `--apply`, it reports matches without changing storage. Pass the
+returned `next` UUID as `--after` until it returns null; replay the current
+page after interruption. Each page handles at most 50 director attempts.
+Only copies exactly matching projected evidence for the workspace, attempt
+and arm are eligible. Tracked, unmatched or quarantined copies stay in place.
+Local matches are deleted; S3 versions are verified and tagged individually
+for the applied-copy lifecycle. The S3 operator role requires scoped
+`s3:ListBucketVersions`, `s3:GetObjectVersion` and
+`s3:PutObjectVersionTagging` (plus unversioned get/tag permissions when
+needed). Run only against the intended workspace and storage root.
 
 ## Import a matched Google receipt
 

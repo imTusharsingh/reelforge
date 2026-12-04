@@ -61,7 +61,7 @@ export class MediaBindings {
         (await this.ports.forAdmittedStep(context, step)).image,
       );
     planning.recoverTextJournal = async (context, archived): Promise<void> => {
-      await recoverTextEvidence(this.access, context);
+      await recoverTextEvidence(this.access, context, archived);
       if (!archived) await recoverDirectorBackground(this.access, this.ports, context);
     };
     planning.admitNarration = (context, run, brief): Promise<void> =>

@@ -180,7 +180,7 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
     } finally {
       journal.mockRestore();
     }
-    expect(write).toHaveBeenCalledOnce();
+    expect(write.mock.calls.filter(([, key]) => key.includes("/collections/"))).toHaveLength(1);
     expect((await work())?.directorCollections).toHaveLength(1);
     const ledger = (): ReturnType<typeof t.db.textAttemptProjection.findFirstOrThrow> =>
       t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: step.id } });

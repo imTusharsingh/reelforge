@@ -1,5 +1,5 @@
 import type { RenderClaimScope } from "../../render-task/run-render-claim.js";
-import { readStagedRender } from "../../render-task/render-task-result.js";
+import { verifyStagedRender } from "../../render-task/render-task-result.js";
 import { readRenderCompletion } from "../../render-task/stored-render-task.js";
 import { refreshAssemblyManifests } from "../composition/assembly-manifest-refresh.js";
 import {
@@ -42,7 +42,7 @@ export class RunsArtifacts {
   public async hasVerifiedRenderCompletion(scope: RenderClaimScope): Promise<boolean> {
     const completion = await readRenderCompletion(this.storage, scope);
     if (!completion) return false;
-    await readStagedRender(this.storage, scope, completion);
+    await verifyStagedRender(this.storage, scope, completion);
     return true;
   }
   public async put(

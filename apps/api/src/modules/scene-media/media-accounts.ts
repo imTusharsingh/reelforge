@@ -1,6 +1,6 @@
 import { audioOwnerHold } from "../runs/run-audio.js";
 import { authorizesScriptRepair } from "../script/script-repair.js";
-import { pendingTextReask } from "../usage-budget/text-reask.js";
+import { abandonedMediaAttempt, pendingTextReask } from "../usage-budget/text-reask.js";
 import { claimMediaIntent, prepareMediaIntent } from "./media-intent.js";
 import {
   dispatchPaidText,
@@ -142,10 +142,7 @@ export class MediaAccounts {
       throw new ConflictException(`RECONCILE_REQUIRED: media intent already claimed (${step.id})`);
   }
   public abandoned(step: Step): boolean {
-    return (
-      step.state === "CANCELLED" &&
-      ["OPERATOR_ABANDONED", "NOT_DISPATCHED"].includes(String(this.record(step.output).closedBy))
-    );
+    return abandonedMediaAttempt(step);
   }
   public async dispatch<T>(
     context: Context,

@@ -31,6 +31,8 @@ export function applyDirectorObservation(
       (state.directorEnded && state.directorEnded !== "unavailable"))
   )
     return;
-  merge(state, result);
+  // A no-output poll's counts remain in raw evidence, not asserted as completed usage.
+  // A late matched result can then supply final counts without replacing billed evidence.
+  merge(state, accepted.parse(result));
   state.directorEnded = result.providerStatus;
 }

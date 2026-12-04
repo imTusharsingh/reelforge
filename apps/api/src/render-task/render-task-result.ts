@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import { AlignedWordSchema } from "@reelforge/contracts";
 import { z } from "zod";
 import { sha256Hex } from "../modules/asset/storage/checksum.js";
-import type { StoragePort } from "../modules/asset/storage/storage.port.js";
+import type { StoragePort, StorageReader } from "../modules/asset/storage/storage.port.js";
 import type { MediaRenderer } from "../modules/composition/media-render.js";
 
 export const maxRenderReceiptBytes = 1024 * 1024;
+const verifyChunkBytes = 8 * 1024 * 1024;
 
 const checksum = z.string().regex(/^[a-f0-9]{64}$/u);
 const pointer = z.strictObject({
@@ -66,25 +68,7 @@ export async function readStagedRender(
   expected: Scope,
   untrustedReceipt: unknown,
 ): Promise<MediaResult> {
-  const receipt = pointer
-    .extend({
-      byteSize: z
-        .int()
-        .positive()
-        .max(1024 * 1024),
-    })
-    .safeParse(untrustedReceipt);
-  if (!receipt.success) throw new InvalidRenderOutput("Invalid staged render receipt");
-  const bytes = await readPinned(storage, expected, receipt.data);
-  const result = parseRenderJson(renderResultSchema, bytes);
-  if (
-    result.workspaceId !== expected.workspaceId ||
-    result.runId !== expected.runId ||
-    result.attemptId !== expected.attemptId ||
-    result.inputChecksumSha256 !== expected.inputChecksumSha256
-  )
-    throw new InvalidRenderOutput("Render result does not belong to the current task");
-
+  const result = await readRenderManifest(storage, expected, untrustedReceipt);
   const [video, cover] = await Promise.all([
     readPinned(storage, expected, result.video),
     readPinned(storage, expected, result.cover),
@@ -99,12 +83,83 @@ export async function readStagedRender(
   };
 }
 
+/** Owner verification never materializes the video or cover in the API process. */
+export async function verifyStagedRender(
+  storage: Reader,
+  expected: Scope,
+  untrustedReceipt: unknown,
+): Promise<void> {
+  const { video, cover } = await readRenderManifest(storage, expected, untrustedReceipt);
+  await verifyPinnedInChunks(storage, expected, video);
+  await verifyPinnedInChunks(storage, expected, cover);
+}
+
+async function readRenderManifest(
+  storage: Reader,
+  expected: Scope,
+  untrustedReceipt: unknown,
+): Promise<z.infer<typeof renderResultSchema>> {
+  const receipt = pointer
+    .extend({
+      byteSize: z.int().positive().max(maxRenderReceiptBytes),
+    })
+    .safeParse(untrustedReceipt);
+  if (!receipt.success) throw new InvalidRenderOutput("Invalid staged render receipt");
+  const bytes = await readPinned(storage, expected, receipt.data);
+  const result = parseRenderJson(renderResultSchema, bytes);
+  if (
+    result.workspaceId !== expected.workspaceId ||
+    result.runId !== expected.runId ||
+    result.attemptId !== expected.attemptId ||
+    result.inputChecksumSha256 !== expected.inputChecksumSha256
+  )
+    throw new InvalidRenderOutput("Render result does not belong to the current task");
+
+  return result;
+}
+
 async function readPinned(
   storage: Reader,
-  { workspaceId, runId, attemptId }: Scope,
+  expected: Scope,
   receipt: z.infer<typeof pointer>,
 ): Promise<Buffer> {
-  const { objectKey, checksumSha256, byteSize } = receipt;
+  return withPinnedReader(storage, expected, receipt, async (reader) => {
+    const bytes = await reader.read(0, receipt.byteSize);
+    assertChecksum(sha256Hex(bytes), receipt.checksumSha256);
+    if (bytes.byteLength !== receipt.byteSize)
+      throw new InvalidRenderOutput("Staged render size mismatch");
+    return bytes;
+  });
+}
+
+async function verifyPinnedInChunks(
+  storage: Reader,
+  expected: Scope,
+  receipt: z.infer<typeof pointer>,
+): Promise<void> {
+  await withPinnedReader(storage, expected, receipt, async (reader) => {
+    const hash = createHash("sha256");
+    for (let offset = 0; offset < receipt.byteSize; offset += verifyChunkBytes) {
+      const length = Math.min(verifyChunkBytes, receipt.byteSize - offset);
+      const bytes = await reader.read(offset, length);
+      // An interrupted storage read alone is not proof that immutable media is corrupt.
+      if (bytes.byteLength !== length) throw new Error("Incomplete staged render read");
+      hash.update(bytes);
+    }
+    assertChecksum(hash.digest("hex"), receipt.checksumSha256);
+  });
+}
+
+function assertChecksum(actual: string, expected: string): void {
+  if (actual !== expected) throw new InvalidRenderOutput("Staged render checksum mismatch");
+}
+
+async function withPinnedReader<T>(
+  storage: Reader,
+  { workspaceId, runId, attemptId }: Scope,
+  { objectKey, checksumSha256, byteSize }: z.infer<typeof pointer>,
+  read: (reader: StorageReader) => Promise<T>,
+): Promise<T> {
   if (objectKey !== stagingKey(runId, attemptId, checksumSha256))
     throw new InvalidRenderOutput("Invalid staged render object key");
   const open = storage.openObject;
@@ -112,10 +167,7 @@ async function readPinned(
   const reader = await open.call(storage, { workspaceId, objectKey });
   try {
     if (reader.byteSize !== byteSize) throw new InvalidRenderOutput("Staged render size mismatch");
-    const bytes = await reader.read(0, byteSize);
-    if (bytes.byteLength !== byteSize || sha256Hex(bytes) !== checksumSha256)
-      throw new InvalidRenderOutput("Staged render checksum mismatch");
-    return bytes;
+    return await read(reader);
   } finally {
     await reader.close();
   }

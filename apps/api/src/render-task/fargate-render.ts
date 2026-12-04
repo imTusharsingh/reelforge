@@ -117,8 +117,7 @@ export class FargateRenderTransport {
       }),
       { abortSignal: AbortSignal.timeout(8000) },
     );
-    if (result.nextToken && !result.taskArns?.length)
-      throw new Error("ECS task discovery is incomplete");
+    if (result.nextToken) throw new Error("ECS task discovery is incomplete");
     return (result.taskArns ?? []).map((arn) => clusterTask(config.cluster, arn));
   }
 

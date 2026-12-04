@@ -234,3 +234,19 @@ async function serve(
   });
   response.end(request.method === "HEAD" ? undefined : object.body);
 }
+
+it("rejects an ignored range before buffering a whole artifact", async () => {
+  const transformToByteArray = vi.fn().mockResolvedValue(body);
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce({ ETag: '"fixture"', ContentLength: 128 * 1024 * 1024 })
+    .mockResolvedValueOnce({ Body: { transformToByteArray }, ContentLength: 128 * 1024 * 1024 });
+  const storage = new S3StorageAdapter({ send: send as S3Client["send"] }, "private");
+  const reader = await storage.openObject(location);
+  try {
+    await expect(reader.read(0, 8 * 1024 * 1024)).rejects.toThrow("inconsistent object range");
+    expect(transformToByteArray).not.toHaveBeenCalled();
+  } finally {
+    await reader.close();
+  }
+});

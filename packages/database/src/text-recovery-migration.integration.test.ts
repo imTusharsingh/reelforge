@@ -91,3 +91,78 @@ async function populatedPreview(connection: Pick<PgPool, "query">): Promise<stri
   ]);
   return attempt;
 }
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "reindexes an applied preview preparation without changing its sender revision",
+  async () => {
+    const adapter = await new PrismaPg({ connectionString: process.env.DATABASE_URL }).connect();
+    const pool = adapter.underlyingDriver();
+    const connection = await pool.connect();
+    const schema = `text_prepared_${randomUUID().replaceAll("-", "")}`;
+    try {
+      await connection.query(`
+        CREATE SCHEMA ${schema}; SET search_path TO ${schema};
+        CREATE TABLE video_runs (id uuid PRIMARY KEY, revision int);
+        CREATE TABLE video_run_steps (workspace_id uuid, id uuid, state text, key text, run_id uuid);
+        CREATE TABLE text_attempt_evidence (workspace_id uuid, attempt_id uuid, kind text);
+        CREATE TABLE text_attempt_projections (workspace_id uuid, attempt_id uuid, applied_sequence int);
+        CREATE TABLE text_recovery_work (workspace_id uuid, attempt_id uuid, has_spool boolean DEFAULT false,
+          PRIMARY KEY (workspace_id, attempt_id));
+      `);
+      const run = randomUUID();
+      await connection.query("INSERT INTO video_runs VALUES ($1, 7)", [run]);
+      const prepared = randomUUID();
+      const armed = randomUUID();
+      const existing = randomUUID();
+      const finished = randomUUID();
+      await connection.query(
+        `
+        INSERT INTO video_run_steps VALUES
+          ($1, $2, 'RUNNING', 'media:text:director', $6),
+          ($1, $3, 'RUNNING', 'media:text:director', $6),
+          ($1, $4, 'RUNNING', 'media:text:director', $6),
+          ($1, $5, 'CANCELLED', 'media:text:director', $6)
+      `,
+        [workspace, prepared, armed, existing, finished, run],
+      );
+      await connection.query(
+        `
+        INSERT INTO text_attempt_evidence VALUES
+          ($1, $2, 'PREPARED'), ($1, $3, 'PREPARED'), ($1, $3, 'ARMED'),
+          ($1, $4, 'PREPARED'), ($1, $5, 'PREPARED'), ($1, $5, 'NOT_DISPATCHED')
+      `,
+        [workspace, prepared, armed, existing, finished],
+      );
+      await connection.query("INSERT INTO text_recovery_work VALUES ($1, $2, true)", [
+        workspace,
+        existing,
+      ]);
+      await connection.query("INSERT INTO text_attempt_projections VALUES ($1, $2, 1)", [
+        workspace,
+        prepared,
+      ]);
+      const migration = await sql("20261204090000_backfill_unarmed_text_preparations");
+      await connection.query(migration);
+      await connection.query(migration);
+      expect(
+        (await connection.query("SELECT attempt_id, has_spool FROM text_recovery_work")).rows,
+      ).toEqual(
+        expect.arrayContaining([
+          { attempt_id: prepared, has_spool: false },
+          { attempt_id: existing, has_spool: true },
+        ]),
+      );
+      expect((await connection.query("SELECT attempt_id FROM text_recovery_work")).rowCount).toBe(
+        2,
+      );
+      expect(
+        (await connection.query("SELECT revision FROM video_runs WHERE id = $1", [run])).rows,
+      ).toEqual([{ revision: 7 }]);
+    } finally {
+      await connection.query("ROLLBACK");
+      await connection.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      connection.release();
+      await adapter.dispose();
+    }
+  },
+);

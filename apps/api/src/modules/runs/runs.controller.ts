@@ -137,17 +137,23 @@ export class RunsController {
       .strictObject({
         reuseSavedNarration: z.literal(true).optional(),
         checkOriginalRender: z.literal(true).optional(),
+        retireOriginalRender: z.literal(true).optional(),
+        replaceStoppedRender: z.uuid().optional(),
       })
-      .refine((value) => !(value.reuseSavedNarration && value.checkOriginalRender), {
-        message: "Choose one recovery action",
-      })
+      .refine(
+        (value) => Object.values(value).filter((action) => action !== undefined).length <= 1,
+        {
+          message: "Choose one recovery action",
+        },
+      )
       .safeParse(body ?? {});
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const { reuseSavedNarration, ...renderAction } = parsed.data;
     await this.control.resume(
       await this.context(request, workspaceId),
       this.id(id),
-      parsed.data.reuseSavedNarration,
-      parsed.data.checkOriginalRender,
+      reuseSavedNarration,
+      renderAction,
     );
   }
   @Post(":id/cancel")
