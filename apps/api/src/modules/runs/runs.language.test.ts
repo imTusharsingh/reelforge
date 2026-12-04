@@ -14,6 +14,7 @@ function fixture(language: string): {
   runs: RunsService;
   context: Context;
   id: string;
+  document: ReturnType<typeof defaultBrief>;
   findFirst: Mock;
   count: Mock;
   transaction: Mock;
@@ -50,7 +51,7 @@ function fixture(language: string): {
     { requireGenerationKey, pinGenerationKeys: vi.fn() },
   );
   const context: Context = { workspaceId, userId: randomUUID(), role: "OWNER" };
-  return { runs, context, id, findFirst, count, transaction, requireGenerationKey };
+  return { runs, context, id, document, findFirst, count, transaction, requireGenerationKey };
 }
 
 beforeEach(() => {
@@ -68,14 +69,31 @@ it("rejects an unsupported narration before opening a new run transaction", asyn
   expect(transaction).not.toHaveBeenCalled();
 });
 
-it("keeps idempotent replay usable even when a pinned voice is no longer available", async () => {
-  const { runs, context, id, findFirst, transaction, requireGenerationKey } = fixture("Spanish");
-  const existing = { id: "existing-run", channelBriefId: id };
-  findFirst.mockResolvedValueOnce(existing);
-  await expect(runs.create(context, id, "existing")).resolves.toBe(existing);
-  expect(requireGenerationKey).not.toHaveBeenCalled();
-  expect(transaction).not.toHaveBeenCalled();
-});
+it.each([undefined, 450])(
+  "keeps idempotent replay usable when a pinned voice is unavailable (approved cap: %s)",
+  async (approvedMaxMinor) => {
+    const { runs, context, id, document, findFirst, count, transaction, requireGenerationKey } =
+      fixture("Spanish");
+    const existing = {
+      id: "existing-run",
+      channelBriefId: id,
+      inputSnapshot: {
+        brief: document,
+        actorId: context.userId,
+        ...(approvedMaxMinor !== undefined && { approvedMaxMinor }),
+      },
+    };
+    findFirst.mockResolvedValue(existing);
+    await expect(runs.create(context, id, "existing", approvedMaxMinor)).resolves.toBe(existing);
+    const differentCap = approvedMaxMinor === undefined ? 450 : undefined;
+    await expect(runs.create(context, id, "existing", differentCap)).rejects.toThrow(
+      "Idempotency key reused with different input",
+    );
+    expect(count).not.toHaveBeenCalled();
+    expect(requireGenerationKey).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+  },
+);
 
 it("lets Italian reach ordinary run creation when its local voice is available", async () => {
   const { runs, context, id, transaction } = fixture("Italian");
