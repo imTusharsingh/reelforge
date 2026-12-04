@@ -20,6 +20,11 @@ type DirectorFixture = {
   native: ReturnType<typeof fakeMediaPorts>;
   post: ReturnType<typeof vi.fn>;
   read: ReturnType<typeof vi.fn>;
+  readResult: <T>(
+    providerJobId: string,
+    dispatchKey: string,
+    parse: (value: unknown) => T,
+  ) => Promise<BackgroundTextResult<T>>;
   step: () => Promise<import("../runs/runs.types.js").Step>;
   finish: () => void;
 };
@@ -58,24 +63,23 @@ function nativeFor(t: Tenant, loseId = false): DirectorFixture {
     return googleId;
   });
   let done = false;
-  const read = vi.fn(
-    async <T>(
-      providerJobId: string,
-      dispatchKey: string,
-      parse: (value: unknown) => T,
-    ): Promise<BackgroundTextResult<T>> =>
-      done
-        ? {
-            status: "completed",
-            result: {
-              providerJobId,
-              dispatchKey,
-              output: parse(shots),
-              usage: { output_tokens: 15 },
-            },
-          }
-        : { status: "pending" },
-  );
+  const readResult: DirectorFixture["readResult"] = async <T>(
+    providerJobId: string,
+    dispatchKey: string,
+    parse: (value: unknown) => T,
+  ): Promise<BackgroundTextResult<T>> =>
+    done
+      ? {
+          status: "completed",
+          result: {
+            providerJobId,
+            dispatchKey,
+            output: parse(shots),
+            usage: { output_tokens: 15 },
+          },
+        }
+      : { status: "pending" };
+  const read = vi.fn(readResult);
   Object.assign(native.text, { submitPaidBackground: post, readBackground: read });
   const step = (): ReturnType<DirectorFixture["step"]> =>
     t.db.videoRunStep.findFirstOrThrow({ where: { runId: t.run.id, key } });
@@ -83,6 +87,7 @@ function nativeFor(t: Tenant, loseId = false): DirectorFixture {
     native,
     post,
     read,
+    readResult,
     step,
     finish: (): void => {
       done = true;
@@ -255,12 +260,11 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
 
     provider.finish();
     const write = vi.spyOn(t.artifacts, "writeTextSpool");
-    const read = provider.read.getMockImplementation()!;
     const transact = t.db.$transaction.bind(t.db);
     const probe = async (stage: "ingest" | "fold"): Promise<void> => {
       const transaction = vi.spyOn(t.db, "$transaction");
-      provider.read.mockImplementationOnce(async (...args) => {
-        const result = await read(...args);
+      provider.read.mockImplementationOnce(async (providerJobId, dispatchKey, parse) => {
+        const result = await provider.readResult(providerJobId, dispatchKey, parse);
         if (stage === "fold") transaction.mockImplementationOnce(transact);
         transaction.mockRejectedValueOnce(
           new Error(stage === "ingest" ? "database unavailable" : "fold interrupted"),
