@@ -45,9 +45,13 @@ export function pauseLabel(reason: string): string {
           "Final provider charges exceed the budget for delivering this Short.",
         ASSEMBLY_ARTIFACT_TOO_LARGE: "The video exceeds the 128 MiB delivery limit.",
         ASSEMBLY_SHOT_RECEIPT_MISSING: "A shot is missing its playable video receipt.",
+        ASSEMBLY_MANIFEST_INVALID:
+          "The saved assembly manifest is missing or invalid. The existing shots and their charges are preserved.",
         ASSEMBLY_INPUTS_MISSING: "The saved plan or narrator is missing.",
         RENDER_RECONCILIATION_REQUIRED:
           "ReelFurnace couldn’t confirm the original cloud render. Check the ECS task and its permissions. An owner can check for the original result without starting another render.",
+        RENDER_SHUTDOWN_CONFIRMED:
+          "The original render has stopped. A workspace owner can resume rendering.",
         LOCAL_RENDER_FAILED: "Local rendering failed. Check the input media and local tools.",
         LOCAL_RENDER_RETRIES_EXHAUSTED: "Local rendering stopped after two retries.",
         CAPTIONS_UNREADABLE: "The rendered captions aren’t readable. Try shorter narration.",
@@ -125,6 +129,7 @@ export function dollars(minor: number): string {
 export function runStateLabel(run: RunSummary): string {
   if (run.pauseReason === "PUBLISH_DRY_RUN") return "Dry run";
   if (run.pauseReason === "RENDER_RECONCILIATION_REQUIRED") return "Awaiting reconciliation";
+  if (run.pauseReason === "RENDER_SHUTDOWN_CONFIRMED") return "Render paused";
   if (run.pauseReason === "PUBLISHING_PACKAGE_INVALID") return "Publishing blocked";
   return run.state === "SCHEDULED" && run.publishingSlotReserved === false
     ? "Approved · awaiting slot"

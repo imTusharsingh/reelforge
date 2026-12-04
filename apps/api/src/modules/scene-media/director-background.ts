@@ -8,10 +8,8 @@ import {
 import { directorShotSchema } from "../script/director-shots.js";
 import { submissionHold } from "../runs/run-outcomes.js";
 import { json, type Context, type Step } from "../runs/runs.types.js";
-import {
-  withDirectorCollection,
-  type TextObservation,
-} from "../usage-budget/text-attempt-delivery.js";
+import type { TextObservation } from "../usage-budget/text-attempt-delivery.js";
+import { withDirectorCollection } from "../usage-budget/text-director-collection.js";
 import {
   completedObservation,
   textFailureObservation,

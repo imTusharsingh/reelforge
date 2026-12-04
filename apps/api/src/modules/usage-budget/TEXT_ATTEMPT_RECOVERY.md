@@ -65,6 +65,36 @@ recorded process identity cannot be matched by this command. For legacy arms
 only, use the separately documented cutover import with a verified global
 drain; a drain alone is not provider evidence.
 
+## Retire an interrupted director reader
+
+A director GET uses the already accepted Google ID. It does not create or retry
+the paid interaction. Recovery first checks the copy for that reader's exact
+collection token. It does not assume an absent copy means the reader died. If
+local process identity proves the reader exited, recovery conditionally seals
+the slot or imports the result if the result reached storage first.
+
+After a cross-host crash, a DBA can record independently verified terminal
+supervisor evidence when local procfs cannot prove exit. Match
+`workspaceId`, `attemptId`, `dispatchKey`, `armNonce` and `collectionId`
+to the original attempt and match the exact `reader` identity from
+`text_recovery_work.director_reader_identities`. Include `actor`, immutable
+`reference`, and `observedAt` (ISO timestamp after authorization), with
+`source: "supervisor-exit"`. Verify the supervisor's immutable execution
+identity and terminal record before using this command. For a preview token
+without a recorded reader, use `source: "drained-preview"` only after
+verifying complete exit of all readers from that preview revision. A lease
+timeout, a missing object, or deployment rotation alone is not proof.
+
+```sh
+node apps/api/dist/modules/usage-budget/text-attempt-ops.cli.js retire-director \
+  --proof /approved/director-reader-exit.json --apply
+```
+
+The command records exit evidence; the recovery worker checks storage and
+retires the token. This does not confirm provider spend or release the hold
+without separate matching outcome evidence. Do not attach expiry rules to
+director fences or pending and quarantined copies.
+
 ## Import a matched Google receipt
 
 After sender retirement, use a trusted Google project audit record or an

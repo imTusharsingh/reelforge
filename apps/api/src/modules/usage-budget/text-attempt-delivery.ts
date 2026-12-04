@@ -14,13 +14,8 @@ import {
 } from "./text-attempt-store.js";
 import { foldTextAttempt } from "./text-attempt-fold.js";
 import { maybeCompleteTextCancellation } from "./text-attempt-cancel.js";
-import {
-  authorizeDirectorCollection,
-  finishDirectorCollection,
-  startDirectorCollection,
-} from "./text-director-intent.js";
-
-const observationSchema = z.object({
+import { requireLiveDirectorWriter } from "./text-director-intent.js";
+export const observationSchema = z.object({
   kind: z.enum([
     "NOT_DISPATCHED",
     "SENT_EVIDENCE",
@@ -45,7 +40,7 @@ export async function deliverTextObservation(
   observation: TextObservation,
 ): Promise<boolean> {
   try {
-    await ingest(access, context, step, nonce, observation);
+    await ingestTextObservation(access, context, step, nonce, observation);
   } catch (error) {
     if (invalidObservation(error) || error instanceof NotFoundException) throw error;
     await spoolTextObservation(access, context, step, nonce, observation);
@@ -54,94 +49,6 @@ export async function deliverTextObservation(
   await applyTextObservation(access, context, step).catch(() => undefined);
   return true;
 }
-
-type DirectorObserver = (event: TextObservation) => Promise<boolean>;
-
-export async function withDirectorCollection<T>(
-  access: MediaAccess,
-  context: Context,
-  step: Step,
-  nonce: string,
-  collect: (observe: DirectorObserver, authorizeRead: () => Promise<void>) => Promise<T>,
-): Promise<T> {
-  const db = access.runs.store.db;
-  const collectionId = await startDirectorCollection(db, context, step, nonce);
-  let needsRecovery = false;
-  let canSpool = false;
-  const authorize = async (): Promise<void> => {
-    await authorizeDirectorCollection(db, context, step, nonce, collectionId);
-    canSpool = true;
-  };
-  try {
-    return await collect(async (event) => {
-      if (!canSpool && event.kind !== "DIRECTOR_UNREADABLE")
-        throw new Error("Director read was not authorized");
-      needsRecovery = true;
-      const key = directorSpoolKey(step.id, nonce, collectionId);
-      // Store a complete copy before risking an interrupted database ingest.
-      // This key belongs to a committed intent, not an after-write wake.
-      const backedUp =
-        event.kind !== "DIRECTOR_UNREADABLE" &&
-        (await access.artifacts
-          .writeTextSpool(context, key, Buffer.from(JSON.stringify(event)))
-          .then(
-            () => true,
-            () => false,
-          ));
-      try {
-        await ingest(access, context, step, nonce, event);
-      } catch (error) {
-        if (invalidObservation(error) || error instanceof NotFoundException) {
-          needsRecovery = false;
-          if (backedUp)
-            await access.artifacts.quarantineTextSpool(
-              context,
-              key,
-              Buffer.from(JSON.stringify(event)),
-            );
-          throw error;
-        }
-        if (backedUp) return false;
-        // No output is at risk on an unreadable result; the accepted ID remains held.
-        if (event.kind === "DIRECTOR_UNREADABLE") needsRecovery = false;
-        throw error;
-      }
-      needsRecovery = false;
-      await applyTextObservation(access, context, step).catch(() => undefined);
-      return true;
-    }, authorize);
-  } finally {
-    if (!needsRecovery)
-      await finishDirectorCollection(db, context, step, collectionId).catch((error: unknown) =>
-        reportSweepFailure(step.id, error),
-      );
-  }
-}
-
-export async function recoverDirectorCollectionSpool(
-  access: MediaAccess,
-  context: Context,
-  step: Step,
-  state: TextAttemptState,
-  collections: readonly string[],
-): Promise<boolean> {
-  if (!collections.length || !state.armNonce) return false;
-  let pending = false;
-  for (const collectionId of collections) {
-    const key = directorSpoolKey(step.id, state.armNonce, collectionId);
-    if (
-      state.phase === "SUCCEEDED" ||
-      (await importSpoolObject(access, context, step, state.armNonce, key, directorSpoolKinds))
-    ) {
-      await finishDirectorCollection(access.runs.store.db, context, step, collectionId);
-    } else pending = true;
-  }
-  return pending;
-}
-
-const directorSpoolKinds = ["SUCCEEDED", "DIRECTOR_ENDED"] as const;
-const directorSpoolKey = (stepId: string, nonce: string, collectionId: string): string =>
-  `runs/text-evidence/${stepId}/${nonce}/collections/${collectionId}.json`;
 
 export function spoolTextObservation(
   access: MediaAccess,
@@ -158,12 +65,13 @@ export function spoolTextObservation(
   );
 }
 
-async function ingest(
+export async function ingestTextObservation(
   access: MediaAccess,
   context: Context,
   step: Step,
   nonce: string,
   { kind, data }: TextObservation,
+  directorCollectionId?: string,
 ): Promise<void> {
   await access.runs.store.db.$transaction(async (tx) => {
     const current = await lockTextAttempt(tx, context.workspaceId, step.id);
@@ -173,6 +81,8 @@ async function ingest(
     if (kind === "NOT_DISPATCHED") return appendSurrender(tx, current, state, nonce, data);
     if (state?.armNonce !== nonce)
       throw new ConflictException("Text observation does not match its arm");
+    if (directorCollectionId)
+      await requireLiveDirectorWriter(tx, context, step, directorCollectionId);
     if (
       kind === "DIRECTOR_ACCEPTED" ||
       kind === "DIRECTOR_ENDED" ||
@@ -292,7 +202,7 @@ async function importSpoolObject(
     const observation = observationSchema.parse(JSON.parse(bytes.toString("utf8")));
     if (!expected.includes(observation.kind))
       throw new ConflictException("Text spool has a mismatched kind");
-    await ingest(access, context, step, nonce, observation);
+    await ingestTextObservation(access, context, step, nonce, observation);
   } catch (error) {
     if (error instanceof SyntaxError) {
       // An incomplete file still vetoes owner settlement.
@@ -359,7 +269,7 @@ export async function hasPendingTextOutcome(
   return false;
 }
 
-function invalidObservation(error: unknown): boolean {
+export function invalidObservation(error: unknown): boolean {
   return (
     error instanceof ConflictException ||
     error instanceof z.ZodError ||

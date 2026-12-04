@@ -61,13 +61,15 @@ export async function fargateAssembly({
   const ready = await readRenderCompletion(storage, reference).catch(async (error: unknown) => {
     // An unavailable storage service must not keep waking a task already parked by the reaper.
     const cleanup = await expiredRenderJournal(store, scope);
-    if (cleanup?.reconciliationBlockedAt) return parkFargateRender(store, context, scope);
+    if (cleanup?.reconciliationBlockedAt || cleanup?.cleanupBlockedAt)
+      return parkFargateRender(store, context, scope);
     throw error;
   });
   if (ready) return ready;
   const expiring = await expiredRenderJournal(store, scope);
   if (expiring) {
-    if (expiring.reconciliationBlockedAt) return parkFargateRender(store, context, scope);
+    if (expiring.reconciliationBlockedAt || expiring.cleanupBlockedAt)
+      return parkFargateRender(store, context, scope);
     if (!expiring.reapedAt) {
       if (expiredReconciliation(expiring.reapAfter.getTime()))
         return parkFargateRender(store, context, scope);
@@ -88,11 +90,17 @@ function expiredRenderJournal(
 ): Promise<{
   reapedAt: Date | null;
   reconciliationBlockedAt: Date | null;
+  cleanupBlockedAt: Date | null;
   reapAfter: Date;
 } | null> {
   return store.db.runRenderTask.findFirst({
     where: { ...renderTaskIdentity(scope), adoptAfterExpiry: true, stopRequestedAt: { not: null } },
-    select: { reapedAt: true, reconciliationBlockedAt: true, reapAfter: true },
+    select: {
+      reapedAt: true,
+      reconciliationBlockedAt: true,
+      cleanupBlockedAt: true,
+      reapAfter: true,
+    },
   });
 }
 
@@ -100,7 +108,7 @@ async function inspectRender(
   { store, storage, scope, context, task }: Request,
   reference: ReturnType<typeof taskReference.parse>,
 ): Promise<StoragePutResult> {
-  const dispatch = await admitFargateRender(store, context, scope, fargateSettings());
+  const dispatch = await admitFargateRender(store, context, scope, fargateSettings);
   // Expiry ends permission to launch, not permission to adopt an existing task.
   // Without an ARN, let the reaper resolve a possibly accepted launch before failing.
   const reapAfter = Date.parse(dispatch.admittedAt) + renderLaunchWindowMs;

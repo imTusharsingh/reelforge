@@ -2,6 +2,8 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectVersionsCommand,
+  PutObjectTaggingCommand,
   PutObjectCommand,
   S3ServiceException,
   type S3Client,
@@ -9,6 +11,7 @@ import {
 import { sha256Hex } from "./checksum.js";
 import { workspaceObjectKey } from "./storage-path.js";
 import {
+  StorageObjectAlreadyExistsError,
   StorageObjectNotFoundError,
   type StoragePort,
   type StoragePutInput,
@@ -40,15 +43,26 @@ export class S3StorageAdapter implements StoragePort {
       : input.objectKey.startsWith("render-staging/")
         ? "render-staging"
         : undefined;
-    await this.client.send(
-      new PutObjectCommand({
-        ...this.location(input),
-        Body: input.body,
-        ...(this.tagRetention && retention && { Tagging: `rf-retention=${retention}` }),
-        ContentType: input.contentType,
-        ...(this.signer && { ChecksumSHA256: sha256Base64(checksumSha256) }),
-      }),
-    );
+    await this.client
+      .send(
+        new PutObjectCommand({
+          ...this.location(input),
+          Body: input.body,
+          ...(input.ifAbsent && { IfNoneMatch: "*" }),
+          ...(this.tagRetention && retention && { Tagging: `rf-retention=${retention}` }),
+          ContentType: input.contentType,
+          ...(this.signer && { ChecksumSHA256: sha256Base64(checksumSha256) }),
+        }),
+      )
+      .catch((error: unknown) => {
+        if (
+          input.ifAbsent &&
+          error instanceof S3ServiceException &&
+          error.$metadata.httpStatusCode === 412
+        )
+          throw new StorageObjectAlreadyExistsError();
+        throw error;
+      });
     return {
       objectKey: input.objectKey,
       byteSize: input.body.byteLength,
@@ -140,6 +154,47 @@ export class S3StorageAdapter implements StoragePort {
       },
       close: async () => undefined,
     };
+  }
+
+  public async retireDirectorCopy(input: ObjectLocation): Promise<void> {
+    const location = this.location(input);
+    let latest: { versionId: string | undefined } | undefined;
+    const tag = async (versionId: string | undefined): Promise<void> => {
+      await this.client.send(
+        new PutObjectTaggingCommand({
+          ...location,
+          VersionId: versionId,
+          Tagging: { TagSet: [{ Key: "rf-retention", Value: "director-applied" }] },
+        }),
+      );
+    };
+    let next: { KeyMarker?: string; VersionIdMarker?: string } = {};
+    for (;;) {
+      const versions = await this.client.send(
+        new ListObjectVersionsCommand({
+          Bucket: location.Bucket,
+          Prefix: location.Key,
+          ...next,
+        }),
+      );
+      for (const version of versions.Versions ?? []) {
+        if (version.Key !== location.Key) continue;
+        if (version.IsLatest) latest = { versionId: version.VersionId };
+        else await tag(version.VersionId);
+      }
+      if (!versions.IsTruncated || versions.NextKeyMarker !== location.Key) break;
+      if (
+        next.KeyMarker === versions.NextKeyMarker &&
+        next.VersionIdMarker === versions.NextVersionIdMarker
+      )
+        throw new Error("Director copy version listing did not advance");
+      next = {
+        KeyMarker: versions.NextKeyMarker,
+        ...(versions.NextVersionIdMarker && { VersionIdMarker: versions.NextVersionIdMarker }),
+      };
+    }
+    // Don't allow the current object to expire while older copies still need tagging.
+    if (latest) await tag(latest.versionId);
   }
 
   public async deleteObject(input: ObjectLocation): Promise<void> {

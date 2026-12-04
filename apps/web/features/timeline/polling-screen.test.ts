@@ -3,7 +3,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RunScreen } from "./run-screen";
-import { detail, runId, workspaceId } from "./timeline.fixture";
+import { detail, FakeEventSource, runId, workspaceId } from "./timeline.fixture";
 vi.mock("../../components/studio-workspace-context", () => ({
   useActiveWorkspace: (): { id: string; role: string } => ({ id: workspaceId, role: "OWNER" }),
 }));
@@ -24,6 +24,7 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  FakeEventSource.instances = [];
 });
 describe("serverless progress in the mounted run screen", () => {
   it("keeps quiet polling lightweight, renews playback links and stops after lost access", async () => {
@@ -66,5 +67,49 @@ describe("serverless progress in the mounted run screen", () => {
     expect(probes).toBe(beforeRevocation + 1);
     expect(details).toBe(initial + 2);
     expect(host.textContent).toContain("Live updates unavailable");
+  });
+});
+
+describe("render recovery in the mounted run screen", () => {
+  it("shows the original render check immediately when the named event arrives", async () => {
+    const data = detail();
+    data.run.state = "ASSEMBLING";
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(data));
+    vi.stubGlobal("fetch", fetcher);
+    await act(async () => root.render(createElement(RunScreen, { id: runId })));
+    expect(host.textContent).not.toContain("Check original render");
+
+    data.run.pauseReason = "RENDER_RECONCILIATION_REQUIRED";
+    await act(async () => FakeEventSource.instances[0]!.emit("render_reconciliation_required", 7));
+    expect(host.textContent).toContain("Awaiting reconciliation");
+    const button = (label: string): HTMLButtonElement | undefined =>
+      [...host.querySelectorAll("button")].find((item) => item.textContent === label);
+    const actionBody = (): unknown =>
+      fetcher.mock.calls.findLast(([url]) => String(url).includes(`/runs/${runId}/resume`))?.[1]
+        ?.body;
+    await act(async () => button("Check original render")!.click());
+    expect(actionBody()).toBe(JSON.stringify({ checkOriginalRender: true }));
+
+    data.run.pauseReason = "RENDER_SHUTDOWN_CONFIRMED";
+    await act(async () => FakeEventSource.instances[0]!.emit("render_shutdown_confirmed", 8));
+    expect(host.textContent).not.toContain("Check original render");
+    await act(async () => button("Resume rendering")!.click());
+    expect(actionBody()).toBe("{}");
+  });
+  it("explains an invalid saved assembly manifest in the run banner", async () => {
+    const data = detail();
+    data.run.state = "CRITIC";
+    data.run.pauseReason = "ASSEMBLY_MANIFEST_INVALID";
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(data)),
+    );
+    await act(async () => root.render(createElement(RunScreen, { id: runId })));
+    expect(host.querySelector(".rf-run-status-space")?.textContent).toContain(
+      "The saved assembly manifest is missing or invalid.",
+    );
+    expect(host.textContent).not.toContain("ASSEMBLY_MANIFEST_INVALID");
   });
 });

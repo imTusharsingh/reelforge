@@ -13,6 +13,7 @@ import { Storyboard } from "./storyboard";
 import { useRun } from "./use-run";
 import { mayReuseNarration, SavedNarrationResume } from "./saved-narration-resume";
 import { RunNextStep } from "./run-next-step";
+import { RenderRecoveryAction } from "./render-recovery-action";
 import { PublishingPackageRecheck } from "../publishing/publishing-package-recheck";
 import { StudioLink } from "../../components/studio-link";
 import { RunCost } from "./run-cost";
@@ -209,7 +210,6 @@ function RunOperatorControls({
   controls,
 }: Pick<RunContentProps, "detail" | "controls">): JSX.Element {
   const { action, busy } = controls;
-  const owner = useActiveWorkspace().role === "OWNER";
   const cancelable = !["PUBLISHED", "LEARNING", "FAILED", "CANCELED"].includes(detail.run.state);
   return (
     <div className="rf-actions">
@@ -224,11 +224,7 @@ function RunOperatorControls({
         </Button>
       )}
       <AbandonControls detail={detail} controls={controls} />
-      {owner && detail.run.pauseReason === "RENDER_RECONCILIATION_REQUIRED" && (
-        <Button disabled={busy} onClick={() => void action("resume")}>
-          Check original render
-        </Button>
-      )}
+      <RenderRecoveryAction {...controls} reason={detail.run.pauseReason} />
       {(detail.run.pauseReason === "OPERATOR_ABANDONED" ||
         detail.run.pauseReason === "EMERGENCY_STOP") && (
         <Button disabled={busy} onClick={() => void action("resume")}>

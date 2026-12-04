@@ -1,6 +1,15 @@
+import {
+  parkCurrentRenderJournal,
+  priorRenderCleanup,
+  renderTaskIdentity,
+} from "./render-task-journal.js";
+export { renderTaskIdentity } from "./render-task-journal.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { AssemblyInterrupted } from "../modules/orchestration/video-run.handlers.js";
+import {
+  AssemblyInterrupted,
+  RenderReconciliationParked,
+} from "../modules/orchestration/video-run.handlers.js";
 import { RENDER_RECONCILIATION_REQUIRED } from "../modules/runs/run-render-stage.js";
 import type { RunsStore } from "../modules/runs/runs.store.js";
 import {
@@ -20,18 +29,12 @@ export type RenderClaimScope = Pick<Task, "workspaceId" | "runId" | "attemptId">
   inputChecksumSha256: string;
 };
 
-type ClaimedRender = { task: Task; scope: RenderClaimScope; fargateAdmitted: boolean };
-
-export function renderTaskIdentity(scope: RenderClaimScope): {
-  workspaceId: string;
-  runId: string;
-  stageId: string;
-  attemptId: string;
-  inputChecksum: string;
-} {
-  const { workspaceId, runId, stageId, attemptId, inputChecksumSha256: inputChecksum } = scope;
-  return { workspaceId, runId, stageId, attemptId, inputChecksum };
-}
+type ClaimedRender = {
+  task: Task;
+  scope: RenderClaimScope;
+  fargateAdmitted: boolean;
+  fargateParked: boolean;
+};
 
 export const dispatchSchema = z.strictObject({
   region: z.string().regex(/^[a-z0-9-]+$/u),
@@ -87,21 +90,22 @@ export async function claimAssemblyRender(
       const cleanup = previous?.dispatch
         ? await priorRenderCleanup(tx, context.workspaceId, run.id, previous.attemptId)
         : null;
+      const parked = !!(cleanup?.reconciliationBlockedAt || cleanup?.cleanupBlockedAt);
       if (cleanup?.stopRequestedAt && !cleanup.reapedAt && !cleanup.adoptAfterExpiry) {
-        if (cleanup.reconciliationBlockedAt) return markRenderHold(db, run.id, stage.id);
+        if (parked) return markRenderHold(db, run.id, stage.id);
         throw new AssemblyInterrupted(15_000);
       }
-      const task = renderTaskSchema.parse({
-        ...inputs,
-        workspaceId: context.workspaceId,
-        runId: snapshot.id,
-        schemaVersion: 1,
-        attemptId: previous?.attemptId ?? nextAttempt,
-      });
+      const task = prepareTask(
+        inputs,
+        context.workspaceId,
+        run.id,
+        previous?.attemptId ?? nextAttempt,
+      );
       const reuse =
         !(cleanup && cleanup.reapedAt && !cleanup.adoptAfterExpiry) &&
         previous?.inputChecksumSha256 === renderTaskChecksum(task);
-      if (!reuse && cleanup?.reconciliationBlockedAt) return markRenderHold(db, run.id, stage.id);
+      if (!reuse && parked && !(cleanup?.reapedAt && !cleanup.adoptAfterExpiry))
+        return markRenderHold(db, run.id, stage.id);
       if (!reuse) task.attemptId = nextAttempt;
       const scope = {
         workspaceId: task.workspaceId,
@@ -110,43 +114,38 @@ export async function claimAssemblyRender(
         stageId,
         inputChecksumSha256: renderTaskChecksum(task),
       };
-      if (!reuse)
-        await writeClaim(db, stage, {
-          attemptId: scope.attemptId,
-          inputChecksumSha256: scope.inputChecksumSha256,
-          consumed: false,
-        });
+      if (!reuse) await writeScopeClaim(db, stage, scope);
       return {
-        value: { task, scope, fargateAdmitted: reuse && !!previous?.dispatch },
+        value: {
+          task,
+          scope,
+          fargateAdmitted: reuse && !!previous?.dispatch,
+          fargateParked: reuse && parked,
+        },
         payload: { replay: reuse },
         stepId: stage.id,
       };
     },
   );
-  if (!claimed.value) throw new AssemblyInterrupted(null);
+  if (!claimed.value) throw new RenderReconciliationParked(claimed.event);
   return claimed.value;
 }
 
-function priorRenderCleanup(
-  tx: Transaction,
+function writeScopeClaim(
+  db: Scoped,
+  stage: Awaited<ReturnType<typeof activeAssembly>>,
+  { attemptId, inputChecksumSha256 }: RenderClaimScope,
+): Promise<void> {
+  return writeClaim(db, stage, { attemptId, inputChecksumSha256, consumed: false });
+}
+
+function prepareTask(
+  inputs: TaskInputs,
   workspaceId: string,
   runId: string,
   attemptId: string,
-): Promise<{
-  stopRequestedAt: Date | null;
-  reapedAt: Date | null;
-  adoptAfterExpiry: boolean;
-  reconciliationBlockedAt: Date | null;
-} | null> {
-  return tx.runRenderTask.findFirst({
-    where: { attemptId, workspaceId, runId },
-    select: {
-      stopRequestedAt: true,
-      reapedAt: true,
-      adoptAfterExpiry: true,
-      reconciliationBlockedAt: true,
-    },
-  });
+): Task {
+  return renderTaskSchema.parse({ ...inputs, workspaceId, runId, attemptId, schemaVersion: 1 });
 }
 
 /**
@@ -181,7 +180,9 @@ export async function admitFargateRender(
   store: Pick<RunsStore, "get" | "scoped" | "mutate" | "db">,
   context: Context,
   scope: RenderClaimScope,
-  settings: Pick<RenderDispatch, "region" | "config">,
+  settings:
+    | Pick<RenderDispatch, "region" | "config">
+    | (() => Pick<RenderDispatch, "region" | "config">),
 ): Promise<RenderDispatch> {
   if (context.workspaceId !== scope.workspaceId) throw new AssemblyInterrupted(null);
   const run = await store.get(context, scope.runId);
@@ -198,7 +199,10 @@ export async function admitFargateRender(
       const { stage, claim } = await currentClaim(db, run, scope);
       const value =
         claim.dispatch ??
-        dispatchSchema.parse({ ...settings, admittedAt: new Date().toISOString() });
+        dispatchSchema.parse({
+          ...(typeof settings === "function" ? settings() : settings),
+          admittedAt: new Date().toISOString(),
+        });
       if (!claim.dispatch) {
         const admittedAt = new Date(value.admittedAt);
         await tx.runRenderTask.create({
@@ -257,26 +261,17 @@ export async function parkFargateRender(
   scope: RenderClaimScope,
 ): Promise<never> {
   if (context.workspaceId !== scope.workspaceId) throw new AssemblyInterrupted(null);
-  await store.mutate(
+  const { event } = await store.mutate(
     context,
     scope.runId,
     "render_reconciliation_required",
     async (db, run, tx) => {
       const { stage } = await currentClaim(db, run, scope);
-      const now = new Date();
-      const marked = await tx.runRenderTask.updateMany({
-        where: {
-          ...renderTaskIdentity(scope),
-          reapedAt: null,
-          OR: [{ stopRequestedAt: null }, { adoptAfterExpiry: true }],
-        },
-        data: { reconciliationBlockedAt: now, stopRequestedAt: now, adoptAfterExpiry: true },
-      });
-      if (!marked.count) throw new AssemblyInterrupted(120_000);
+      if (!(await parkCurrentRenderJournal(tx, scope))) throw new AssemblyInterrupted(120_000);
       return markRenderHold(db, run.id, stage.id);
     },
   );
-  throw new AssemblyInterrupted(null);
+  throw new RenderReconciliationParked(event);
 }
 
 async function markRenderHold(
@@ -310,11 +305,17 @@ export async function hasAdmittedFargateRender(db: Scoped, runId: string): Promi
 }
 
 /** Only an owner checking this exact stopped automatic claim may look for its staged receipt. */
-export async function parkedRenderScope(
+export async function parkedRenderTask(
   store: Pick<RunsStore, "db" | "scoped">,
   context: Context,
   run: Pick<Run, "id" | "pauseReason" | "state">,
-): Promise<RenderClaimScope | null> {
+): Promise<{
+  scope: RenderClaimScope;
+  adoptAfterExpiry: boolean;
+  taskArn: string | null;
+  launch: unknown;
+  reapedAt: Date | null;
+} | null> {
   if (run.state !== "ASSEMBLING" || run.pauseReason !== RENDER_RECONCILIATION_REQUIRED) return null;
   const stage = await store.scoped(context).videoRunStep.findFirst({
     where: { runId: run.id, key: "ASSEMBLING", state: "RUNNING", attempt: 1 },
@@ -332,12 +333,12 @@ export async function parkedRenderScope(
   const task = await store.db.runRenderTask.findFirst({
     where: {
       ...renderTaskIdentity(scope),
-      adoptAfterExpiry: true,
-      reconciliationBlockedAt: { not: null },
+      stopRequestedAt: { not: null },
+      OR: [{ reconciliationBlockedAt: { not: null } }, { cleanupBlockedAt: { not: null } }],
     },
-    select: { attemptId: true },
+    select: { adoptAfterExpiry: true, taskArn: true, launch: true, reapedAt: true },
   });
-  return task ? scope : null;
+  return task ? { scope, ...task } : null;
 }
 
 async function assertLiveTask(

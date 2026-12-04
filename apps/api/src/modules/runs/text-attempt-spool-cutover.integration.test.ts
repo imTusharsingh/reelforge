@@ -1,15 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import { textRecoveryBatchSize } from "../usage-budget/text-attempt-recovery.js";
+import {
+  preparedRecoveryBatchSize,
+  textRecoveryBatchSize,
+} from "../usage-budget/text-attempt-recovery.js";
 import { WorkspaceRepository } from "../workspace/workspace.repository.js";
 import { WorkspaceService } from "../workspace/workspace.service.js";
 import { runsFixture } from "./runs.fixture.js";
 import type { Tenant } from "./runs.fixture.js";
 import { RunsStore } from "./runs.store.js";
+import type { Step } from "./runs.types.js";
 import { WakeQueue } from "./wake/wake-queue.js";
 import {
   invocation,
+  accepted,
   runtimeFixture,
   snapshot,
   socketReset,
@@ -61,6 +66,7 @@ it.skipIf(!process.env.DATABASE_URL)(
     const peer = await lateCutoverRejection(first.t.storage);
     const { t, accounts } = first;
     await seedOlderUnresolvedWork(t, accounts);
+    const tail = await seedPreparations(t, accounts);
     vi.spyOn(t.store, "listRecoveryWorkspaces").mockImplementation(async () => {
       const workspaces = await RunsStore.prototype.listRecoveryWorkspaces.call(t.store);
       return [first, peer].map(({ t: tenant }) =>
@@ -68,18 +74,39 @@ it.skipIf(!process.env.DATABASE_URL)(
       );
     });
     const reads = vi.spyOn(t.artifacts, "readTextSpool");
+    const preparedProbes = (): string[] =>
+      reads.mock.calls
+        .filter(
+          ([context, key]) =>
+            context.workspaceId === t.context.workspaceId &&
+            key.endsWith("/prepared/NOT_DISPATCHED.json"),
+        )
+        .map(([, key]) => key.split("/")[2]!);
+    const beforeRevision = (await t.store.get(t.context, tail.runId)).revision;
     await t.engine.recover({ settlementsOnly: true });
     const firstTouched = new Set(
       reads.mock.calls
-        .filter(([context]) => context.workspaceId === t.context.workspaceId)
+        .filter(
+          ([context, key]) =>
+            context.workspaceId === t.context.workspaceId &&
+            !key.endsWith("/prepared/NOT_DISPATCHED.json"),
+        )
         .map(([, key]) => key.split("/")[2]),
     );
     expect(firstTouched.size).toBe(textRecoveryBatchSize);
+    expect(new Set(preparedProbes()).size).toBe(preparedRecoveryBatchSize);
+    expect(preparedProbes()).not.toContain(tail.id);
     expect(firstTouched.has(first.step.id)).toBe(false);
     expect((await snapshot(t, first.step)).projection?.netMinor).toBe(7);
     expect((await snapshot(peer.t, peer.step)).projection?.netMinor).toBe(0);
 
+    reads.mockClear();
     await t.engine.recover({ settlementsOnly: true });
+    expect(preparedProbes()).toContain(tail.id);
+    expect((await t.store.get(t.context, tail.runId)).revision).toBe(beforeRevision);
+    const send = vi.fn(accepted());
+    await accounts.dispatchTextAttempt(t.context, tail, invocation(tail, send));
+    expect(send).toHaveBeenCalledOnce();
     expect((await snapshot(t, first.step)).projection?.netMinor).toBe(0);
     expect(
       (await snapshot(peer.t, peer.step)).journal.filter(({ kind }) => kind === "REJECTED"),
@@ -153,6 +180,34 @@ async function seedOlderUnresolvedWork(
       data: { lastProbedAt: new Date(0) },
     });
   }
+}
+
+async function seedPreparations(
+  t: Tenant,
+  accounts: Awaited<ReturnType<typeof runtimeFixture>>["accounts"],
+): Promise<Step> {
+  let tail: Step | undefined;
+  for (let i = 0; i <= preparedRecoveryBatchSize; i++) {
+    const run = await t.runs.create(t.context, t.brief.id, randomUUID());
+    await t.engine.process(t.runs.job(t.context, run.id));
+    const live = await t.store.get(t.context, run.id);
+    tail = await accounts.begin(
+      t.context,
+      live,
+      "media:text:scriptwriter",
+      {},
+      7,
+      "fixture-text",
+      true,
+    );
+    if (i < preparedRecoveryBatchSize)
+      await t.db.textRecoveryWork.updateMany({
+        where: { workspaceId: t.context.workspaceId, attemptId: tail.id },
+        data: { lastProbedAt: new Date(0) },
+      });
+  }
+  if (!tail) throw new Error("Missing prepared tail");
+  return tail;
 }
 
 async function bootstrapTenant(t: Tenant): Promise<void> {

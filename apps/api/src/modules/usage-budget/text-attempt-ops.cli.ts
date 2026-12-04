@@ -5,9 +5,11 @@ import {
   ingestMatchedTextReceipt,
   ingestMatchedTextRejection,
 } from "./text-attempt-receipt-recovery.js";
+import { recordDirectorReaderExit } from "./text-director-operator.js";
 import { retireExitedTextSender } from "./text-sender-retirement.js";
 
 const commands = {
+  "retire-director": recordDirectorReaderExit,
   retire: retireExitedTextSender,
   receipt: ingestMatchedTextReceipt,
   reject: ingestMatchedTextRejection,
@@ -25,10 +27,13 @@ async function main(): Promise<void> {
     !values.apply ||
     !values.proof ||
     positionals.length !== 1 ||
-    (command !== "retire" && command !== "receipt" && command !== "reject")
+    (command !== "retire" &&
+      command !== "retire-director" &&
+      command !== "receipt" &&
+      command !== "reject")
   )
     throw new Error(
-      "Pass retire|receipt|reject --proof <verified-audit.json> --apply and DATABASE_URL.",
+      "Pass retire|retire-director|receipt|reject --proof <verified-audit.json> --apply and DATABASE_URL.",
     );
   const input: unknown = JSON.parse(await readFile(values.proof, "utf8"));
   const db = createDatabaseClient(connection);

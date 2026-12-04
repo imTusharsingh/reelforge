@@ -134,13 +134,20 @@ export class RunsController {
     @Body() body?: unknown,
   ): Promise<void> {
     const parsed = z
-      .strictObject({ reuseSavedNarration: z.literal(true).optional() })
+      .strictObject({
+        reuseSavedNarration: z.literal(true).optional(),
+        checkOriginalRender: z.literal(true).optional(),
+      })
+      .refine((value) => !(value.reuseSavedNarration && value.checkOriginalRender), {
+        message: "Choose one recovery action",
+      })
       .safeParse(body ?? {});
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     await this.control.resume(
       await this.context(request, workspaceId),
       this.id(id),
       parsed.data.reuseSavedNarration,
+      parsed.data.checkOriginalRender,
     );
   }
   @Post(":id/cancel")

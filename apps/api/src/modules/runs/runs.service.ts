@@ -2,7 +2,11 @@ import { supersededText } from "../usage-budget/text-reask.js";
 import { canOwnerConfirmText } from "../usage-budget/text-attempt-owner.js";
 import { completedStages } from "./completed-stages.js";
 import { approvedRunMaximum, claimedRunCost, pinnedBudget } from "../usage-budget/run-envelope.js";
-import { canAdvancePastRender, RENDER_RECONCILIATION_REQUIRED } from "./run-render-stage.js";
+import {
+  canAdvancePastRender,
+  RENDER_RECONCILIATION_REQUIRED,
+  RENDER_SHUTDOWN_CONFIRMED,
+} from "./run-render-stage.js";
 import { MAX_SHOT_RESHOOTS, shotReshoots } from "./shot-reshoots.js";
 import { currentContext, formatTraceparent, parseTraceparent } from "@reelforge/observability";
 import { countApprovedShorts } from "../channel/brief-approvals.js";
@@ -205,6 +209,7 @@ export class RunsService {
       run.state === "CANCELED" ||
       run.pauseReason === "EMERGENCY_STOP" ||
       run.pauseReason === RENDER_RECONCILIATION_REQUIRED ||
+      run.pauseReason === RENDER_SHUTDOWN_CONFIRMED ||
       run.pauseReason?.startsWith("RECONCILE_REQUIRED") ||
       run.pauseReason === "OPERATOR_ABANDONED" ||
       run.pauseReason === "CANCEL_REQUESTED" ||

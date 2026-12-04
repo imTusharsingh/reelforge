@@ -12,11 +12,20 @@ export class StorageObjectNotFoundError extends Error {
   }
 }
 
+/** Conditional publication lost to an already-committed object. */
+export class StorageObjectAlreadyExistsError extends Error {
+  public constructor() {
+    super("Storage object already exists");
+    this.name = "StorageObjectAlreadyExistsError";
+  }
+}
+
 export type StoragePutInput = Readonly<{
   workspaceId: string;
   objectKey: string;
   body: Buffer;
   contentType: string;
+  ifAbsent?: boolean;
 }>;
 
 export type StoragePutResult = Readonly<{
@@ -61,6 +70,8 @@ export interface StoragePort {
   ): Promise<StorageReader>;
   /** Publish a complete object atomically and remove temporary bytes on failure. */
   putObject(input: StoragePutInput): Promise<StoragePutResult>;
+  /** Retire verified, applied director copies without discarding versioned bytes blindly. */
+  retireDirectorCopy?(input: { workspaceId: string; objectKey: string }): Promise<void>;
   getObject(input: { workspaceId: string; objectKey: string }): Promise<Buffer>;
   deleteObject(input: { workspaceId: string; objectKey: string }): Promise<void>;
 }

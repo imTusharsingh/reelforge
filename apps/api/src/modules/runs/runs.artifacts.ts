@@ -1,4 +1,5 @@
 import type { RenderClaimScope } from "../../render-task/run-render-claim.js";
+import { readStagedRender } from "../../render-task/render-task-result.js";
 import { readRenderCompletion } from "../../render-task/stored-render-task.js";
 import { refreshAssemblyManifests } from "../composition/assembly-manifest-refresh.js";
 import {
@@ -38,8 +39,11 @@ export class RunsArtifacts {
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     private readonly store: RunsStore,
   ) {}
-  public async hasRenderCompletion(scope: RenderClaimScope): Promise<boolean> {
-    return !!(await readRenderCompletion(this.storage, scope));
+  public async hasVerifiedRenderCompletion(scope: RenderClaimScope): Promise<boolean> {
+    const completion = await readRenderCompletion(this.storage, scope);
+    if (!completion) return false;
+    await readStagedRender(this.storage, scope, completion);
+    return true;
   }
   public async put(
     context: Context,
@@ -94,12 +98,14 @@ export class RunsArtifacts {
     objectKey: string,
     body: Buffer,
     activeSender = false,
+    ifAbsent = false,
   ): Promise<void> {
     await this.storage.putObject({
       workspaceId: context.workspaceId,
       objectKey,
       body,
       contentType: "application/json",
+      ifAbsent,
     });
     const attemptId = /^runs\/text-evidence\/([^/]+)\/[^/]+\/[A-Z_]+\.json$/u.exec(objectKey)?.[1];
     if (attemptId && z.uuid().safeParse(attemptId).success) {
@@ -117,6 +123,11 @@ export class RunsArtifacts {
           if (!activeSender) throw error;
         });
     }
+  }
+  public async retireDirectorTextSpool(context: Context, objectKey: string): Promise<void> {
+    const input = { workspaceId: context.workspaceId, objectKey };
+    if (this.storage.retireDirectorCopy) await this.storage.retireDirectorCopy(input);
+    else await this.storage.deleteObject(input);
   }
   public readTextSpool(context: Context, objectKey: string): Promise<Buffer> {
     return this.storage.getObject({ workspaceId: context.workspaceId, objectKey });

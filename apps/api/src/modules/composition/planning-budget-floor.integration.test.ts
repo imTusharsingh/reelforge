@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
 import { RunsQueue } from "../runs/runs.queue.js";
-import { defaultProviderModels } from "@reelforge/ai-providers";
+import { defaultProviderModels, type TextSpec, type TextCompletion } from "@reelforge/ai-providers";
 import { imageCallCents } from "../scene-media/media-prices.js";
+import { reaskTextAttempt } from "../usage-budget/text-attempt-owner.js";
 import { planningFixture, scriptFixture, shotsFixture } from "../script/planning.fixture.js";
 import { bindMedia } from "./media-bindings.fixture.js";
 import { fakeMediaPorts, fixtureNarrator } from "./media-recovery.fixture.js";
@@ -174,6 +175,66 @@ describe.skipIf(!process.env.DATABASE_URL)("first-run art spend and narration bu
       }),
     ).toMatchObject({ payload: { minimumMinor: 409, hardCapMinor: 409 } });
   });
+
+  it.each([413, 430])(
+    "requires room for the held art call and its owner re-ask at %i¢",
+    async (cap) => {
+      const { t, native } = await setup(fixture, cap);
+      const complete = native.text.completePaid!;
+      const artDispatches: string[] = [];
+      native.text.completePaid = async <T>(
+        spec: TextSpec<T>,
+        key: string,
+        sent?: () => Promise<void>,
+      ): Promise<TextCompletion<T>> => {
+        if (key.includes("media:text:art-director")) {
+          artDispatches.push(key);
+          if (artDispatches.length === 1) {
+            await sent?.();
+            throw new Error("art transport lost after send");
+          }
+        }
+        return complete(spec, key, sent);
+      };
+      const reference = vi.spyOn(native.image, "submit");
+      const job = t.runs.job(t.context, t.run.id);
+      await t.engine.process(job);
+      await expect(t.engine.process(job)).rejects.toThrow("art transport lost");
+      await t.engine.process(job);
+      const where = { runId: t.run.id, key: "media:text:art-director" };
+      const original = await t.db.videoRunStep.findFirstOrThrow({ where });
+      await reaskTextAttempt(t.runs, t.context, t.run.id, original.id);
+      const replacement = await t.db.videoRunStep.findFirstOrThrow({
+        where: { ...where, attempt: 2 },
+      });
+      expect(replacement).toMatchObject({ state: "PENDING", output: { reaskOf: original.id } });
+      await t.engine.process(job);
+
+      expect(
+        await t.db.usageReservation.findFirst({ where: { correlationId: original.id } }),
+      ).toMatchObject({ status: "RESERVED", amountMinor: 17n });
+      if (cap === 413) {
+        expect(artDispatches).toEqual([original.idempotencyKey]);
+        expect(reference).not.toHaveBeenCalled();
+        expect(
+          await t.db.usageReservation.count({
+            where: { correlationId: replacement.id },
+          }),
+        ).toBe(0);
+        expect(await t.db.videoRunStep.findUnique({ where: { id: replacement.id } })).toEqual(
+          replacement,
+        );
+        expect(await t.store.get(t.context, t.run.id)).toMatchObject({
+          state: "SCRIPTING",
+          pauseReason: "BUDGET_CAP",
+        });
+      } else {
+        expect(artDispatches).toEqual([original.idempotencyKey, replacement.idempotencyKey]);
+        expect(reference).toHaveBeenCalledOnce();
+        expect(await t.store.get(t.context, t.run.id)).toMatchObject({ state: "SHOT_PLANNING" });
+      }
+    },
+  );
 
   it("drains an already admitted reference without starting art while scripting is paused", async () => {
     const { t, native, media } = await setup(fixture, 300);

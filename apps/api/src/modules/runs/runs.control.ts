@@ -6,7 +6,7 @@ import {
 import { audioOwnerHold, completeAudioOwnerResume, setSubmissionHold } from "./run-audio.js";
 import { confirmTextAttempt } from "../usage-budget/text-attempt-owner.js";
 import { assertAssemblyResumable, terminalRenderFailure } from "./run-render-stage.js";
-import { resumeTarget, verifyParkedRender } from "./run-resume-target.js";
+import { checkParkedRender, resumeTarget } from "./run-resume-target.js";
 import {
   preserveRateLimitPause,
   rateLimitReason,
@@ -241,12 +241,17 @@ export class RunsControl {
       });
   }
 
-  public async resume(context: Context, id: string, reuseSavedNarration = false): Promise<void> {
+  public async resume(
+    context: Context,
+    id: string,
+    reuseSavedNarration = false,
+    checkOriginalRender = false,
+  ): Promise<void> {
     if (reuseSavedNarration) return resumeSavedNarration(this.runs, this.boundary, context, id);
     this.runs.editor(context);
     const run = await this.runs.store.get(context, id);
     await this.boundary.check(context, run);
-    await verifyParkedRender(this.runs, context, run);
+    if (await checkParkedRender(this.runs, context, run, checkOriginalRender)) return;
     const result = await this.runs.store.mutate(context, id, "resumed", async (db, current, tx) => {
       if (current.revision !== run.revision) throw new ConflictException("Run changed");
       if (current.pauseReason === textCancellationRequested)
@@ -273,15 +278,8 @@ export class RunsControl {
       await this.assertGenerationResumable(db, current);
       const state = resumeTarget(current);
       if (state === "GENERATING") {
-        const { unresolvedStepIds } = await retryRateLimitedShots(db, tx, current);
-        if (unresolvedStepIds.length) {
-          await preserveRateLimitPause(db, current);
-          return {
-            value: false,
-            payload: { reason: rateLimitReason, unresolvedStepIds },
-            eventType: "resume_blocked",
-          };
-        }
+        const blocked = await this.blockRateLimitedGeneration(db, tx, current);
+        if (blocked) return blocked;
       }
       if (current.state === "PAUSED_BUDGET") await rearmDeniedKeyframes(db, tx, current);
       if (audioHold) await completeAudioOwnerResume(db, id);
@@ -301,6 +299,25 @@ export class RunsControl {
     if (!result.value) throw new ConflictException("Reconcile the unknown attempt before resuming");
     await this.runs.enqueue(context, await this.runs.store.get(context, id));
   }
+  private async blockRateLimitedGeneration(
+    db: Scoped,
+    tx: Transaction,
+    run: Run,
+  ): Promise<{
+    value: false;
+    payload: { reason: typeof rateLimitReason; unresolvedStepIds: string[] };
+    eventType: "resume_blocked";
+  } | null> {
+    const { unresolvedStepIds } = await retryRateLimitedShots(db, tx, run);
+    if (!unresolvedStepIds.length) return null;
+    await preserveRateLimitPause(db, run);
+    return {
+      value: false,
+      payload: { reason: rateLimitReason, unresolvedStepIds },
+      eventType: "resume_blocked",
+    };
+  }
+
   public async reshoot(
     context: Context,
     id: string,

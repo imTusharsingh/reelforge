@@ -1,3 +1,4 @@
+import { RENDER_RECONCILIATION_REQUIRED } from "../modules/runs/run-render-stage.js";
 import type { Database } from "../modules/runs/runs.types.js";
 import {
   renderAccessDenied,
@@ -11,7 +12,7 @@ type Target = {
   attemptId: string;
   taskArn: string | null;
   launch: unknown;
-  reapAfter: Date;
+  stopRequestedAt: Date;
 };
 type Transport = Pick<FargateRenderTransport, "status" | "stop" | "activeTasks">;
 
@@ -36,9 +37,9 @@ async function reapOne(
     attemptId: target.attemptId,
     reapedAt: null,
     stopRequestedAt: { not: null },
-    reconciliationBlockedAt: null,
+    cleanupBlockedAt: null,
   };
-  let block = Date.now() >= target.reapAfter.getTime() + renderReconciliationWindowMs;
+  let block = Date.now() >= target.stopRequestedAt.getTime() + renderReconciliationWindowMs;
   try {
     const plan = dispatchSchema.parse(target.launch);
     const stoppedArn = await clean(db, target, plan, transport(plan.region));
@@ -56,7 +57,7 @@ async function reapOne(
     await db.runRenderTask
       .updateMany({
         where: { ...where, taskArn: target.taskArn },
-        data: { reconciliationBlockedAt: new Date() },
+        data: { cleanupBlockedAt: new Date() },
       })
       .catch(() => undefined); // Revisit the claimed task after its backoff on write failure.
   return false;
@@ -65,14 +66,16 @@ async function reapOne(
 function claimStopIntents(db: Store, workspaceId: string | null): Promise<Target[]> {
   return db.$queryRaw<Target[]>`
     WITH candidates AS (
-      SELECT task.attempt_id, (task.reap_after <= statement_timestamp() AND
-        run.state::text = 'ASSEMBLING' AND run.pause_reason IS NULL AND step.state::text = 'RUNNING'
+      SELECT task.attempt_id, ((task.reap_after <= statement_timestamp() OR
+        task.reconciliation_blocked_at IS NOT NULL) AND run.state::text = 'ASSEMBLING'
+        AND (run.pause_reason IS NULL OR run.pause_reason = ${RENDER_RECONCILIATION_REQUIRED})
+        AND step.state::text = 'RUNNING'
         AND step.input->'standaloneRender'->>'attemptId' = task.attempt_id::text
-        AND step.input->'standaloneRender'->>'consumed' = 'false') AS expired_current
+        AND step.input->'standaloneRender'->>'consumed' = 'false') AS adoptable_current
       FROM run_render_tasks task
       JOIN video_run_steps step ON step.id = task.stage_id
       JOIN video_runs run ON run.id = task.run_id
-      WHERE task.reaped_at IS NULL AND task.reconciliation_blocked_at IS NULL
+      WHERE task.reaped_at IS NULL AND task.cleanup_blocked_at IS NULL
         AND (task.next_reap_at IS NULL OR task.next_reap_at <= statement_timestamp())
         AND (${workspaceId}::uuid IS NULL OR task.workspace_id = ${workspaceId}::uuid)
         AND (
@@ -86,13 +89,13 @@ function claimStopIntents(db: Store, workspaceId: string | null): Promise<Target
       LIMIT 10 FOR UPDATE OF run SKIP LOCKED
     )
     UPDATE run_render_tasks task
-       SET adopt_after_expiry = coalesce(candidates.expired_current, false) AND
+       SET adopt_after_expiry = coalesce(candidates.adoptable_current, false) AND
               (task.stop_requested_at IS NULL OR task.adopt_after_expiry),
            stop_requested_at = coalesce(task.stop_requested_at, statement_timestamp()),
            next_reap_at = statement_timestamp() + interval '2 minutes'
       FROM candidates WHERE task.attempt_id = candidates.attempt_id
     RETURNING task.attempt_id AS "attemptId", task.task_arn AS "taskArn",
-              task.launch, task.reap_after AS "reapAfter"
+              task.launch, task.stop_requested_at AS "stopRequestedAt"
   `;
 }
 
@@ -126,7 +129,7 @@ async function discoverTask(
     where: {
       attemptId,
       reapedAt: null,
-      reconciliationBlockedAt: null,
+      cleanupBlockedAt: null,
       stopRequestedAt: { not: null },
       OR: [{ taskArn: null }, { taskArn: arn }],
     },

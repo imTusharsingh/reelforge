@@ -1,7 +1,11 @@
 import type { MediaReceipt } from "@reelforge/contracts";
 import { InvalidRenderOutput, readStagedRender } from "../../render-task/render-task-result.js";
 import { runRenderTask } from "../../render-task/render-task.js";
-import { claimAssemblyRender, type RenderClaimScope } from "../../render-task/run-render-claim.js";
+import {
+  claimAssemblyRender,
+  parkFargateRender,
+  type RenderClaimScope,
+} from "../../render-task/run-render-claim.js";
 import type { StoragePort } from "../asset/storage/storage.port.js";
 import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import type { RunsStore } from "../runs/runs.store.js";
@@ -40,7 +44,7 @@ export async function stagedAssembly(request: Request): Promise<{
   const assertInputs = (db: Scoped): Promise<void> =>
     assertSavedInputs(db, run.id, ordinals, inputs);
   await assertInputs(db);
-  const { scope, task, fargateAdmitted } = await claimAssemblyRender(
+  const { scope, task, fargateAdmitted, fargateParked } = await claimAssemblyRender(
     store,
     context,
     snapshot,
@@ -61,7 +65,11 @@ export async function stagedAssembly(request: Request): Promise<{
         : await runRenderTask(task, renderer, storage).catch((error: unknown) => {
             throw localRenderFailure(error);
           });
-    return { scope, rendered: await readStagedRender(storage, scope, result), assertInputs };
+    const rendered = await readStagedRender(storage, scope, result).catch((error: unknown) => {
+      if (fargateParked) return parkFargateRender(store, context, scope);
+      throw error;
+    });
+    return { scope, rendered, assertInputs };
   } catch (error) {
     if (error instanceof InvalidRenderOutput)
       throw new LocalAssemblyFailure(

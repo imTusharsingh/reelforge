@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { sha256Hex } from "./checksum.js";
-import { StorageObjectNotFoundError } from "./storage.port.js";
+import { StorageObjectAlreadyExistsError, StorageObjectNotFoundError } from "./storage.port.js";
 import type {
   StoragePort,
   StorageReader,
@@ -34,7 +34,14 @@ export class LocalFilesystemStorageAdapter implements StoragePort {
     const temporary = `${destination}.${randomUUID()}.tmp`;
     try {
       await writeFile(temporary, input.body, { mode: 0o600, flag: "wx" });
-      await rename(temporary, destination);
+      if (input.ifAbsent) {
+        await link(temporary, destination).catch((error: unknown) => {
+          if (typeof error === "object" && error && "code" in error && error.code === "EEXIST")
+            throw new StorageObjectAlreadyExistsError();
+          throw error;
+        });
+        await rm(temporary, { force: true });
+      } else await rename(temporary, destination);
     } catch (error) {
       await rm(temporary, { force: true }).catch(() => undefined);
       throw error;

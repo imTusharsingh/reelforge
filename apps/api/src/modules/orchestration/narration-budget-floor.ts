@@ -11,6 +11,7 @@ import type { RunsService } from "../runs/runs.service.js";
 import { json, type Context, type Run, type Scoped, type Transaction } from "../runs/runs.types.js";
 import { pinnedBudget, runEstimate, shotReceiptBufferMinor } from "../usage-budget/run-envelope.js";
 import { settledMediaSpend } from "../usage-budget/run-media-spend.js";
+import { pendingTextReask } from "../usage-budget/text-reask.js";
 import { AssemblyInterrupted } from "./video-run.handlers.js";
 
 export async function narrationBudgetFloor(
@@ -146,7 +147,7 @@ async function unstartedArtAllowance(db: Scoped, run: Run, art: ArtBudgetPhase):
   const [text, style] = await Promise.all([
     db.videoRunStep.findFirst({
       where: { runId: run.id, key: "media:text:art-director" },
-      select: { id: true },
+      orderBy: { attempt: "desc" },
     }),
     art.needsStyle
       ? db.videoRunStep.findFirst({
@@ -159,7 +160,10 @@ async function unstartedArtAllowance(db: Scoped, run: Run, art: ArtBudgetPhase):
         })
       : null,
   ]);
-  return (text ? 0 : textCallCents()) + (art.needsStyle && !style ? imageCallCents() : 0);
+  // A pending owner re-ask has no reservation of its own. heldTextCost still includes
+  // the original attempt, and cannot substitute that liability for the new dispatch.
+  const textMinor = !text || pendingTextReask(text) ? textCallCents() : 0;
+  return textMinor + (art.needsStyle && !style ? imageCallCents() : 0);
 }
 
 export async function pausePlannedBudget(

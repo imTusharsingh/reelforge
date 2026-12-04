@@ -1,12 +1,12 @@
 import { z } from "zod";
-import type { Context, Step, Transaction } from "../runs/runs.types.js";
+import type { Context, Database, Step, Transaction } from "../runs/runs.types.js";
 import type { MediaAccess } from "../scene-media/media-access.js";
 import {
   applyTextObservation,
   importArmSpool,
-  recoverDirectorCollectionSpool,
   reportSweepFailure,
 } from "./text-attempt-delivery.js";
+import { recoverDirectorCollectionSpool } from "./text-director-collection.js";
 import { retirePreparedDirectorCollections } from "./text-director-intent.js";
 import { foldTextAttempt } from "./text-attempt-fold.js";
 import {
@@ -18,15 +18,13 @@ import {
 import { proveLocalTextSenderExit, textSenderIdentity } from "./text-sender-identity.js";
 
 export const textRecoveryBatchSize = 20;
+export const preparedRecoveryBatchSize = 20;
+const oldestFirst = [{ lastProbedAt: "asc" }, { attemptId: "asc" }] as const;
+type WorkIdentity = { workspaceId: string; attemptId: string; token: string };
 
-export async function recoverTextEvidence(
-  access: MediaAccess,
-  context: Context,
-  archived = false,
-): Promise<void> {
-  const enabled = process.env.PAID_TEXT_V3_ENABLED === "1";
-  await recoverPreparations(access, context, enabled);
-  if (!enabled && !archived) return applyDisabledRefusals(access, context);
+export async function recoverTextEvidence(access: MediaAccess, context: Context): Promise<void> {
+  await recoverPreparations(access, context, process.env.PAID_TEXT_V3_ENABLED === "1");
+  // Settlement of existing attempts does not authorize new paid dispatch.
   const db = access.runs.store.db;
   const rows = await db.textRecoveryWork.findMany({
     where: {
@@ -35,40 +33,33 @@ export async function recoverTextEvidence(
       attempt: { textEvidence: { some: { kind: { in: ["ARMED", "NOT_DISPATCHED"] } } } },
     },
     include: { attempt: true },
-    orderBy: [{ lastProbedAt: "asc" }, { attemptId: "asc" }],
+    orderBy: [...oldestFirst],
     take: textRecoveryBatchSize,
   });
   for (const row of rows) {
-    const where = { workspaceId: context.workspaceId, attemptId: row.attemptId, token: row.token };
     try {
       if (await processRecoveryWork(access, context, row)) {
-        await db.textRecoveryWork.deleteMany({ where });
+        await db.textRecoveryWork.deleteMany({ where: workIdentity(row) });
         continue;
       }
     } catch (error) {
       reportSweepFailure(row.attemptId, error);
     }
-    // Deferred rows rotate to the tail, even across worker restarts. A new token stays due.
-    await db.$executeRaw`UPDATE text_recovery_work SET last_probed_at = clock_timestamp()
-      WHERE workspace_id = ${where.workspaceId}::uuid AND attempt_id = ${where.attemptId}::uuid
-      AND token = ${where.token}::uuid`.catch((error: unknown) =>
-      reportSweepFailure(row.attemptId, error),
-    );
+    await rotateDeferredWork(db, row);
   }
 }
 
-async function applyDisabledRefusals(access: MediaAccess, context: Context): Promise<void> {
-  const refused = await access.runs.store.db.videoRunStep.findMany({
-    where: {
-      workspaceId: context.workspaceId,
-      state: "RUNNING",
-      textEvidence: { some: { kind: "NOT_DISPATCHED" } },
-    },
-  });
-  for (const step of refused)
-    await applyTextObservation(access, context, step).catch((error: unknown) =>
-      reportSweepFailure(step.id, error),
-    );
+function workIdentity({ workspaceId, attemptId, token }: WorkIdentity): WorkIdentity {
+  return { workspaceId, attemptId, token };
+}
+
+async function rotateDeferredWork(db: Database, row: WorkIdentity): Promise<void> {
+  // Deferred rows rotate to the tail, even across worker restarts. A new token stays due.
+  await db.$executeRaw`UPDATE text_recovery_work SET last_probed_at = clock_timestamp()
+    WHERE workspace_id = ${row.workspaceId}::uuid AND attempt_id = ${row.attemptId}::uuid
+    AND token = ${row.token}::uuid`.catch((error: unknown) =>
+    reportSweepFailure(row.attemptId, error),
+  );
 }
 
 async function processRecoveryWork(
@@ -78,19 +69,15 @@ async function processRecoveryWork(
     attempt: Step;
     hasSpool: boolean;
     directorCollections: readonly string[];
+    directorReaderIdentities: unknown;
+    directorCollectionCleanup: readonly string[];
     preparedDirectorCollections: readonly string[];
   },
 ): Promise<boolean> {
   const { attempt, directorCollections } = row;
   const state = await applyTextObservation(access, context, attempt);
-  const pending = await recoverDirectorCollectionSpool(
-    access,
-    context,
-    attempt,
-    state,
-    directorCollections,
-  );
   const { armNonce } = state;
+  const pending = await recoverDirectorCollectionSpool(access, context, attempt, armNonce, row);
   const senderSpool =
     armNonce && !armNonce.startsWith("legacy:") && (row.hasSpool || awaitsSender(state))
       ? armNonce
@@ -109,6 +96,8 @@ async function processRecoveryWork(
 
 function awaitsSender(state: TextAttemptState): boolean {
   if (!state.armNonce || state.phase === "NOT_DISPATCHED") return false;
+  // Once an accepted director's POST sender retires, only a signaled GET can write new evidence.
+  if (state.directorAccepted && state.senderRetired) return false;
   return (
     !state.senderRetired ||
     (!state.directorEnded && !["REJECTED", "SUCCEEDED", "OWNER_CONFIRMED"].includes(state.phase))
@@ -121,43 +110,51 @@ async function recoverPreparations(
   closeOrphans: boolean,
 ): Promise<void> {
   const db = access.runs.store.db;
-  const pending = await db.videoRunStep.findMany({
+  const pending = await db.textRecoveryWork.findMany({
     where: {
       workspaceId: context.workspaceId,
-      key: { startsWith: "media:text:" },
-      state: "RUNNING",
-      textEvidence: {
-        some: { kind: "PREPARED" },
-        none: { kind: "ARMED" },
+      attempt: {
+        key: { startsWith: "media:text:" },
+        state: "RUNNING",
+        textEvidence: {
+          some: { kind: "PREPARED" },
+          none: { kind: { in: ["ARMED", "NOT_DISPATCHED"] } },
+        },
       },
     },
+    include: { attempt: true },
+    orderBy: [...oldestFirst],
+    take: preparedRecoveryBatchSize,
   });
-  for (const attempt of pending) {
-    const { id } = attempt;
-    await importArmSpool(access, context, attempt, "prepared", ["NOT_DISPATCHED"]).catch(
-      (error: unknown) => reportSweepFailure(id, error),
+  for (const row of pending) {
+    const { attempt, attemptId } = row;
+    await recoverPreparation(access, context, attempt, closeOrphans).catch((error: unknown) =>
+      reportSweepFailure(attemptId, error),
     );
-    // The disabled sweep below applies only proven refusals, including ones just imported.
-    if (!closeOrphans) continue;
-    await db
-      .$transaction(async (tx) => {
-        const step = await lockTextAttempt(tx, context.workspaceId, id);
-        const current = await readTextAttempt(tx, step);
-        if (current?.phase === "NOT_DISPATCHED") {
-          await foldTextAttempt(tx, context, step.id);
-          return;
-        }
-        if (current?.phase !== "PREPARED") return;
-        if (!(await preparationIsOrphaned(tx, step))) return;
-        await appendTextEvidence(tx, step, {
-          kind: "NOT_DISPATCHED",
-          eventKey: "recovery-close-prepared",
-          data: { dispatchKey: step.idempotencyKey, source: "reconciler" },
-        });
-        await foldTextAttempt(tx, context, step.id);
-      })
-      .catch((error: unknown) => reportSweepFailure(id, error));
+    await rotateDeferredWork(db, row);
   }
+}
+
+async function recoverPreparation(
+  access: MediaAccess,
+  context: Context,
+  attempt: Step,
+  closeOrphans: boolean,
+): Promise<void> {
+  await importArmSpool(access, context, attempt, "prepared", ["NOT_DISPATCHED"]);
+  if (!closeOrphans) return; // The settlement lane handles proved refusals independently.
+  await access.runs.store.db.$transaction(async (tx) => {
+    const step = await lockTextAttempt(tx, context.workspaceId, attempt.id);
+    const current = await readTextAttempt(tx, step);
+    if (current?.phase === "NOT_DISPATCHED") return; // Already eligible for the settlement lane.
+    if (current?.phase !== "PREPARED" || !(await preparationIsOrphaned(tx, step))) return;
+    await appendTextEvidence(tx, step, {
+      kind: "NOT_DISPATCHED",
+      eventKey: "recovery-close-prepared",
+      data: { dispatchKey: step.idempotencyKey, source: "reconciler" },
+    });
+    await foldTextAttempt(tx, context, step.id);
+  });
 }
 
 async function preparationIsOrphaned(tx: Transaction, step: Step): Promise<boolean> {
