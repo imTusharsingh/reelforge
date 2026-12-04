@@ -175,6 +175,40 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
     expect(next.scope.attemptId).not.toBe(scope.attemptId);
   });
 
+  it("adopts the same verified claim after a stopped render outlives the launch window", async () => {
+    const t = await tenant();
+    const { run, stageId } = await preparing(t);
+    const original = await claimAssemblyRender(t.store, t.context, run, stageId, inputs);
+    await admitFargateRender(t.store, t.context, original.scope, aws);
+    await attachFargateRender(t.store, t.context, original.scope, arn);
+    await t.db.runRenderTask.update({
+      where: { attemptId: original.scope.attemptId },
+      data: { reapAfter: new Date(0) },
+    });
+    const result = await reapRenderTasks(
+      t.db,
+      () => ({ status: vi.fn().mockResolvedValue("stopped"), stop: vi.fn(), activeTasks: vi.fn() }),
+      t.context.workspaceId,
+    );
+    expect(result.closed).toBe(1);
+    const replay = await claimAssemblyRender(
+      t.store,
+      t.context,
+      await t.store.get(t.context, run.id),
+      stageId,
+      inputs,
+    );
+    expect(replay.scope).toEqual(original.scope);
+    await expect(admitFargateRender(t.store, t.context, replay.scope, aws)).rejects.toThrow();
+    const publish = vi.fn().mockResolvedValue("verified");
+    await expect(settleAssemblyRender(t.store, t.context, replay.scope, publish)).resolves.toBe(
+      "verified",
+    );
+    expect(await t.db.runRenderTask.count({ where: { runId: run.id } })).toBe(1);
+    await expect(settleAssemblyRender(t.store, t.context, replay.scope, publish)).rejects.toThrow();
+    expect(publish).toHaveBeenCalledOnce();
+  });
+
   it("lets later stopped tasks overtake ten failing cleanup attempts", async () => {
     const t = await tenant();
     const { run, stageId } = await preparing(t);

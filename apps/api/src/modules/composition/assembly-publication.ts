@@ -91,6 +91,13 @@ async function archiveAssembly(
     "application/json",
   );
   const storageArtifacts = [...artifacts, descriptor];
-  await saveAssemblyOutput(db, run, current.revision, storageArtifacts);
+  const selectedShots = receipts
+    .filter((receipt) => receipt.key.startsWith("shot-"))
+    .map(({ key, checksumSha256, providerJobId }) => ({
+      key,
+      checksumSha256,
+      providerJobId: providerJobId ?? null,
+    }));
+  await saveAssemblyOutput(db, run, current.revision, storageArtifacts, selectedShots);
   return storageArtifacts;
 }

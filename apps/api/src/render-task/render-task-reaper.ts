@@ -40,7 +40,10 @@ export async function reapRenderTasks(
 function claimStopIntents(db: Store, workspaceId: string | null): Promise<Target[]> {
   return db.$queryRaw<Target[]>`
     WITH candidates AS (
-      SELECT task.attempt_id
+      SELECT task.attempt_id, (task.reap_after <= statement_timestamp() AND
+        run.state::text = 'ASSEMBLING' AND run.pause_reason IS NULL AND step.state::text = 'RUNNING'
+        AND step.input->'standaloneRender'->>'attemptId' = task.attempt_id::text
+        AND step.input->'standaloneRender'->>'consumed' = 'false') AS expired_current
       FROM run_render_tasks task
       JOIN video_run_steps step ON step.id = task.stage_id
       JOIN video_runs run ON run.id = task.run_id
@@ -58,7 +61,9 @@ function claimStopIntents(db: Store, workspaceId: string | null): Promise<Target
       LIMIT 10 FOR UPDATE OF run SKIP LOCKED
     )
     UPDATE run_render_tasks task
-       SET stop_requested_at = coalesce(task.stop_requested_at, statement_timestamp()),
+       SET adopt_after_expiry = coalesce(candidates.expired_current, false) AND
+              (task.stop_requested_at IS NULL OR task.adopt_after_expiry),
+           stop_requested_at = coalesce(task.stop_requested_at, statement_timestamp()),
            next_reap_at = statement_timestamp() + interval '2 minutes'
       FROM candidates WHERE task.attempt_id = candidates.attempt_id
     RETURNING task.attempt_id AS "attemptId", task.task_arn AS "taskArn",

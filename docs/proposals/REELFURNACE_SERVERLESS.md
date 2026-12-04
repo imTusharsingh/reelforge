@@ -80,7 +80,7 @@ Browser -> static Studio -> same-origin HTTPS API
   `docker build -f infra/Dockerfile.render -t reelfurnace-render .`.
   The BuildKit context allowlist excludes local secrets. This is the default
   Dockerfile target, runs non-root, and executes a real native readiness check
-  at build time. Deploy an exact tested image digest to ECS. The native task
+  at build time. Deploy an exact tested image digest to ECS. Register a Linux task definition with `runtimePlatform.cpuArchitecture=ARM64` for a single-architecture A1 image, or `X86_64` for an x86 image. The native task
   needs only scoped object storage, not a database or model/API credentials.
 - Full HTTP API image (default for hosted beta):
   `docker build -f infra/Dockerfile.render --target api-http -t reelfurnace-api-http .`.
@@ -141,8 +141,9 @@ Browser -> static Studio -> same-origin HTTPS API
    independently configured trigger and narrowly scoped task stop/list/read
    abilities. Observe real ECS cancellation and recovery before beta.
 4. For AWS S3 signed finals enable `STORAGE_S3_SIGNED_DOWNLOADS=1` only with
-   actual versioning and checksum reads. Configure lifecycle retention so
-   superseded versions do not grow forever. Route old or incompatible
+   actual versioning and checksum reads. Configure bucket lifecycle before selecting S3. On AWS, apply the rules in `infra/s3-media-lifecycle.json` alongside existing rules. The app tags new drafts and render staging at PUT. For existing untagged objects, and for compatible endpoints without tagging, apply per-workspace prefix rules to `<workspace-uuid>/runs/draft/` (14 days) and `<workspace-uuid>/render-staging/` (7 days, well past the 45-minute launch window). Provision the prefix rules for each new workspace before accepting jobs on a compatible endpoint. Preserve current permanent objects and text evidence. Expire the noncurrent temporary versions and expired delete markers as well. After staging retention expires, missing output requires explicit reconciliation.
+
+   Both coordinator and task probe for a missing completion before first launch. Grant `s3:ListBucket` on the private media bucket so a missing HEAD returns 404, plus `s3:GetObject` on the required inputs and staging and `s3:PutObject` on their output paths. On AWS grant `s3:PutObjectTagging` for temporary namespaces. Limit object permissions to the authorized workspace paths. An explicit ListBucket denial or a prefix condition requiring a ListObjects request parameter can still return 403 on HEAD. Use an isolated bucket if its object names cannot be disclosed to the role. Signing also needs `s3:GetObjectVersion`; grant applicable KMS permissions when using SSE-KMS. In staging check a nonexistent allowed completion yields 404, a present authorized completion verifies, and a forbidden object yields denial with each intended role. Route old or incompatible
    objects through the full HTTP origin, not the buffered Lambda API. For initial uploads,
    `STORAGE_S3_UPLOAD_BUCKET` must point to a separate private scratch bucket
    with exact-origin CORS and object expiration. Send metadata to

@@ -45,6 +45,7 @@ export class RunsService {
     return this.queue?.health() ?? "NOT_CONFIGURED";
   }
 
+  public probeHeldDirector?: (context: Context, runId: string, stepId: string) => Promise<void>;
   public queue: RunQueuePort | null = null;
   public events: RunsEvents | null = null;
   public constructor(

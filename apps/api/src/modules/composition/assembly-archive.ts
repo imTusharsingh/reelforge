@@ -246,6 +246,7 @@ export async function saveAssemblyOutput(
   run: Run,
   revision: number,
   storageArtifacts: Artifact[],
+  selectedShots?: { key: string; checksumSha256: string; providerJobId: string | null }[],
 ): Promise<void> {
   await db.videoRunStep.create({
     data: {
@@ -255,7 +256,7 @@ export async function saveAssemblyOutput(
       idempotencyKey: `${run.id}:local:assembly:1`,
       attempt: 1,
       state: "SUCCEEDED",
-      input: {},
+      input: json(selectedShots ? { selectedShots } : {}),
       output: json({
         storageArtifacts,
         manifestBillingRevision: revision,

@@ -15,10 +15,11 @@ describe("local media readiness", () => {
       env.FFPROBE_PATH,
       env.ALIGNMENT_PYTHON_PATH,
       "espeak",
+      "fc-list",
     ]);
     gate.assertReady(env);
     expect(() => gate.assertReady({ ...env, FFMPEG_PATH: "/missing" })).toThrow("preflight");
-    expect(run).toHaveBeenCalledTimes(6);
+    expect(run).toHaveBeenCalledTimes(7);
   });
   it.each([
     [env.FFMPEG_PATH, "FFmpeg with libass"],
@@ -51,9 +52,25 @@ describe("local media readiness", () => {
       expect(() => gate.resolveLanguage(input, env)).toThrow("cannot be aligned locally");
       expect(() => gate.assertLanguage(() => input, env)).toThrow("cannot be aligned locally");
     }
-    expect(run).toHaveBeenCalledTimes(9);
+    expect(run).toHaveBeenCalledTimes(11);
   });
 
+  it("admits Hindi only with installed Devanagari glyphs and rechecks before spend", async () => {
+    let covered = false;
+    const gate = createMediaRuntimeGate(async (binary, args) => {
+      if (binary === env.ALIGNMENT_PYTHON_PATH) return Buffer.from('{"eng":"en","hin":"hi"}');
+      if (binary === "fc-list" && args.at(-1)?.includes(":lang=hi:charset=915 93f 939"))
+        return Buffer.from(covered ? "Noto Sans Devanagari" : "");
+      return readyOutput(binary, args);
+    });
+    await gate.activate(env);
+    expect(() => gate.resolveLanguage("Hindi", env)).toThrow();
+    covered = true;
+    await gate.activate(env);
+    expect(gate.resolveLanguage("Hindi", env)).toBe("hin");
+    covered = false;
+    await expect(gate.prepareLanguage(() => "Hindi", env)).rejects.toThrow("caption font coverage");
+  });
   it("rechecks current tools and only the pinned voice before each paid boundary", async () => {
     let missing: string | undefined;
     const run = vi.fn(async (binary: string, args: string[]) => {

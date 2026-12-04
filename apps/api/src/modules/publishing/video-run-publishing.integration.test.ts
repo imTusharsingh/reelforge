@@ -7,6 +7,7 @@ import { scheduledPublishingRuns } from "./automation-candidates.js";
 import { AutomationSlots } from "./automation-slots.js";
 import { PublishingAutomation } from "./automation.service.js";
 import type { PublishingService } from "./publishing.service.js";
+import { assemblyOutput, replaceManifest } from "../composition/assembly-archive.js";
 import type { Artifact } from "../runs/runs.types.js";
 import { VideoRunPublishingSource } from "./video-run-publishing-source.js";
 
@@ -139,9 +140,14 @@ async function savedRun(): Promise<{
     t.store,
     slots,
     { publishNow, createScheduledPost } as unknown as PublishingService,
-    new VideoRunPublishingSource(t.store, t.storage, {
-      check: async (): Promise<typeof NOT_STOPPED> => NOT_STOPPED,
-    }),
+    new VideoRunPublishingSource(
+      t.store,
+      t.storage,
+      {
+        check: async (): Promise<typeof NOT_STOPPED> => NOT_STOPPED,
+      },
+      t.artifacts,
+    ),
   );
   return { t, service, slots, final, publishNow, createScheduledPost };
 }
@@ -174,6 +180,47 @@ it.skipIf(!process.env.DATABASE_URL)(
       pauseReason: "PUBLISH_DRY_RUN",
     });
     expect(await db.runEvent.count({ where: { runId: run.id, type: "publish_dry_run" } })).toBe(1);
+    expect(publishNow).not.toHaveBeenCalled();
+    expect(createScheduledPost).not.toHaveBeenCalled();
+  },
+);
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "retries a pending manifest without losing approval or uploading",
+  async () => {
+    const { t, service, publishNow, createScheduledPost } = await savedRun();
+    const { db, context, run } = t;
+    vi.stubEnv("PUBLISH_DRY_RUN", "true");
+    await t.control.approve(context, run.id);
+    const archive = await db.videoRunStep.findFirstOrThrow({
+      where: { runId: run.id, key: "local:assembly" },
+    });
+    const output = assemblyOutput.parse(archive.output);
+    await db.videoRunStep.update({
+      where: { id: archive.id },
+      data: { output: replaceManifest(output, null) },
+    });
+    const restore = vi.spyOn(t.artifacts, "refreshManifests").mockImplementationOnce(async () => {
+      await db.videoRunStep.update({
+        where: { id: archive.id },
+        data: {
+          output: replaceManifest(
+            output,
+            output.storageArtifacts.find((x) => x.kind === "manifest")!,
+          ),
+        },
+      });
+    });
+    await service.dispatch(context, run.id);
+    expect(restore).toHaveBeenCalledOnce();
+    expect(await t.store.get(context, run.id)).toMatchObject({
+      state: "SCHEDULED",
+      pauseReason: null,
+    });
+    await service.dispatch(context, run.id);
+    expect(await db.v9PublishSlot.findMany({ where: { runId: run.id } })).toMatchObject([
+      { status: "DRY_RUN" },
+    ]);
     expect(publishNow).not.toHaveBeenCalled();
     expect(createScheduledPost).not.toHaveBeenCalled();
   },

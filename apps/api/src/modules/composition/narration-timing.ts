@@ -7,9 +7,12 @@ export function narrationPacingFailure(
   duration: number,
   words: readonly AlignedWord[],
 ): string | undefined {
-  if (format !== "explainer") return;
   const end = words.at(-1)?.end;
-  if (end !== undefined && duration - end > 4)
+  if (end === undefined) return "The delivered Short has no aligned narration.";
+  if (end > duration)
+    return `The last word ends at ${end.toFixed(2)}s, after the ${duration.toFixed(2)}s cut.`;
+  if (format !== "explainer") return;
+  if (duration - end > 4)
     return `Narration ends at ${end.toFixed(1)}s in a ${duration.toFixed(1)}s Short. Shorten the outro or revise the narration before review.`;
 }
 

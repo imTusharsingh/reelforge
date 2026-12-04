@@ -2,6 +2,8 @@ import { buffer } from "node:stream/consumers";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { S3Client } from "@aws-sdk/client-s3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RunsArtifacts } from "../../runs/runs.artifacts.js";
+import type { RunsStore } from "../../runs/runs.store.js";
 import { sha256Hex } from "./checksum.js";
 import { S3StorageAdapter } from "./s3-storage.adapter.js";
 import { StorageObjectNotFoundError } from "./storage.port.js";
@@ -20,11 +22,14 @@ describe("S3-compatible storage over HTTP", () => {
   let server: ReturnType<typeof createServer>;
   let objects: Map<string, Stored>;
   let unavailable: boolean;
+  let forbidden: boolean;
 
   beforeEach(async () => {
     objects = new Map();
     unavailable = false;
+    forbidden = false;
     server = createServer((request, response) => {
+      if (forbidden) return failure(response, 403, "AccessDenied");
       if (unavailable) return failure(response, 503, "ServiceUnavailable");
       void serve(objects, request, response).catch(() => failure(response, 500, "InternalError"));
     });
@@ -71,6 +76,44 @@ describe("S3-compatible storage over HTTP", () => {
       StorageObjectNotFoundError,
     );
     await expect(readerProcess.getObject(other)).resolves.toEqual(body);
+  });
+
+  it("assigns lifecycle retention only to drafts and render staging and never repeats deletes", async () => {
+    const send = vi.spyOn(client, "send");
+    for (const [objectKey, tag] of [
+      ["runs/draft/clip", "draft"],
+      ["render-staging/attempt/video", "render-staging"],
+      ["runs/final/video", null],
+      ["runs/text-evidence/attempt/file", null],
+    ] as const) {
+      await storage.putObject({
+        ...location,
+        objectKey,
+        body,
+        contentType: "application/octet-stream",
+      });
+      expect(send.mock.lastCall?.[0].input).toMatchObject(
+        tag ? { Tagging: "rf-retention=" + tag } : {},
+      );
+      if (!tag) expect(send.mock.lastCall?.[0].input).not.toHaveProperty("Tagging");
+    }
+    const artifacts = new RunsArtifacts(storage, {} as RunsStore);
+    const context = {
+      workspaceId: location.workspaceId,
+      userId: other.workspaceId,
+      role: "OWNER" as const,
+    };
+    await artifacts.sweep(context);
+    await artifacts.sweep(context);
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
+  it("keeps a denied completion lookup distinguishable from a genuinely missing object", async () => {
+    await expect(storage.openObject(location)).rejects.toBeInstanceOf(StorageObjectNotFoundError);
+    forbidden = true;
+    await expect(storage.openObject(location)).rejects.toMatchObject({
+      $metadata: { httpStatusCode: 403 },
+    });
   });
 
   it("signs only a matching storage-verified version of the object", async () => {

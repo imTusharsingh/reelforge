@@ -164,10 +164,10 @@ export class RunPlanning {
   public async prepareClips(context: Context, run: Run): Promise<Run> {
     if (run.state !== "SHOT_PLANNING" || run.pauseReason) throw new AssemblyInterrupted(null);
     const brief = this.brief(run);
-    if (this.admitNarration && brief.formatKey === "explainer") {
+    if (this.admitNarration) {
       const db = this.runs.store.scoped(context);
       const shots = await this.plannedShots(db, run);
-      await narrationBudgetFloor(this.runs, context, run, shots);
+      await narrationBudgetFloor(this.runs, context, run, shots, brief.formatKey === "explainer");
       await this.admitNarration(context, run, brief);
     }
     await this.prepare(context, run);
@@ -219,6 +219,8 @@ export class RunPlanning {
           where: { id: step.id, state: "PENDING" },
           data: {
             state: "SUCCEEDED",
+            // Pre-upgrade requests used an empty body for the same unchanged cut.
+            ...(JSON.stringify(step.input) === "{}" && { input: { unchanged: true } }),
             output: await assemblyStageOutput(scoped, run.id, output, artifacts),
             finishedAt: new Date(),
           },

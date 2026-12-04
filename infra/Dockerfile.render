@@ -21,7 +21,7 @@ RUN python3 -m venv /opt/align \
 
 FROM node:24-bookworm-slim AS native-tools
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y ffmpeg espeak fonts-dejavu-core openssl python3 \
+    && apt-get install --no-install-recommends -y ffmpeg espeak fontconfig fonts-dejavu-core fonts-noto-core fonts-noto-cjk openssl python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=alignment-build /opt/align /opt/align
 ENV ALIGNMENT_PYTHON_PATH=/opt/align/bin/python

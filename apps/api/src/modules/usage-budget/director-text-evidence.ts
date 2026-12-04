@@ -25,6 +25,12 @@ export function applyDirectorObservation(
   if (!state.directorAccepted || state.googleId !== result.googleId)
     throw new ConflictException("Director response has no matching acceptance");
   if (state.phase === "SUCCEEDED") return;
+  if (
+    event.kind === "DIRECTOR_UNREADABLE" &&
+    (result.providerStatus !== "unavailable" ||
+      (state.directorEnded && state.directorEnded !== "unavailable"))
+  )
+    return;
   merge(state, result);
   state.directorEnded = result.providerStatus;
 }

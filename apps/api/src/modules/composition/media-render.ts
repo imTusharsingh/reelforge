@@ -61,7 +61,7 @@ export class MediaRenderer {
       if (seconds < 30 || seconds > 45)
         throw new LocalAssemblyFailure("RENDER_DURATION_UNSUPPORTED", "Unsupported video duration");
       const clips = await this.prepareClips(input, root);
-      const narration = await this.prepareNarration(input, root, seconds);
+      const narration = await this.prepareNarration(input, root);
       const music = join(root, "music");
       await this.materialize(input.workspaceId, input.music, music);
       // The mix pads voice to the video duration later. Align only the paced speech:
@@ -146,11 +146,7 @@ export class MediaRenderer {
     }
   }
 
-  private async prepareNarration(
-    input: NarrationInput,
-    root: string,
-    maximum?: number,
-  ): Promise<string> {
+  private async prepareNarration(input: NarrationInput, root: string): Promise<string> {
     if (!NarratorPaceSchema.safeParse(input.pace).success)
       throw new LocalAssemblyFailure("NARRATION_PACE_UNSUPPORTED", "Unsupported narration pace");
     const raw = join(root, "raw-voice"),
@@ -163,7 +159,6 @@ export class MediaRenderer {
       raw,
       "-af",
       `atempo=${input.pace}`,
-      ...(maximum === undefined ? [] : ["-t", String(maximum)]),
       "-ar",
       "16000",
       "-ac",
@@ -179,7 +174,7 @@ export class MediaRenderer {
     root: string,
     maximum: number,
   ): Promise<{ cues: CaptionCue[] } & WordAlignment> {
-    const duration = Math.min(await this.narrationDuration(path), maximum);
+    const duration = await this.narrationDuration(path);
     const aligned = await this.aligner.alignMeasured(
       path,
       input.transcript,
@@ -187,6 +182,11 @@ export class MediaRenderer {
       root,
       duration,
     );
+    if ((aligned.words.at(-1)?.end ?? Infinity) > maximum)
+      throw new LocalAssemblyFailure(
+        "NARRATION_TOO_LONG",
+        "The final spoken word exceeds the delivered cut.",
+      );
     const cues = await this.aligner.alignPhrases(
       path,
       input.transcript,

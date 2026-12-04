@@ -1,3 +1,4 @@
+import { persistWake } from "../runs/wake/wake-queue.js";
 import { type ProviderFailure } from "@reelforge/ai-providers";
 import { ConflictException, Injectable } from "@nestjs/common";
 import { ShotSpecSchema } from "@reelforge/contracts";
@@ -53,17 +54,14 @@ export class RunFallback {
             finishedAt: new Date(),
           },
         });
-        const shot = ShotSpecSchema.parse(failed.input);
-        await db.videoRunStep.create({
-          data: {
-            workspaceId: context.workspaceId,
-            runId: run.id,
-            key: failed.key,
-            attempt: failed.attempt + 1,
-            idempotencyKey: `${run.id}:${shot.ordinal}:${failed.attempt + 1}`,
-            input: shot,
-          },
-        });
+        const replacement = await fallbackShot(db, current, failed);
+        if (this.runs.store.useWakeOutbox)
+          await persistWake(
+            tx,
+            this.runs.job(context, run.id, replacement.id),
+            current.revision + 1,
+            0,
+          );
         await clearResolvedSubmissionHold(db, tx, current, step.id);
         const warning = estimate.baseEstimateMinor > pinnedBudget(current).targetMinor;
         return { value: true, payload: { ...estimate, warning } };
@@ -122,4 +120,18 @@ export class RunFallback {
       return null;
     }
   }
+}
+
+async function fallbackShot(db: Scoped, run: Run, failed: Step): Promise<Step> {
+  const shot = ShotSpecSchema.parse(failed.input);
+  return db.videoRunStep.create({
+    data: {
+      workspaceId: run.workspaceId,
+      runId: run.id,
+      key: failed.key,
+      attempt: failed.attempt + 1,
+      idempotencyKey: `${run.id}:${shot.ordinal}:${failed.attempt + 1}`,
+      input: shot,
+    },
+  });
 }

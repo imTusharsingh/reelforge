@@ -1,3 +1,4 @@
+import { recordActiveRunWake } from "../runs/wake/wake-queue.js";
 import {
   archivedReceiptChanged,
   foldPayload,
@@ -343,6 +344,8 @@ async function postEvent(
       }),
     },
   });
+  if (pollingPause === null && !failStage && process.env.RUN_QUEUE_BACKEND === "outbox")
+    await recordActiveRunWake(tx, { ...run, pauseReason: null }, run.revision + 1);
   if (shouldHold)
     await recordRunHold(tx, run, { state: run.state, pauseReason: ownHold }, run.revision + 1);
   await publishFoldEvent(tx, step, run, {

@@ -22,6 +22,10 @@ describe("V5 evidence for V6", () => {
       narrationPacingFailure("explainer", 30, [{ text: "facts", start: 28, end: 29 }]),
     ).toBeUndefined();
     expect(narrationPacingFailure("story", 30, words)).toBeUndefined();
+    for (const format of ["story", "explainer", "top-3"] as const)
+      expect(
+        narrationPacingFailure(format, 30, [{ text: "last", start: 29.7, end: 30.2 }]),
+      ).toContain("last word");
   });
   it.each([true, false])(
     "loads V5 evidence with separate rendered captions %s",

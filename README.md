@@ -161,6 +161,16 @@ The API and worker use only the current workspace’s saved AI provider keys, in
 
 **Upgrade from environment-based credentials:** Pause incoming generation (including scheduled discovery) while keeping the old workers and credentials available to finish existing runs and settle already submitted jobs. Check that none are waiting on a provider or on manual reconciliation before replacing the workers. Do not move an unresolved job to a different provider account or retry it as a new job. Keep `PROVIDER_KEY_ENCRYPTION_KEY` stable between deploys. Runs queued after the upgrade pin encrypted credential versions. Replacing or removing a key in Settings changes future runs without changing those versions. Let pre-upgrade runs settle before rotating their credentials. Do not revoke an original key at the provider until accepted jobs using it have been reconciled. Once the old workers are drained, deploy the API and worker together, and let workspace owners add their own keys before starting new paid work.
 
+### PR #182 migration and credential rollout
+
+Apply all nine PR migrations in name order before starting the API, workers, relay or reaper. The original seven add provider key versions, workspace model settings, the run wake outbox, consumer leases, the render task journal, render reap backoff (`next_reap_at`) and bounded wake repair (`repair_attempts`). The final two, `20261204000000_validate_workspace_provider_models` and `20261204010000_render_and_text_recovery`, validate model settings, preserve completed render claims, index pending text recovery and update the two starter credits. Verify the final migration completed. The model CHECK is installed without a scan, then validated in its own transaction. If the five-second lock wait expires, clear contention, inspect the failed migration for committed statements and resolve its Prisma status before retrying. Drain old workers before the new director journal events are enabled.
+
+If upgrading a prerelease ECS deployment, drain its render consumer and reaper and reconcile outstanding staged completions before switching versions. Earlier reaper rows did not record whether an expiry or an authorization change stopped the task.
+
+Key removal stops selection for new runs immediately. The worker reclaims retired encrypted versions after the last pinned run and its outstanding provider work or liability have settled. Deployments using the optional OpenAI report fallback receive deterministic reports until the owner supplies a workspace Gemini key for AI narratives.
+
+For a four-core Oracle A1, start with `VIDEO_RUN_WORKER_CONCURRENCY=1`. The Redis worker default is four concurrent jobs. Compare render time and memory on your VM before increasing it.
+
 ### Staging and production
 
 - Apply migrations before starting the new API and worker. Keep Redis/BullMQ for the initial beta unless the outbox path has been staged. Before switching queues, pause new work and drain old jobs and provider reconciliation holds; changing the backend does not move in-flight jobs.

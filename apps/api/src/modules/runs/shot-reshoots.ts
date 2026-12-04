@@ -20,7 +20,7 @@ export async function shotReshoots(
 }
 
 /** A refused or abandoned reshoot can produce its usable clip on a later physical attempt. */
-export function completedRedos<T extends Pick<Step, "state" | "key" | "attempt">>(
+export function completedRedos<T extends Pick<Step, "state" | "key" | "attempt" | "input">>(
   steps: T[],
   requests: Awaited<ReturnType<typeof shotReshoots>>,
 ): T[] {
@@ -28,7 +28,11 @@ export function completedRedos<T extends Pick<Step, "state" | "key" | "attempt">
     .filter((step) => step.state === "SUCCEEDED")
     .sort((a, b) => a.attempt - b.attempt);
   return [
-    ...successes.filter((step) => step.key === "REEDIT"),
+    ...successes.filter(
+      (step) =>
+        step.key === "REEDIT" &&
+        !z.object({ unchanged: z.literal(true) }).safeParse(step.input).success,
+    ),
     ...requests.flatMap(
       (request) =>
         successes.find((step) => step.key === request.key && step.attempt >= request.attempt) ?? [],

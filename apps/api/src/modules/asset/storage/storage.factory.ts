@@ -68,5 +68,6 @@ function createS3Adapter(env: NodeJS.ProcessEnv): StoragePort {
       ? (command, expiresIn): Promise<string> => getSignedUrl(client, command, { expiresIn })
       : undefined,
     uploadBucket ? new S3DirectUpload(client, uploadBucket) : undefined,
+    !endpoint,
   );
 }

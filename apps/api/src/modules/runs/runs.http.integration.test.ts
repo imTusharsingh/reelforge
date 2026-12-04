@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { assertFinalRedirect } from "./runs.http-media-redirect.fixture.js";
 import { assertOwnerReportedTextEvidence } from "./runs.http-text-evidence.fixture.js";
 import { TokenVault } from "../social-accounts/token-vault.js";
-import { runProviderKeyPins } from "../openai/provider-key-version.js";
+import { reclaimProviderKeys, runProviderKeyPins } from "../openai/provider-key-version.js";
 import { ProviderKeys } from "../openai/provider-keys.js";
 import { RunsModule } from "./runs.module.js";
 import { RunsService } from "./runs.service.js";
@@ -142,7 +142,14 @@ describe.skipIf(!process.env.DATABASE_URL)("V3 run HTTP boundary", () => {
       await expect(
         keys.resolve({ ...t.context, role: "VIEWER" }, "gemini", firstPins!.gemini),
       ).rejects.toThrow("Editor permission");
+      await reclaimProviderKeys(t.db, t.context.workspaceId);
       expect(await keys.resolve(t.context, "gemini", secondPins!.gemini)).toBe(nextKey);
+      await t.control.cancel(t.context, second.id);
+      await reclaimProviderKeys(t.db, t.context.workspaceId);
+      await expect(keys.resolve(t.context, "gemini", secondPins!.gemini)).rejects.toThrow(
+        "saved provider key",
+      );
+      expect(await keys.resolve(t.context, "gemini", firstPins!.gemini)).toBe(key);
       await expect(keys.resolve(other.context, "gemini", firstPins!.gemini)).rejects.toThrow(
         "saved provider key",
       );

@@ -37,7 +37,6 @@ import { PlanningReferenceAssetsService } from "../asset/planning-reference-asse
 import { PlanningPromptService } from "../config/planning-prompt.service.js";
 import { planningPromptReceiptSchema, PlanningService } from "../script/planning.service.js";
 import { type Context, type Run, type Step } from "../runs/runs.types.js";
-import { pinnedBudget, runEstimate } from "../usage-budget/run-envelope.js";
 import { MediaAccess } from "./media-access.js";
 import { MediaAccounts } from "./media-accounts.js";
 import { MediaJobs } from "./media-jobs.js";
@@ -346,13 +345,8 @@ export class MediaPlanning {
       );
       if (shots.some((shot) => !Number.isInteger(shot.durationSeconds)))
         throw new Error("Omni requires integer-second shots");
-      runEstimate(
-        shots,
-        false,
-        pinnedBudget(run).hardCapMinor,
-        undefined,
-        runProviderModels(run.inputSnapshot),
-      );
+      // Budget admission belongs to SHOT_PLANNING, after the valid paid plan is saved.
+      // That boundary checks the cheapest feasible cut, then the actual fitted requests.
     }
   }
   private async textReceipt(

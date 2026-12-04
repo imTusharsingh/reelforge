@@ -38,8 +38,7 @@ The stage handler may wait on persisted narration/music jobs inside the worker,
 never in a browser HTTP request. Known jobs resume by polling, including after a
 worker restart. A missing job id on an interrupted paid intent requires human
 reconciliation. The output is real 720p video normalized to 1080x1920/24 fps
-H.264/AAC, with cuts/crossfades, native ambience at -18 dB, a ducked instrumental
-music bed, -14 LUFS normalization, captions inside the safe zone and a cover.
+H.264/AAC with cuts and crossfades. Only narration and the voice-ducked instrumental bed enter the final −14 LUFS mix. Clip audio is discarded. Captions stay inside the safe zone and the render includes a cover.
 
 ## Local alignment deployment
 
@@ -63,7 +62,7 @@ Italian, supported short aliases such as en and it, and available ISO 639-3 code
 use the same resolver as rendering. Preflight is entirely local and uses no
 provider credentials.
 
-ReelForge aligns to the paced narration before
+ReelFurnace aligns to the paced narration before
 adding the final mix's silence. Aeneas analyzes both the narration and eSpeak
 reference at 22,050 Hz. A separate phrase alignment controls how long the whole
 caption is displayed. Each unrepaired, usable word timing retains at least one
@@ -161,7 +160,7 @@ returned Gemini ID in the text attempt journal, then performs only GETs for that
 ID. Loss of the POST acknowledgement without a persisted ID remains an unknown
 submission and does not authorize an automatic retry.
 
-Polling is bounded. An unavailable interaction retains its budget reservation and
+Polling slows after 15 minutes and stops after 30 minutes or a permanent read denial. After restoring access, a workspace owner can issue one read-only probe of the pinned interaction via `POST /api/v1/runs/:id/steps/:stepId/probe-director?workspaceId=…`. An unavailable interaction retains its budget reservation and
 requires reconciliation; it is not evidence of a refund or a new charge. An
 accepted interaction can still be collected after cancellation without restarting
 planning. Drain older workers before enabling this revision, as they cannot read

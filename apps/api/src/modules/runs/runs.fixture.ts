@@ -36,7 +36,7 @@ class FixtureRunsStore extends RunsStore {
   ) {
     super(db);
   }
-  public override async listRecoveryWorkspaces(): Promise<{ id: string }[]> {
+  public override async listRecoveryWorkspaces(): ReturnType<RunsStore["listRecoveryWorkspaces"]> {
     const active = await super.listRecoveryWorkspaces();
     return active.filter(({ id }) => id === this.workspaceId);
   }

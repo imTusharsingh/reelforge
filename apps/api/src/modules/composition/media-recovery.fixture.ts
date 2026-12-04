@@ -1,3 +1,7 @@
+import type { AuthenticatedRequest } from "../identity/auth.guard.js";
+import { RunsController } from "../runs/runs.controller.js";
+import { WorkspaceRepository } from "../workspace/workspace.repository.js";
+import { WorkspaceService } from "../workspace/workspace.service.js";
 import type { WordAligner, WordAlignment } from "./media-alignment.js";
 import { vi } from "vitest";
 import { createHash } from "node:crypto";
@@ -235,3 +239,36 @@ export function fixtureSceneAlignment(
     ),
   );
 }
+
+export function offlineMediaPorts(
+  t: Tenant,
+  outputs: unknown[] = [],
+): ReturnType<typeof fakeMediaPorts> {
+  return fakeMediaPorts(
+    t.context.workspaceId,
+    t.storage,
+    { audio: Buffer.from("audio"), clip: Buffer.from("clip"), image: Buffer.from("image") },
+    outputs,
+  );
+}
+
+export async function requestUnchangedReedit(t: Tenant): Promise<void> {
+  const controller = new RunsController(
+    t.runs,
+    new WorkspaceService(t.db, new WorkspaceRepository(t.db)),
+    t.control,
+    t.artifacts,
+  );
+  await controller.reedit(
+    { principal: { userId: t.context.userId } } as AuthenticatedRequest,
+    t.run.id,
+    t.context.workspaceId,
+  );
+}
+
+export const fixtureNarrator = {
+  providerId: "gemini" as const,
+  voiceId: "fixture-voice",
+  language: "English",
+  pace: 1,
+};

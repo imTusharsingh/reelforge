@@ -8,28 +8,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultProviderModels, Interactions, ProviderHttp } from "@reelforge/ai-providers";
 import { RunsQueue } from "../runs/runs.queue.js";
 import { AssemblyManifestSchema, ShotSpecSchema } from "@reelforge/contracts";
-import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
+import { runsFixture } from "../runs/runs.fixture.js";
 import { scriptFixture, shotsFixture, planningFixture } from "../script/planning.fixture.js";
 import { ReferenceLibraryService } from "../reference-library/reference-library.service.js";
 import { AssetService } from "../asset/asset.service.js";
 import { fixtureMedia } from "./media-fixture.fixture.js";
-import { fakeMediaPorts, fixtureSceneAlignment } from "./media-recovery.fixture.js";
+import {
+  fakeMediaPorts,
+  fixtureSceneAlignment,
+  fixtureNarrator as narrator,
+  offlineMediaPorts,
+  requestUnchangedReedit,
+} from "./media-recovery.fixture.js";
 import { bindMedia } from "./media-bindings.fixture.js";
 
-const narrator = {
-  providerId: "gemini" as const,
-  voiceId: "fixture-voice",
-  language: "English",
-  pace: 1,
-};
-function offline(t: Tenant, outputs: unknown[] = []): ReturnType<typeof fakeMediaPorts> {
-  return fakeMediaPorts(
-    t.context.workspaceId,
-    t.storage,
-    { audio: Buffer.from("audio"), clip: Buffer.from("clip"), image: Buffer.from("image") },
-    outputs,
-  );
-}
 describe.skipIf(
   !process.env.DATABASE_URL ||
     !existsSync(process.env.FFMPEG_PATH ?? "/usr/bin/ffmpeg") ||
@@ -225,7 +217,13 @@ describe.skipIf(
       access.modules,
       () => ({ execute: review }) as unknown as RunCritic,
     ).onModuleInit();
+    await review(t.context, current, t.brief, null, 1);
+    review.mockClear();
+    const dispatch = vi.spyOn(accounts, "dispatchTextAttempt");
+    await requestUnchangedReedit(t);
     await expect(t.engine.process(job)).rejects.toThrow("processes the reshoot");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(render).toHaveBeenCalledTimes(1);
     const rows = t.store.scoped(t.context).videoRunStep;
     const reshoot = await rows.findFirstOrThrow({
       where: { runId: current.id, key: "shot-1", attempt: 3 },
@@ -272,7 +270,7 @@ describe.skipIf(
     async (kind) => {
       const t = await fixture.tenant("L2", 30, narrator, false);
       const invalid = { ...scriptFixture(), wordCount: 1 };
-      const native = offline(t, [invalid, invalid]);
+      const native = offlineMediaPorts(t, [invalid, invalid]);
       const { access, accounts } = bindMedia(t, native);
       const submit = vi.spyOn(native.text, "complete");
       const job = t.runs.job(t.context, t.run.id);
@@ -332,7 +330,7 @@ describe.skipIf(
     const shots = shotsFixture({ ...planningFixture(), runId: t.run.id, brief: t.brief }).map(
       (shot) => ({ ...shot, workspaceId: t.context.workspaceId, durationSeconds: 5 }),
     );
-    const native = offline(t, [
+    const native = offlineMediaPorts(t, [
       scriptFixture(),
       shots,
       { character: null, styleFrame: "Leaves", keyframePrompts: shots.slice(1).map(() => "Leaf") },

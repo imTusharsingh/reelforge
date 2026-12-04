@@ -18,8 +18,11 @@ import {
 export class RunsStore {
   public useWakeOutbox = false;
   public constructor(@Inject("DATABASE") public readonly db: Database) {}
-  public listRecoveryWorkspaces(): Promise<{ id: string }[]> {
-    return this.db.workspace.findMany({ where: { archivedAt: null }, select: { id: true } });
+  public listRecoveryWorkspaces(): Promise<{ id: string; archivedAt: Date | null }[]> {
+    return this.db.workspace.findMany({
+      where: { OR: [{ archivedAt: null }, { providerCredentialVersions: { some: {} } }] },
+      select: { id: true, archivedAt: true },
+    });
   }
   public scoped(context: Context, tx?: Transaction): Scoped {
     return tx ? scopedTransaction(tx, context) : foundationWorkspaceGuard(this.db, context);
@@ -78,6 +81,7 @@ export class RunsStore {
         select: { state: true, pauseReason: true, inputSnapshot: true },
       });
       const { pauseReason } = current;
+      await fenceInterruptedRender(tx, run, current);
       await recordRunHold(tx, run, current, run.revision + 1);
       if (this.useWakeOutbox && (run.state !== current.state || (run.pauseReason && !pauseReason)))
         await recordActiveRunWake(tx, { ...run, ...current }, run.revision + 1);
@@ -181,4 +185,23 @@ async function appendHoldEvent(
       payload: { reason: hold },
     },
   });
+}
+
+async function fenceInterruptedRender(
+  tx: Transaction,
+  run: Run,
+  current: Pick<Run, "state" | "pauseReason">,
+): Promise<void> {
+  if (
+    run.state === "ASSEMBLING" &&
+    (current.pauseReason || current.state === "CANCELED" || current.state === "FAILED")
+  )
+    await tx.runRenderTask.updateMany({
+      where: {
+        workspaceId: run.workspaceId,
+        runId: run.id,
+        OR: [{ reapedAt: null, stopRequestedAt: null }, { adoptAfterExpiry: true }],
+      },
+      data: { stopRequestedAt: new Date(), adoptAfterExpiry: false },
+    });
 }

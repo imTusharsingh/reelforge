@@ -41,6 +41,7 @@ export type TextEvidenceKind =
   | "SENDER_RETIRED"
   | "DIRECTOR_ACCEPTED"
   | "DIRECTOR_ENDED"
+  | "DIRECTOR_UNREADABLE"
   | "NOT_DISPATCHED"
   | "REJECTED"
   | "SUCCEEDED"
@@ -287,6 +288,7 @@ function applyObservation(state: TextAttemptState, event: Evidence): void {
       }).parse(event.data);
       return;
     case "DIRECTOR_ACCEPTED":
+    case "DIRECTOR_UNREADABLE":
     case "DIRECTOR_ENDED":
       applyDirectorObservation(state, event, mergeObservation);
       break;

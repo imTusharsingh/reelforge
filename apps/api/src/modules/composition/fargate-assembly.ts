@@ -54,6 +54,21 @@ export async function fargateAssembly({
   const reference = taskReference.parse(scope);
   const ready = await readRenderCompletion(storage, reference);
   if (ready) return ready;
+  const stopped = await store.db.runRenderTask.findFirst({
+    where: {
+      workspaceId: scope.workspaceId,
+      runId: scope.runId,
+      attemptId: scope.attemptId,
+      inputChecksum: scope.inputChecksumSha256,
+      adoptAfterExpiry: true,
+      reapedAt: { not: null },
+    },
+  });
+  if (stopped)
+    throw new LocalAssemblyFailure(
+      "LOCAL_RENDER_FAILED",
+      "The expired render has no saved completion. Reconcile the original task before starting another render.",
+    );
   const dispatch = await admitFargateRender(store, context, scope, settings);
   const remaining = renderLaunchWindowMs - (Date.now() - Date.parse(dispatch.admittedAt));
   if (remaining <= 0)

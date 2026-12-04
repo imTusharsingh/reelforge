@@ -2737,6 +2737,7 @@ model VideoRunStep {
   run            VideoRun               @relation(fields: [workspaceId, runId], references: [workspaceId, id], onDelete: Cascade)
   renderTasks  RunRenderTask[]
   events         RunEvent[]
+  textRecoveryWork TextRecoveryWork?
   textEvidence   TextAttemptEvidence[]
   textProjection TextAttemptProjection?
   textCredits    UsageAdjustment[]
@@ -2762,12 +2763,23 @@ model RunRenderTask {
   taskArn        String?   @map("task_arn")
   reapAfter      DateTime  @map("reap_after") @db.Timestamptz(6)
   stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz(6)
+  adoptAfterExpiry Boolean @default(false) @map("adopt_after_expiry")
   nextReapAt     DateTime? @map("next_reap_at") @db.Timestamptz(6)
   reapedAt       DateTime? @map("reaped_at") @db.Timestamptz(6)
   stage          VideoRunStep @relation(fields: [workspaceId, runId, stageId], references: [workspaceId, runId, id], onDelete: Cascade, map: "run_render_tasks_stage_fk")
 
   @@index([reapedAt, reapAfter], map: "run_render_tasks_reap")
   @@map("run_render_tasks")
+}
+
+model TextRecoveryWork {
+  workspaceId String @map("workspace_id") @db.Uuid
+  attemptId String @map("attempt_id") @db.Uuid
+  token String @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  hasSpool Boolean @default(false) @map("has_spool")
+  attempt VideoRunStep @relation(fields: [workspaceId, attemptId], references: [workspaceId, id], onDelete: Cascade)
+  @@id([workspaceId, attemptId])
+  @@map("text_recovery_work")
 }
 
 model TextAttemptEvidence {

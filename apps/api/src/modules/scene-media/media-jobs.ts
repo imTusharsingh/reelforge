@@ -24,8 +24,6 @@ import { InvalidProviderMedia } from "../openai/provider-audio.js";
 class TerminalMediaJobFailure extends ConflictException {}
 export class MediaChecksumMismatch extends Error {}
 
-const fullNarration = z.object({ spec: z.object({ fullAudio: z.literal(true) }) });
-
 type CompletedMedia = { receipt: MediaReceipt; artifact: Artifact };
 @Injectable()
 export class MediaJobs {
@@ -184,11 +182,8 @@ export class MediaJobs {
       await this.access.runs.events?.publish(event);
       throw new TerminalMediaJobFailure(code);
     }
-    // Early narration must retain the whole signal. The persisted flag also applies after a restart.
-    const trim =
-      key === "narration" && fullNarration.safeParse(step.input).success
-        ? undefined
-        : seconds || undefined;
+    // Measure the complete source even for jobs admitted before the timing preflight.
+    const trim = key === "narration" ? undefined : seconds || undefined;
     const media = await port.fetch(step.providerJobId!, trim).catch(async (error: unknown) => {
       if (key !== "narration" && key !== "music") throw error;
       if (!(error instanceof InvalidProviderMedia || error instanceof InvalidAudioPayload))

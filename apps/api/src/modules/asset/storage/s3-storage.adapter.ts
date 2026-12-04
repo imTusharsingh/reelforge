@@ -23,20 +23,28 @@ type GetSigner = (command: GetObjectCommand, expiresIn: number) => Promise<strin
 type ObjectLocation = { workspaceId: string; objectKey: string };
 
 export class S3StorageAdapter implements StoragePort {
+  public readonly expiresRunDrafts = true;
   public constructor(
     private readonly client: Pick<S3Client, "send">,
     private readonly bucket: string,
     private readonly signer?: GetSigner,
     public readonly directUpload?: DirectUploadPort,
+    private readonly tagRetention = true,
   ) {}
 
   public async putObject(input: StoragePutInput): Promise<StoragePutResult> {
     if (!input.body.byteLength) throw new Error("Refusing to store an empty object");
     const checksumSha256 = sha256Hex(input.body);
+    const retention = input.objectKey.startsWith("runs/draft/")
+      ? "draft"
+      : input.objectKey.startsWith("render-staging/")
+        ? "render-staging"
+        : undefined;
     await this.client.send(
       new PutObjectCommand({
         ...this.location(input),
         Body: input.body,
+        ...(this.tagRetention && retention && { Tagging: `rf-retention=${retention}` }),
         ContentType: input.contentType,
         ...(this.signer && { ChecksumSHA256: sha256Base64(checksumSha256) }),
       }),

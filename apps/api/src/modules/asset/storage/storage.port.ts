@@ -52,6 +52,7 @@ export type DirectUploadPort = {
 };
 
 export interface StoragePort {
+  readonly expiresRunDrafts?: boolean;
   readonly directUpload?: DirectUploadPort | undefined;
   signedVersionedDownload?(input: VersionedDownload): Promise<string | undefined>;
   openObject?(

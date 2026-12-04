@@ -46,7 +46,7 @@ export async function assertCriticRevision(
       runId: run.id,
       OR: [{ key: "REEDIT" }, { key: { startsWith: "shot-" }, attempt: { gt: 1 } }],
     },
-    select: { key: true, state: true, attempt: true },
+    select: { key: true, state: true, attempt: true, input: true },
   });
   const revision = 1 + completedRedos(changes, await shotReshoots(db, run.id)).length;
   if (

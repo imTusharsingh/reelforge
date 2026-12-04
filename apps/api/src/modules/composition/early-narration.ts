@@ -32,8 +32,6 @@ export class EarlyNarration {
   ) {}
 
   public async check(context: Context, run: Run, brief: ChannelBrief): Promise<void> {
-    // Other formats may intentionally use longer unvoiced passages.
-    if (brief.formatKey !== "explainer") return;
     try {
       await this.measure(context, run, brief);
     } catch (error) {

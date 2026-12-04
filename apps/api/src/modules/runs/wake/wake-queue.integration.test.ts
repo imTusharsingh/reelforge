@@ -81,6 +81,50 @@ describe.skipIf(!process.env.DATABASE_URL)("durable queue connects to the run se
     }
   });
 
+  it("keeps L1 approval and its stage wake together if the queue caller dies", async () => {
+    const t = await tenant("L1");
+    await t.engine.process(t.runs.job(t.context, t.run.id));
+    t.store.useWakeOutbox = true;
+    vi.spyOn(t.runs, "enqueue").mockRejectedValueOnce(new Error("lost after commit"));
+    await expect(t.control.approve(t.context, t.run.id)).rejects.toThrow("lost after commit");
+    const wake = await t.db.runWake.findFirstOrThrow({
+      where: { runId: t.run.id, completedAt: null },
+    });
+    expect(wake.job).toMatchObject({ userId: t.context.userId, stage: "PLANNING" });
+    await consumeRunWake(
+      t.db,
+      { v: 1, wakeId: wake.id, workspaceId: t.context.workspaceId },
+      t.engine.process.bind(t.engine),
+    );
+    expect((await t.store.get(t.context, t.run.id)).state).toBe("SCRIPTING");
+  });
+
+  it("rearms a consumed child exactly once when the same owner resumes", async () => {
+    const t = await tenant();
+    const run = await generating(t);
+    t.store.useWakeOutbox = true;
+    const queue = new WakeQueue(t.db);
+    t.runs.queue = queue;
+    const shot = await t.db.videoRunStep.findFirstOrThrow({
+      where: { runId: run.id, key: "shot-0" },
+    });
+    const job = t.runs.job(t.context, run.id);
+    await queue.fanout(job, [shot.id], run.revision);
+    const where = { runId: run.id, dedupeKey: { startsWith: "shot:" + shot.id } };
+    const old = await t.db.runWake.findFirstOrThrow({ where });
+    await t.db.videoRun.update({ where: { id: run.id }, data: { pauseReason: "EMERGENCY_STOP" } });
+    await consumeRunWake(
+      t.db,
+      { v: 1, wakeId: old.id, workspaceId: run.workspaceId },
+      t.engine.process.bind(t.engine),
+    );
+    await t.control.resume(t.context, run.id);
+    await queue.fanout(job, [shot.id], run.revision + 1);
+    await queue.fanout(job, [shot.id], run.revision + 2);
+    expect(await t.db.runWake.count({ where })).toBe(2);
+    expect(await t.db.runWake.count({ where: { ...where, completedAt: null } })).toBe(1);
+  });
+
   it("fans out each shot once and records a parent wake when a child settles", async () => {
     const t = await tenant();
     await generating(t);

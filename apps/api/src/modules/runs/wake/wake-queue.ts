@@ -25,12 +25,13 @@ const stages = z.enum([
 const snapshotActor = z.object({
   actorId: z.uuid().optional(),
   continuationActorId: z.uuid().optional(),
+  continuationRevision: z.int().nonnegative().optional(),
   traceparent: z.string().optional(),
 });
 
 export async function saveResume(
   db: Scoped,
-  run: Pick<Run, "id" | "inputSnapshot">,
+  run: Pick<Run, "id" | "inputSnapshot" | "revision">,
   state: Run["state"],
   userId: string,
 ): Promise<void> {
@@ -41,7 +42,11 @@ export async function saveResume(
     data: {
       state,
       pauseReason: null,
-      inputSnapshot: json({ ...snapshot, continuationActorId: userId }),
+      inputSnapshot: json({
+        ...snapshot,
+        continuationActorId: userId,
+        continuationRevision: run.revision + 1,
+      }),
     },
   });
 }
@@ -54,12 +59,13 @@ export async function recordActiveRunWake(
     pauseReason: string | null;
   },
   revision: number,
+  actor?: string,
 ): Promise<void> {
   const stage = stages.safeParse(run.state).data;
   if (!stage || run.pauseReason) return;
   const snapshot = snapshotActor.safeParse(run.inputSnapshot).data;
   if (!snapshot) return;
-  const userId = snapshot.continuationActorId ?? snapshot.actorId;
+  const userId = actor ?? snapshot.continuationActorId ?? snapshot.actorId;
   if (!userId) return;
   const job: RunJob = {
     workspaceId: run.workspaceId,
@@ -91,9 +97,25 @@ export class WakeQueue implements RunQueuePort {
 
   public async fanout(job: RunJob, stepIds: string[], revision: number): Promise<void> {
     await this.db.$transaction(async (tx) => {
+      const run = await tx.videoRun.findFirstOrThrow({
+        where: { id: job.runId, workspaceId: job.workspaceId },
+        select: { inputSnapshot: true, state: true, pauseReason: true },
+      });
+      const continuation = snapshotActor.parse(run.inputSnapshot);
+      if (
+        run.state !== "GENERATING" ||
+        run.pauseReason ||
+        (continuation.continuationActorId && continuation.continuationActorId !== job.userId)
+      )
+        return;
+      const epoch = continuation.continuationRevision;
       for (const stepId of stepIds) {
         const child = { ...job, stepId };
-        await recordRunWake(tx, child, `shot:${stepId}:${child.userId}`);
+        await recordRunWake(
+          tx,
+          child,
+          `shot:${stepId}:${child.userId}${epoch === undefined ? "" : ":" + epoch}`,
+        );
       }
       if (stepIds.length === 0) await persistWake(tx, job, revision, 0);
     });
@@ -105,7 +127,7 @@ export class WakeQueue implements RunQueuePort {
   }
 }
 
-function persistWake(
+export function persistWake(
   tx: Pick<Transaction, "runWake">,
   job: RunJob,
   revision: number,

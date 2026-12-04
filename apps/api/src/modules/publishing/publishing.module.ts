@@ -3,6 +3,7 @@ import { AutomationPolicy } from "./automation-policy.js";
 import { AutomationSlots } from "./automation-slots.js";
 import { PublishingAutomation } from "./automation.service.js";
 import { AutomationController } from "./automation.controller.js";
+import { RunsArtifacts } from "../runs/runs.artifacts.js";
 import { RunsStore } from "../runs/runs.store.js";
 import { Module } from "@nestjs/common";
 import { EmergencyStopPublishingSchedulePort } from "../admin/emergency-stop.adapters.js";
@@ -33,6 +34,7 @@ import { PublishingSessionVault } from "./publishing-session-vault.js";
   providers: [
     PublishingService,
     RunsStore,
+    RunsArtifacts,
     AutomationSlots,
     VideoRunPublishingSource,
     PublishingAutomation,

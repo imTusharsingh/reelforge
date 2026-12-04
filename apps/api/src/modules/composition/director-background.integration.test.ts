@@ -29,7 +29,9 @@ function nativeFor(t: Tenant, loseId = false): DirectorFixture {
     (shot, ordinal) => ({
       ...shot,
       workspaceId: t.context.workspaceId,
-      durationSeconds: 5,
+      durationSeconds:
+        Math.floor(t.brief.targetDurationSeconds / 6) +
+        (ordinal < t.brief.targetDurationSeconds % 6 ? 1 : 0),
       transition: ordinal === 0 ? "crossfade" : "cut",
     }),
   );
@@ -92,6 +94,27 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
   const fixture = runsFixture();
   afterEach(() => vi.unstubAllEnvs());
 
+  it("settles a valid full-length director plan before pricing the measured cut", async () => {
+    const t = await fixture.tenant("L2", 45, narrator, false);
+    const provider = nativeFor(t);
+    bindMedia(t, provider.native);
+    const job = t.runs.job(t.context, t.run.id);
+    await t.engine.process(job);
+    await t.engine.process(job);
+    const run = await t.store.get(t.context, t.run.id);
+    await t.db.videoRun.update({
+      where: { id: run.id },
+      data: {
+        inputSnapshot: { ...(run.inputSnapshot as Record<string, string>), approvedMaxMinor: 350 },
+      },
+    });
+    provider.finish();
+    await t.engine.process(job);
+    expect(await provider.step()).toMatchObject({ state: "SUCCEEDED" });
+    expect((await t.store.get(t.context, run.id)).state).toBe("SHOT_PLANNING");
+    expect(provider.native.submitted).toHaveLength(0);
+    expect(provider.post).toHaveBeenCalledOnce();
+  });
   it("continues the same paid job after a worker restart and settles once", async () => {
     const t = await fixture.tenant("L2", 30, narrator, false);
     const provider = nativeFor(t);
@@ -176,6 +199,78 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
     },
   );
 
+  it.each(["deadline", "permanent"] as const)(
+    "stops automated GETs on %s and allows one owner read of the original interaction",
+    async (reason) => {
+      const t = await fixture.tenant("L2", 30, narrator, false);
+      const provider = nativeFor(t);
+      bindMedia(t, provider.native);
+      const job = t.runs.job(t.context, t.run.id);
+      await t.engine.process(job);
+      await t.engine.process(job);
+      const step = await provider.step();
+      if (reason === "deadline")
+        await t.db.videoRunStep.update({
+          where: { id: step.id },
+          data: { startedAt: new Date(Date.now() - 31 * 60_000) },
+        });
+      else
+        provider.read.mockRejectedValueOnce(
+          new ProviderFailure("INVALID", true, 0, { status: 404 }),
+        );
+      await t.engine.process(job).catch(() => undefined);
+      expect((await t.store.get(t.context, t.run.id)).pauseReason).toContain("RECONCILE_REQUIRED");
+      await t.planning.recoverText(t.context);
+      expect(provider.read).toHaveBeenCalledOnce();
+      expect(
+        (await t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: step.id } }))
+          .reservedMinor,
+      ).toBeGreaterThan(0);
+      provider.finish();
+      await t.runs.probeHeldDirector!(t.context, t.run.id, step.id);
+      expect(provider.read).toHaveBeenCalledTimes(2);
+      expect(provider.post).toHaveBeenCalledOnce();
+      expect(
+        (await t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: step.id } }))
+          .reservedMinor,
+      ).toBe(0);
+    },
+  );
+  it("allows terminal confirmation after an identical spooled acceptance has been applied", async () => {
+    const t = await fixture.tenant("L2", 30, narrator, false);
+    const provider = nativeFor(t);
+    bindMedia(t, provider.native);
+    const job = t.runs.job(t.context, t.run.id);
+    await t.engine.process(job);
+    await t.engine.process(job);
+    const step = await provider.step();
+    const accepted = await t.db.textAttemptEvidence.findFirstOrThrow({
+      where: { attemptId: step.id, kind: "DIRECTOR_ACCEPTED" },
+    });
+    await t.artifacts.writeTextSpool(
+      t.context,
+      `runs/text-evidence/${step.id}/${accepted.nonce}/DIRECTOR_ACCEPTED.json`,
+      Buffer.from(JSON.stringify({ kind: accepted.kind, data: accepted.data })),
+    );
+    await t.control.cancel(t.context, t.run.id);
+    provider.read.mockResolvedValueOnce({
+      status: "terminal-without-output",
+      providerStatus: "failed",
+      usage: {},
+    });
+    await t.planning.recoverText(t.context);
+    await t.control.abandonTerminalText(t.context, t.run.id, step.id);
+    expect(
+      (await t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: step.id } }))
+        .reservedMinor,
+    ).toBe(0);
+    const reads = vi.spyOn(t.artifacts, "readTextSpool");
+    await t.planning.recoverText(t.context);
+    reads.mockClear();
+    await t.planning.recoverText(t.context);
+    expect(reads).not.toHaveBeenCalled();
+    expect(provider.post).toHaveBeenCalledOnce();
+  });
   it("holds when Gemini explicitly reports terminal failure", async () => {
     const t = await fixture.tenant("L2", 30, narrator, false);
     const provider = nativeFor(t);

@@ -259,6 +259,7 @@ export class RunGeneration {
     const event = await this.paid.finalizeRejected(context, step, error);
     await this.runs.events?.publish(event);
     if (
+      !this.runs.store.useWakeOutbox &&
       event.payload &&
       typeof event.payload === "object" &&
       "retryStepId" in event.payload &&

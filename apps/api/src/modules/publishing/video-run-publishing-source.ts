@@ -1,3 +1,5 @@
+import { RunsArtifacts } from "../runs/runs.artifacts.js";
+import { assemblyOutput } from "../composition/assembly-archive.js";
 import { createHash } from "node:crypto";
 import { ConflictException, Inject, Injectable } from "@nestjs/common";
 import {
@@ -32,6 +34,7 @@ export class VideoRunPublishingSource {
     private readonly runs: RunsStore,
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     @Inject(EMERGENCY_STOP_PORT) private readonly stop: EmergencyStopPort,
+    private readonly artifacts: RunsArtifacts,
   ) {}
   public async package(
     context: Context,
@@ -71,6 +74,7 @@ export class VideoRunPublishingSource {
           criticGatesPass(report);
     if (!gates || review?.state !== "SUCCEEDED" || !budget || !envelopeRoom(budget, 0))
       throw new ConflictException("The approved Short no longer has passing publishing gates");
+    await this.repairPendingManifest(context, run, archive?.output);
     const media = descriptors.safeParse(archive?.output).data?.storageArtifacts ?? [];
     const video = media.find((row) => row.kind === "final" && row.contentType === "video/mp4");
     const manifest = media.find((row) => row.kind === "manifest");
@@ -91,6 +95,16 @@ export class VideoRunPublishingSource {
       source: "video_run",
       videoChecksumSha256: video.checksumSha256,
     });
+  }
+  private async repairPendingManifest(context: Context, run: Run, output: unknown): Promise<void> {
+    const saved = assemblyOutput.safeParse(output).data;
+    if (saved?.pendingManifest && !saved.manifestArchiveInvalid) {
+      await this.artifacts.refreshManifests(context, run.id);
+      // The scheduler must take a fresh approval and revision snapshot after repair.
+      throw new ConflictException(
+        "The saved publishing manifest is being reconciled. Retry the dry-run slot.",
+      );
+    }
   }
   private async verify(
     context: Context,

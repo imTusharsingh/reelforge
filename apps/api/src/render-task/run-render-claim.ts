@@ -74,9 +74,9 @@ export async function claimAssemblyRender(
         previous?.dispatch &&
         (await tx.runRenderTask.findFirst({
           where: { attemptId: previous.attemptId, workspaceId: context.workspaceId, runId: run.id },
-          select: { stopRequestedAt: true, reapedAt: true },
+          select: { stopRequestedAt: true, reapedAt: true, adoptAfterExpiry: true },
         }));
-      if (cleanup && cleanup.stopRequestedAt && !cleanup.reapedAt)
+      if (cleanup && cleanup.stopRequestedAt && !cleanup.reapedAt && !cleanup.adoptAfterExpiry)
         throw new AssemblyInterrupted(15_000);
       const task = renderTaskSchema.parse({
         ...inputs,
@@ -86,7 +86,7 @@ export async function claimAssemblyRender(
         attemptId: previous?.attemptId ?? nextAttempt,
       });
       const reuse =
-        !(cleanup && cleanup.reapedAt) &&
+        !(cleanup && cleanup.reapedAt && !cleanup.adoptAfterExpiry) &&
         previous?.inputChecksumSha256 === renderTaskChecksum(task);
       if (!reuse) task.attemptId = nextAttempt;
       const scope = {
@@ -126,7 +126,7 @@ export async function settleAssemblyRender<T>(
     "render_task_adopted",
     async (db, run, tx) => {
       const { stage, claim } = await currentClaim(db, run, scope);
-      if (claim.dispatch) await assertLiveTask(tx, scope);
+      if (claim.dispatch) await assertLiveTask(tx, scope, true);
       const value = await publish(db, run);
       await writeClaim(db, stage, { ...claim, consumed: true });
       return { value, payload: {}, stepId: stage.id };
@@ -216,6 +216,7 @@ export async function attachFargateRender(
 async function assertLiveTask(
   db: Pick<Transaction, "runRenderTask">,
   scope: RenderClaimScope,
+  adoption = false,
 ): Promise<void> {
   const record = await db.runRenderTask.findFirst({
     where: {
@@ -224,8 +225,10 @@ async function assertLiveTask(
       stageId: scope.stageId,
       attemptId: scope.attemptId,
       inputChecksum: scope.inputChecksumSha256,
-      stopRequestedAt: null,
-      reapedAt: null,
+      OR: [
+        { stopRequestedAt: null, reapedAt: null },
+        ...(adoption ? [{ adoptAfterExpiry: true }] : []),
+      ],
     },
     select: { attemptId: true },
   });

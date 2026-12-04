@@ -85,8 +85,22 @@ export function criticTextPort(deps: CriticDependencies): TextPort {
         orderBy: { attempt: "desc" },
       });
       if (previous) verifyInput(previous.input, fingerprint);
-      if (previous?.state === "SUCCEEDED") {
-        const saved = savedResult.parse(previous.output).result;
+      const settled =
+        previous?.state === "SUCCEEDED"
+          ? previous
+          : !previous && attempt > 1
+            ? await db.videoRunStep.findFirst({
+                where: {
+                  runId: run.id,
+                  key: { startsWith: "media:text:critic:" },
+                  state: "SUCCEEDED",
+                  input: { path: ["spec", "fingerprint"], equals: fingerprint },
+                },
+                orderBy: { finishedAt: "desc" },
+              })
+            : null;
+      if (settled) {
+        const saved = savedResult.parse(settled.output).result;
         return {
           ...saved,
           providerJobId: saved.providerJobId ?? "",

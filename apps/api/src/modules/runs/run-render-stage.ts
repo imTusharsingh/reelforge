@@ -1,3 +1,4 @@
+import { ConflictException } from "@nestjs/common";
 import { z } from "zod";
 import type { Run, Scoped } from "./runs.types.js";
 
@@ -64,4 +65,16 @@ export async function terminalRenderFailure(
     select: { error: true },
   });
   return terminalError.safeParse(step?.error).data;
+}
+
+export async function assertAssemblyResumable(db: Scoped, run: Run): Promise<void> {
+  const failure = await terminalRenderFailure(db, run);
+  if (!failure) return;
+  if (failure.code === SAVED_CAPTION_PLAN_UNUSABLE)
+    throw new ConflictException(
+      failure.message ?? "The saved plan cannot resume. Start a new Short.",
+    );
+  throw new ConflictException(
+    "The local render cannot resume. Check the recorded assembly failure before making a new Short.",
+  );
 }

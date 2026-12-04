@@ -33,7 +33,7 @@ export async function canOwnerConfirmText(
     !evidence.ownerConfirmed &&
     evidence.output === null &&
     evidence.armNonce !== null &&
-    !(await hasPendingTextOutcome(artifacts, context, step, evidence.armNonce))
+    !(await hasPendingTextOutcome(tx, artifacts, context, step, evidence.armNonce))
   );
 }
 

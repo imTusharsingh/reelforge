@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { Database, WorkspaceContext } from "../identity/identity.types.js";
 import { TokenVault } from "../social-accounts/token-vault.js";
 import type { Prisma } from "@reelforge/database";
-import { retainKey, type ProviderKeyPins } from "./provider-key-version.js";
+import { lockKeyPins, retainKey, type ProviderKeyPins } from "./provider-key-version.js";
 import { providerKeyIssue } from "@reelforge/ai-providers";
 
 export class ProviderKeyUnavailable extends ServiceUnavailableException {
@@ -115,6 +115,7 @@ export class ProviderKeys {
     tx: Prisma.TransactionClient,
   ): Promise<ProviderKeyPins> {
     this.guard(context, false);
+    await lockKeyPins(tx, context.workspaceId);
     const rows = await tx.providerKey.findMany({
       where: { workspaceId: context.workspaceId, providerId: { in: ["gemini", "xai"] } },
     });

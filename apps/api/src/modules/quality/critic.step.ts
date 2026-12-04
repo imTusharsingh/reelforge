@@ -1,3 +1,5 @@
+import { selectedShotReceipts } from "../composition/assembly-receipts.js";
+import { z } from "zod";
 import { completedRedos, shotReshoots } from "../runs/shot-reshoots.js";
 import { assemblyStageOutput } from "../composition/assembly-receipts.js";
 import { ConflictException } from "@nestjs/common";
@@ -126,12 +128,7 @@ export class CriticStep implements StepHandler {
     const cached = await db.videoRunStep.findFirst({
       where: { runId: run.id, key: "local:assembly" },
     });
-    const latestChange = Math.max(
-      ...completed.map((item) =>
-        (item.key === "REEDIT" ? item.createdAt : (item.finishedAt ?? item.createdAt)).getTime(),
-      ),
-    );
-    if (cached && cached.createdAt.getTime() < latestChange) {
+    if (cached && (await assemblyInputsChanged(db, run, cached, completed))) {
       const archived = await runs.store.mutate(
         context,
         run.id,
@@ -174,4 +171,42 @@ export class CriticStep implements StepHandler {
       },
     );
   }
+}
+
+async function assemblyInputsChanged(
+  db: ReturnType<RunsService["store"]["scoped"]>,
+  run: Run,
+  cached: Step,
+  completed: Step[],
+): Promise<boolean> {
+  const latestChange = Math.max(
+    ...completed.map((item) =>
+      (item.key === "REEDIT" ? item.createdAt : (item.finishedAt ?? item.createdAt)).getTime(),
+    ),
+  );
+  const saved = z
+    .object({
+      selectedShots: z.array(
+        z.object({
+          key: z.string().regex(/^shot-\d+$/u),
+          checksumSha256: z.string(),
+          providerJobId: z.string().nullable(),
+        }),
+      ),
+    })
+    .safeParse(cached.input);
+  const selected = saved.success
+    ? await selectedShotReceipts(
+        db,
+        run.id,
+        saved.data.selectedShots.map((s) => Number(s.key.slice(5))),
+      )
+    : null;
+  return saved.success && selected
+    ? selected.some(
+        (s, i) =>
+          s.checksumSha256 !== saved.data.selectedShots[i]!.checksumSha256 ||
+          s.providerJobId !== saved.data.selectedShots[i]!.providerJobId,
+      )
+    : cached.createdAt.getTime() < latestChange;
 }

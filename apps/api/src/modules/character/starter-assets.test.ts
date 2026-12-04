@@ -10,7 +10,7 @@ describe("starter character assets", () => {
       expect(definition.key).toBe(key);
       expect(definition.mediaType).toBe("image/png");
       expect(definition.licenseType).toBe("CC0-1.0");
-      expect(definition.rightsHolder.length).toBeGreaterThan(0);
+      expect(definition.rightsHolder).toBe("ReelFurnace project authors (formerly ReelForge)");
       const body = starterAssetBody(definition);
       expect(body.subarray(0, 8)).toEqual(PNG_SIGNATURE);
       expect(body.byteLength).toBeGreaterThan(100);

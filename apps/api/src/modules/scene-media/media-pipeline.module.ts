@@ -14,7 +14,7 @@ import { RunPlanning } from "../orchestration/video-run.planning.js";
 import { RunOutputs } from "../orchestration/video-run.outputs.js";
 import { json } from "../runs/runs.types.js";
 import type { StepHandler } from "../orchestration/video-run.handlers.js";
-import { recoverDirectorBackground } from "./director-background.js";
+import { probeHeldDirector, recoverDirectorBackground } from "./director-background.js";
 import { MediaAccess } from "./media-access.js";
 import { MediaAccounts } from "./media-accounts.js";
 import { recoverTextEvidence } from "../usage-budget/text-attempt-delivery.js";
@@ -51,6 +51,8 @@ export class MediaBindings {
         step,
         (await this.ports.forAdmittedStep(context, step)).image,
       );
+    this.access.runs.probeHeldDirector = (context, runId, stepId): Promise<void> =>
+      probeHeldDirector(this.access, this.ports, context, runId, stepId);
     const planning = module.get(RunPlanning, { strict: false });
     planning.collectAdmittedReference = async (context, step): Promise<number | null> =>
       this.jobs.collectReference(

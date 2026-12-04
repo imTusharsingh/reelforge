@@ -1,0 +1,46 @@
+{
+  "Rules": [
+    {
+      "ID": "draft",
+      "Status": "Enabled",
+      "Filter": {
+        "Tag": {
+          "Key": "rf-retention",
+          "Value": "draft"
+        }
+      },
+      "Expiration": {
+        "Days": 14
+      },
+      "NoncurrentVersionExpiration": {
+        "NoncurrentDays": 1
+      }
+    },
+    {
+      "ID": "render-staging",
+      "Status": "Enabled",
+      "Filter": {
+        "Tag": {
+          "Key": "rf-retention",
+          "Value": "render-staging"
+        }
+      },
+      "Expiration": {
+        "Days": 7
+      },
+      "NoncurrentVersionExpiration": {
+        "NoncurrentDays": 1
+      }
+    },
+    {
+      "ID": "expired-delete-markers",
+      "Status": "Enabled",
+      "Filter": {
+        "Prefix": ""
+      },
+      "Expiration": {
+        "ExpiredObjectDeleteMarker": true
+      }
+    }
+  ]
+}

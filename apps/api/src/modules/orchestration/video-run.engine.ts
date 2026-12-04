@@ -1,3 +1,4 @@
+import { reclaimProviderKeys } from "../openai/provider-key-version.js";
 import { acceptedAudio, isAudioStage, setSubmissionHold } from "../runs/run-audio.js";
 import { SessionLockBusy } from "../runs/session-lock.js";
 import { isRenderStage, terminalRenderFailure } from "../runs/run-render-stage.js";
@@ -316,6 +317,8 @@ export class VideoRunEngine {
     // Enumerate tenant roots only. Every run/step/event/envelope access uses the ADR-003 guard.
     const workspaces = await this.runs.store.listRecoveryWorkspaces();
     for (const workspace of workspaces) {
+      await reclaimProviderKeys(this.runs.store.db, workspace.id);
+      if (workspace.archivedAt) continue;
       const context: Context = {
         workspaceId: workspace.id,
         userId: RECOVERY_PRINCIPAL,

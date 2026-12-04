@@ -16,6 +16,7 @@ describe.skipIf(!process.env.DATABASE_URL)("generation interruptions", () => {
     const run = await generating(t);
     const db = t.store.scoped(t.context);
     const where = { runId: run.id, key: "shot-0" };
+    t.store.useWakeOutbox = true;
     const latest = (): Promise<Step> =>
       db.videoRunStep.findFirstOrThrow({ where, orderBy: { attempt: "desc" } });
     const submit = vi
@@ -25,6 +26,17 @@ describe.skipIf(!process.env.DATABASE_URL)("generation interruptions", () => {
     for (let attempt = 1; attempt <= 3; attempt++) {
       const step = await latest();
       expect(step.attempt).toBe(attempt);
+      if (attempt > 1) {
+        const wake = await t.db.runWake.findFirstOrThrow({
+          where: { runId: run.id, job: { path: ["stepId"], equals: step.id } },
+        });
+        expect(wake.job).toMatchObject({ userId: t.context.userId, stepId: step.id });
+        expect(
+          Math.abs(
+            wake.availableAt.getTime() - Number((step.output as { retryAt: number }).retryAt),
+          ),
+        ).toBeLessThan(1000);
+      }
       if (attempt > 1) {
         expect(await t.engine.process(job(step.id))).toBeGreaterThan(0);
         expect(submit).toHaveBeenCalledTimes(attempt - 1);

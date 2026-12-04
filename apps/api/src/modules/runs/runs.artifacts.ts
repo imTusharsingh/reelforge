@@ -5,7 +5,7 @@ import {
   readMediaBody,
   type MediaResponseOptions,
 } from "../asset/content-delivery.js";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   ForbiddenException,
   Inject,
@@ -84,13 +84,34 @@ export class RunsArtifacts {
     });
     return artifact;
   }
-  public async writeTextSpool(context: Context, objectKey: string, body: Buffer): Promise<void> {
+  public async writeTextSpool(
+    context: Context,
+    objectKey: string,
+    body: Buffer,
+    activeSender = false,
+  ): Promise<void> {
     await this.storage.putObject({
       workspaceId: context.workspaceId,
       objectKey,
       body,
       contentType: "application/json",
     });
+    const attemptId = /^runs\/text-evidence\/([^/]+)\/[^/]+\/[A-Z_]+\.json$/u.exec(objectKey)?.[1];
+    if (attemptId && z.uuid().safeParse(attemptId).success) {
+      // Every active sender already has a transactional wake. Also wake a retired arm
+      // when independently recovered evidence is delivered after owner settlement.
+      const token = randomUUID();
+      await this.store.db.textRecoveryWork
+        .upsert({
+          where: { workspaceId_attemptId: { workspaceId: context.workspaceId, attemptId } },
+          create: { workspaceId: context.workspaceId, attemptId, token, hasSpool: true },
+          update: { token, hasSpool: true },
+        })
+        .catch((error: unknown) => {
+          // A committed arm stays indexed until both its outcome and retirement are folded.
+          if (!activeSender) throw error;
+        });
+    }
   }
   public readTextSpool(context: Context, objectKey: string): Promise<Buffer> {
     return this.storage.getObject({ workspaceId: context.workspaceId, objectKey });
@@ -280,6 +301,7 @@ export class RunsArtifacts {
     }
   }
   public async sweep(context: Context): Promise<void> {
+    if (this.storage.expiresRunDrafts) return;
     const db = this.store.scoped(context);
     const steps = await db.videoRunStep.findMany({ where: {} });
     for (const step of steps) {

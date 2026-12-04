@@ -194,8 +194,9 @@ function ReplacementDialog({
   return (
     <Modal title={`Replace the ${name} API key?`} dialog={dialog}>
       <p>
-        This changes the key for everyone in this workspace. Wait until active jobs finish before
-        replacing it.
+        New runs use the replacement. Runs queued since the upgrade keep their original key. Wait
+        for pre-upgrade runs before replacing their key, and for all jobs using the old key to
+        settle before revoking it at the provider.
       </p>
       <div className="rf-actions">
         <Button type="button" tone="secondary" onClick={() => dialog.current?.close()}>

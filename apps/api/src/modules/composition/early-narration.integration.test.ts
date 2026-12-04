@@ -61,6 +61,25 @@ it.skipIf(!database || !ffmpeg).each([
   },
 );
 
+it.skipIf(!database || !ffmpeg)("blocks a long story before buying clips", async () => {
+  const { t, run, job, native, bindings } = await atShotPlanning(fixture, 40);
+  await t.db.videoRun.update({
+    where: { id: run.id },
+    data: {
+      inputSnapshot: {
+        ...(run.inputSnapshot as Record<string, string>),
+        brief: { ...t.brief, formatKey: "story" },
+      },
+    },
+  });
+  bindings();
+  const fetch = vi.spyOn(native.tts, "fetch");
+  await t.engine.process(job);
+  expect((await t.store.get(t.context, run.id)).pauseReason).toBe("NARRATION_TOO_LONG");
+  expect(fetch).toHaveBeenCalledWith(expect.any(String), undefined);
+  expect(native.submitted).toHaveLength(0);
+});
+
 it.skipIf(!database || !ffmpeg)(
   "waits for L1 approval and reuses one narrator asset at Assembly",
   async () => {

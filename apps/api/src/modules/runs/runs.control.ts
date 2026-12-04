@@ -5,14 +5,13 @@ import {
 } from "../usage-budget/text-attempt-cancel.js";
 import { audioOwnerHold, completeAudioOwnerResume, setSubmissionHold } from "./run-audio.js";
 import { confirmTextAttempt } from "../usage-budget/text-attempt-owner.js";
-import { terminalRenderFailure } from "./run-render-stage.js";
+import { assertAssemblyResumable, terminalRenderFailure } from "./run-render-stage.js";
 import {
   preserveRateLimitPause,
   rateLimitReason,
   retryRateLimitedShots,
 } from "./run-rate-limit-retry.js";
 import { rearmDeniedKeyframes } from "./run-keyframe-budget-recovery.js";
-import { SAVED_CAPTION_PLAN_UNUSABLE } from "../usage-budget/run-caption-admission.js";
 import { releaseSteps } from "./run-close-steps.js";
 import { refusalRewrite } from "../orchestration/video-run.refusal.js";
 import { writeDecisionLocked } from "../autonomy/run-decision.js";
@@ -37,7 +36,7 @@ import {
 import { closeReleasedMedia } from "../usage-budget/run-paid-admission.js";
 import { openCritics } from "../usage-budget/critic-admission.js";
 import { resumeSavedNarration } from "./run-narration-resume.js";
-import { saveResume } from "./wake/wake-queue.js";
+import { recordActiveRunWake, saveResume } from "./wake/wake-queue.js";
 
 const resumableStoppedStages = [
   "PLANNING",
@@ -78,6 +77,9 @@ export class RunsControl {
             data: { state: "SUCCEEDED" },
           });
           if (!changed.count) throw new ConflictException("No stage awaiting approval");
+          if (current.state !== run.state) throw new ConflictException("Stage changed");
+          if (this.runs.store.useWakeOutbox)
+            await recordActiveRunWake(tx, current, current.revision + 1, context.userId);
           return { value: null, payload: { stage: run.state } };
         },
       );
@@ -106,7 +108,7 @@ export class RunsControl {
             runId: id,
             key: "REEDIT",
             idempotencyKey: key,
-            input: {},
+            input: { unchanged: true },
           },
         });
         return { value: null, payload: { fullReedits: 1 } };
@@ -390,16 +392,4 @@ function resumeTarget(current: Run): Run["state"] {
   if (clearedStop || resolved || abandoned) return current.state;
   if (current.state === "NEEDS_HUMAN") return "GENERATING";
   throw new ConflictException("Run cannot resume");
-}
-
-async function assertAssemblyResumable(db: Scoped, run: Run): Promise<void> {
-  const failure = await terminalRenderFailure(db, run);
-  if (!failure) return;
-  if (failure.code === SAVED_CAPTION_PLAN_UNUSABLE)
-    throw new ConflictException(
-      failure.message ?? "The saved plan cannot resume. Start a new Short.",
-    );
-  throw new ConflictException(
-    "The local render cannot resume. Check the recorded assembly failure before making a new Short.",
-  );
 }

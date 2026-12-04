@@ -16,6 +16,7 @@ export async function narrationBudgetFloor(
   context: Context,
   run: Run,
   shots: readonly ShotSpec[],
+  canShorten: boolean,
 ): Promise<void> {
   const db = runs.store.scoped(context);
   if (await hasNarrationOrEnvelope(db, run.id)) return;
@@ -28,7 +29,7 @@ export async function narrationBudgetFloor(
         throw new AssemblyInterrupted(null);
       if (await hasNarrationOrEnvelope(scoped, current.id))
         return { value: null, payload: { replay: true } };
-      return checkFloor(scoped, current, tx, shots);
+      return checkFloor(scoped, current, tx, shots, canShorten);
     },
   );
   await runs.events?.publish(result.event);
@@ -86,12 +87,13 @@ async function checkFloor(
   run: Run,
   tx: Transaction,
   shots: readonly ShotSpec[],
+  canShorten: boolean,
 ): Promise<{ value: null; payload: ReturnType<typeof json>; eventType?: string }> {
   const { hardCapMinor } = pinnedBudget(run);
   const spentMinor = await settledMediaSpend(db, run.id, true, false);
   const reservedMinor = await heldTextCost(tx, run);
   const models = runProviderModels(run.inputSnapshot);
-  const minimum = cheapestMinimumRequests(shots, models);
+  const minimum = canShorten ? cheapestMinimumRequests(shots, models) : shots;
   try {
     const estimate = runEstimate(minimum, false, hardCapMinor, spentMinor + reservedMinor, models);
     return { value: null, payload: { minimumMinor: estimate.baseEstimateMinor, hardCapMinor } };
