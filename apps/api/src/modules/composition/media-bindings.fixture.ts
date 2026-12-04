@@ -21,6 +21,7 @@ import { PlanningPromptService } from "../config/planning-prompt.service.js";
 import { PlanningReferenceAssetsService } from "../asset/planning-reference-assets.service.js";
 import { PlanningCharacterService } from "../character/planning-character.service.js";
 import { AssetService } from "../asset/asset.service.js";
+import { STORAGE_PORT } from "../asset/storage/storage.port.js";
 import { MediaAccess } from "../scene-media/media-access.js";
 import { MediaAccounts } from "../scene-media/media-accounts.js";
 import { MediaJobs } from "../scene-media/media-jobs.js";
@@ -66,6 +67,7 @@ export function bindMedia(
   const paid = new RunPaidCalls(new UsageBudgetService(t.db, () => new Date()), t.store);
   const mapping = new Map<unknown, unknown>([
     [RunsService, t.runs],
+    [STORAGE_PORT, t.storage],
     [RunsControl, t.control],
     [RunPaidCalls, paid],
     [RunsArtifacts, t.artifacts],

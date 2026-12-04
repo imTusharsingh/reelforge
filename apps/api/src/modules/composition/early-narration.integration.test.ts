@@ -61,24 +61,44 @@ it.skipIf(!database || !ffmpeg).each([
   },
 );
 
-it.skipIf(!database || !ffmpeg)("blocks a long story before buying clips", async () => {
-  const { t, run, job, native, bindings } = await atShotPlanning(fixture, 40);
-  await t.db.videoRun.update({
-    where: { id: run.id },
-    data: {
-      inputSnapshot: {
-        ...(run.inputSnapshot as Record<string, string>),
-        brief: { ...t.brief, formatKey: "story" },
+it.skipIf(!database || !ffmpeg).each([
+  { voiced: 28, wordEnd: 28, accepted: true },
+  { voiced: 31, wordEnd: 30.55, accepted: false },
+  { voiced: 31, wordEnd: 28, accepted: false },
+])(
+  "checks a story's full track before clips ($voiced s audio, aligned to $wordEnd s)",
+  async ({ voiced, wordEnd, accepted }) => {
+    const { t, run, job, native, bindings } = await atShotPlanning(fixture, 31, "L2", 30, voiced);
+    await t.db.videoRun.update({
+      where: { id: run.id },
+      data: {
+        inputSnapshot: {
+          ...(run.inputSnapshot as Record<string, string>),
+          brief: { ...t.brief, formatKey: "story" },
+        },
       },
-    },
-  });
-  bindings();
-  const fetch = vi.spyOn(native.tts, "fetch");
-  await t.engine.process(job);
-  expect((await t.store.get(t.context, run.id)).pauseReason).toBe("NARRATION_TOO_LONG");
-  expect(fetch).toHaveBeenCalledWith(expect.any(String), undefined);
-  expect(native.submitted).toHaveLength(0);
-});
+    });
+    bindings();
+    const word = { text: "fixture", start: wordEnd - 0.3, end: wordEnd };
+    const align = vi.spyOn(fixtureWordAligner, "alignMeasured").mockResolvedValueOnce({
+      words: [word],
+      highlights: [word],
+    });
+    const fetch = vi.spyOn(native.tts, "fetch");
+    await t.engine.process(job);
+    expect(align.mock.calls[0]?.[4]).toBeGreaterThan(30.9);
+    expect(await t.store.get(t.context, run.id)).toMatchObject(
+      accepted
+        ? { state: "GENERATING", pauseReason: null }
+        : { state: "FAILED", pauseReason: "NARRATION_TOO_LONG" },
+    );
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.any(String), undefined);
+    expect(native.submitted).toHaveLength(0);
+    expect(
+      await t.db.videoRunStep.count({ where: { runId: run.id, key: { startsWith: "shot-" } } }),
+    ).toBe(accepted ? 4 : 0);
+  },
+);
 
 it.skipIf(!database || !ffmpeg)(
   "waits for L1 approval and reuses one narrator asset at Assembly",

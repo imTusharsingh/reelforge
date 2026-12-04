@@ -71,7 +71,7 @@ verify a production deploy, a paid generation run, or a live YouTube upload.
 
 - **Node.js >=24.22 and <25** (reference version 24.22.2) and **pnpm 12.16.1**, pinned in [.node-version](.node-version) and [package.json](package.json).
 - **PostgreSQL 17.12+** and **Redis 8.0.2+**. CI uses PostgreSQL 18.6 and Redis 8.2.3. Configure the database role or server timezone as UTC for API and worker sessions. Check `SHOW TimeZone` on both connection URLs. Channel publishing timezones are independent. Redis is needed to dispatch and process VideoRuns. Docker is optional for running the local services and required by the end-to-end runner.
-- **FFmpeg and FFprobe** with a build that includes the `libx264` and `aac` encoders and the `subtitles` filter (libass). Install fonts that cover your caption languages.
+- **FFmpeg and FFprobe** with a build that includes the `libx264` and `aac` encoders and the `subtitles` filter (libass). Install the fontconfig CLI (`fc-list`) and fonts that cover your caption languages.
 - **Python 3** with **aeneas 1.7.3.0** and **eSpeak** with voice data on `PATH` for local forced alignment. Set `ALIGNMENT_PYTHON_PATH` to the interpreter that has aeneas installed if it differs from `python3`. For a tested installation use a Python 3.10 venv, NumPy 1.26.4, setuptools 59.8.0 and the no-build-isolation recipe in the media runtime guide. The API and worker check the local media tools at startup. [Media runtime details](apps/api/src/modules/scene-media/MEDIA_PIPELINE.md)
 
 ## One-command local stack (Docker Compose)
@@ -163,11 +163,17 @@ The API and worker use only the current workspace’s saved AI provider keys, in
 
 ### PR #182 migration and credential rollout
 
-Apply all nine PR migrations in name order before starting the API, workers, relay or reaper. The original seven add provider key versions, workspace model settings, the run wake outbox, consumer leases, the render task journal, render reap backoff (`next_reap_at`) and bounded wake repair (`repair_attempts`). The final two, `20261204000000_validate_workspace_provider_models` and `20261204010000_render_and_text_recovery`, validate model settings, preserve completed render claims, index pending text recovery and update the two starter credits. Verify the final migration completed. The model CHECK is installed without a scan, then validated in its own transaction. If the five-second lock wait expires, clear contention, inspect the failed migration for committed statements and resolve its Prisma status before retrying. Drain old workers before the new director journal events are enabled.
+Apply all ten PR migrations in name order before starting the API, workers, relay or reaper. The original seven add provider key versions, workspace model settings, the run wake outbox, consumer leases, the render task journal, render reap backoff (`next_reap_at`) and bounded wake repair (`repair_attempts`). The last three are:
+
+1. `20261204000000_validate_workspace_provider_models` validates the model CHECK in a separate transaction.
+2. `20261204010000_render_and_text_recovery` atomically installs render adoption state, the recovery work table and its evidence trigger.
+3. `20261204020000_bootstrap_text_recovery` queues one spool check for older journaled attempts (including owner-confirmed attempts), queues unapplied evidence and updates the two starter credits.
+
+Drain old workers and journal writers before migrating. If either recovery migration times out, leave workers stopped, clear the lock contention and inspect `prisma migrate status`. Each migration is transactional; mark only the failed migration rolled back with `prisma migrate resolve --rolled-back <failed_migration_name>` and run deploy again. Do not mark a partial preview migration applied. Verify that the recovery trigger exists and that the bootstrap migration completed before starting workers. Monitor the recovery queue as it drains the one-time backlog.
 
 If upgrading a prerelease ECS deployment, drain its render consumer and reaper and reconcile outstanding staged completions before switching versions. Earlier reaper rows did not record whether an expiry or an authorization change stopped the task.
 
-Key removal stops selection for new runs immediately. The worker reclaims retired encrypted versions after the last pinned run and its outstanding provider work or liability have settled. Deployments using the optional OpenAI report fallback receive deterministic reports until the owner supplies a workspace Gemini key for AI narratives.
+Key removal stops selection for new runs immediately. The worker reclaims retired encrypted versions after the last pinned run has settled, including outstanding provider work, liabilities and any still-resumable saved narration. Deployments using the optional OpenAI report fallback receive deterministic reports until the owner supplies a workspace Gemini key for AI narratives.
 
 For a four-core Oracle A1, start with `VIDEO_RUN_WORKER_CONCURRENCY=1`. The Redis worker default is four concurrent jobs. Compare render time and memory on your VM before increasing it.
 
@@ -219,14 +225,14 @@ Use a disposable migrated PostgreSQL database and run `pnpm db:generate` for int
 
 ## Troubleshooting
 
-| Symptom                                                 | What to check                                                                                                                                                                                                            |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Prisma cannot find `DATABASE_URL` or connect            | Export the environment in this terminal. Check the mapped host port, database name, and credentials. For missing tables, run `pnpm db:migrate:deploy`.                                                                   |
-| API or worker cannot find `dist/main.js`                | Run the workspace build from step 4, then restart the process.                                                                                                                                                           |
-| API or worker fails the local media preflight           | Check that the selected Python imports aeneas, that eSpeak and the narration voice are installed, and that FFprobe and FFmpeg with libass are available. Restart after fixing executable paths or installing voice data. |
-| Runs stay queued or the worker cannot connect           | Check that both processes have the same reachable `REDIS_URL` and inspect `http://localhost:3001/api/v1/health` for queue and database status.                                                                           |
-| Studio requests fail or OAuth returns to the wrong host | Match `REELFORGE_API_ORIGIN` to the API listener and `WEB_APP_ORIGIN` to the studio. Verify the exact callback URI registered in Google Cloud.                                                                           |
-| Generation or publishing is blocked                     | Check provider credentials, model IDs, budget headroom, and review state. For publishing, check the connection and preflight gates. A dry-run completion creates no YouTube video.                                       |
+| Symptom                                                 | What to check                                                                                                                                                                                                                       |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Prisma cannot find `DATABASE_URL` or connect            | Export the environment in this terminal. Check the mapped host port, database name, and credentials. For missing tables, run `pnpm db:migrate:deploy`.                                                                              |
+| API or worker cannot find `dist/main.js`                | Run the workspace build from step 4, then restart the process.                                                                                                                                                                      |
+| API or worker fails the local media preflight           | Check that the selected Python imports aeneas, that eSpeak and the narration voice are installed, and that `fc-list`, FFprobe and FFmpeg with libass are available. Restart after fixing executable paths or installing voice data. |
+| Runs stay queued or the worker cannot connect           | Check that both processes have the same reachable `REDIS_URL` and inspect `http://localhost:3001/api/v1/health` for queue and database status.                                                                                      |
+| Studio requests fail or OAuth returns to the wrong host | Match `REELFORGE_API_ORIGIN` to the API listener and `WEB_APP_ORIGIN` to the studio. Verify the exact callback URI registered in Google Cloud.                                                                                      |
+| Generation or publishing is blocked                     | Check provider credentials, model IDs, budget headroom, and review state. For publishing, check the connection and preflight gates. A dry-run completion creates no YouTube video.                                                  |
 
 ## Contributing
 

@@ -20,6 +20,9 @@ import type { RunsStore } from "../runs/runs.store.js";
 import type { Context } from "../runs/runs.types.js";
 import { LocalAssemblyFailure } from "./local-assembly-failure.js";
 
+const inspectEveryMs = 15_000;
+const reconcileEveryMs = 120_000;
+
 type Request = {
   store: RunsStore;
   storage: StoragePort;
@@ -54,28 +57,31 @@ export async function fargateAssembly({
   const reference = taskReference.parse(scope);
   const ready = await readRenderCompletion(storage, reference);
   if (ready) return ready;
-  const stopped = await store.db.runRenderTask.findFirst({
+  const expiring = await store.db.runRenderTask.findFirst({
     where: {
       workspaceId: scope.workspaceId,
       runId: scope.runId,
+      stageId: scope.stageId,
       attemptId: scope.attemptId,
       inputChecksum: scope.inputChecksumSha256,
       adoptAfterExpiry: true,
-      reapedAt: { not: null },
+      stopRequestedAt: { not: null },
     },
+    select: { reapedAt: true },
   });
-  if (stopped)
-    throw new LocalAssemblyFailure(
-      "LOCAL_RENDER_FAILED",
+  if (expiring) {
+    if (!expiring.reapedAt) throw new AssemblyInterrupted(reconcileEveryMs);
+    return completionAfterStop(
+      storage,
+      reference,
       "The expired render has no saved completion. Reconcile the original task before starting another render.",
     );
+  }
   const dispatch = await admitFargateRender(store, context, scope, settings);
-  const remaining = renderLaunchWindowMs - (Date.now() - Date.parse(dispatch.admittedAt));
-  if (remaining <= 0)
-    throw new LocalAssemblyFailure(
-      "LOCAL_RENDER_FAILED",
-      "The render did not complete in time. Check the existing task before retrying.",
-    );
+  // Expiry ends permission to launch, not permission to adopt an existing task.
+  // Without an ARN, let the reaper resolve a possibly accepted launch before failing.
+  const expired = Date.now() - Date.parse(dispatch.admittedAt) >= renderLaunchWindowMs;
+  if (!dispatch.taskArn && expired) throw new AssemblyInterrupted(reconcileEveryMs);
   const client = new ECSClient({ region: dispatch.region, maxAttempts: 2 });
   const transport = new FargateRenderTransport(client);
   try {
@@ -89,19 +95,28 @@ export async function fargateAssembly({
         }),
       );
       await attachFargateRender(store, context, scope, arn);
-      throw new AssemblyInterrupted(15_000);
+      throw new AssemblyInterrupted(inspectEveryMs);
     }
-    const status = await retryNetwork(() => transport.status(dispatch.config, dispatch.taskArn));
-    if (status === "unknown" || status === "pending") throw new AssemblyInterrupted(15_000);
-    const result = await readRenderCompletion(storage, reference);
-    if (result) return result;
-    throw new LocalAssemblyFailure(
-      "LOCAL_RENDER_FAILED",
-      "The render task stopped without an output.",
-    );
+    const delay = expired ? reconcileEveryMs : inspectEveryMs;
+    const status = await transport.status(dispatch.config, dispatch.taskArn).catch(() => {
+      throw new AssemblyInterrupted(delay);
+    });
+    if (status === "unknown" || status === "pending") throw new AssemblyInterrupted(delay);
+    return completionAfterStop(storage, reference, "The render task stopped without an output.");
   } finally {
     client.destroy();
   }
+}
+
+async function completionAfterStop(
+  storage: StoragePort,
+  reference: ReturnType<typeof taskReference.parse>,
+  missingMessage: string,
+): Promise<StoragePutResult> {
+  // A completion can appear between the initial storage read and confirmed shutdown.
+  const result = await readRenderCompletion(storage, reference);
+  if (result) return result;
+  throw new LocalAssemblyFailure("LOCAL_RENDER_FAILED", missingMessage);
 }
 
 async function retryNetwork<T>(request: () => Promise<T>): Promise<T> {
@@ -116,6 +131,6 @@ async function retryNetwork<T>(request: () => Promise<T>): Promise<T> {
         "LOCAL_RENDER_FAILED",
         "The render task was rejected. Check the render configuration.",
       );
-    throw new AssemblyInterrupted(15_000);
+    throw new AssemblyInterrupted(inspectEveryMs);
   }
 }

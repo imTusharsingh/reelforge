@@ -1,0 +1,148 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
+import { RunsQueue } from "../runs/runs.queue.js";
+import { defaultProviderModels } from "@reelforge/ai-providers";
+import { imageCallCents } from "../scene-media/media-prices.js";
+import { planningFixture, scriptFixture, shotsFixture } from "../script/planning.fixture.js";
+import { bindMedia } from "./media-bindings.fixture.js";
+import { fakeMediaPorts, fixtureNarrator } from "./media-recovery.fixture.js";
+
+const image = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/xsAAwMCAO+/p1sAAAAASUVORK5CYII=",
+  "base64",
+);
+
+async function setup(
+  fixture: ReturnType<typeof runsFixture>,
+  approvedMaxMinor: number,
+): Promise<{
+  t: Tenant;
+  native: ReturnType<typeof fakeMediaPorts>;
+  media: ReturnType<typeof bindMedia>;
+}> {
+  const t = await fixture.tenant("L2", 45, fixtureNarrator, false);
+  await t.db.videoRun.update({
+    where: { id: t.run.id },
+    data: { inputSnapshot: { ...(t.run.inputSnapshot as object), approvedMaxMinor } },
+  });
+  const shots = shotsFixture({ ...planningFixture(), runId: t.run.id, brief: t.brief }).map(
+    (shot, ordinal) => ({
+      ...shot,
+      workspaceId: t.run.workspaceId,
+      durationSeconds: ordinal % 2 ? 8 : 7,
+    }),
+  );
+  const native = fakeMediaPorts(
+    t.context.workspaceId,
+    t.storage,
+    { image, audio: Buffer.alloc(0), clip: Buffer.alloc(0) },
+    [
+      scriptFixture(),
+      shots,
+      { character: null, styleFrame: "Leaves", keyframePrompts: shots.map(() => "Leaf") },
+    ],
+  );
+  return { t, native, media: bindMedia(t, native) };
+}
+
+describe.skipIf(!process.env.DATABASE_URL)("first-run art spend and narration budget floor", () => {
+  const fixture = runsFixture();
+  afterEach(() => vi.unstubAllEnvs());
+
+  // Six shortest supported (35s total) requests cost 307¢ with their receipt buffers.
+  // Writer, director and art are 51¢, keyframes 24¢, music 8¢, critic 17¢.
+  // The voice call is for the original 45s (2¢), not the possible 35s cut (1¢).
+  it.each([
+    { approvedMaxMinor: 300, admitsArt: false },
+    { approvedMaxMinor: 408, admitsArt: false },
+    { approvedMaxMinor: 409, admitsArt: true },
+  ])(
+    "checks a $approvedMaxMinor¢ cap between the director and art",
+    async ({ approvedMaxMinor, admitsArt }) => {
+      const { t, native } = await setup(fixture, approvedMaxMinor);
+      const text = vi.spyOn(native.text, "complete");
+      const reference = vi.spyOn(native.image, "submit");
+      const speak = vi.spyOn(native.tts, "submit");
+      const job = t.runs.job(t.context, t.run.id);
+      await t.engine.process(job);
+      await t.engine.process(job);
+      expect(await t.store.get(t.context, t.run.id)).toMatchObject(
+        admitsArt
+          ? { state: "SHOT_PLANNING", pauseReason: null }
+          : { state: "SCRIPTING", pauseReason: "BUDGET_CAP" },
+      );
+      const director = await t.db.videoRunStep.findFirstOrThrow({
+        where: { runId: t.run.id, key: "media:text:director" },
+      });
+      expect(director).toMatchObject({ state: "SUCCEEDED", costMinor: 17 });
+      expect(
+        await t.db.usageReservation.findMany({ where: { correlationId: director.id } }),
+      ).toMatchObject([{ status: "COMMITTED", committedMinor: 17n }]);
+      if (admitsArt) {
+        expect(reference).toHaveBeenCalledOnce();
+        expect(text).toHaveBeenCalledTimes(3);
+        expect(
+          await t.db.runEvent.findFirst({
+            where: { runId: t.run.id, type: "narration_budget_checked" },
+          }),
+        ).toMatchObject({ payload: { minimumMinor: 409, hardCapMinor: 409 } });
+      } else {
+        await t.engine.process(job);
+        expect(text).toHaveBeenCalledTimes(2);
+        expect(reference).not.toHaveBeenCalled();
+        expect(
+          await t.db.videoRunStep.count({
+            where: { runId: t.run.id, key: "media:text:art-director" },
+          }),
+        ).toBe(0);
+        expect(
+          await t.db.runEvent.count({ where: { runId: t.run.id, type: "budget_paused" } }),
+        ).toBe(1);
+      }
+      expect(speak).not.toHaveBeenCalled();
+      expect(native.submitted).toHaveLength(0);
+    },
+  );
+  it("drains an already admitted reference without starting art while scripting is paused", async () => {
+    const { t, native, media } = await setup(fixture, 300);
+    const job = t.runs.job(t.context, t.run.id);
+    await t.engine.process(job);
+    const run = await t.store.get(t.context, t.run.id);
+    // Simulate a reference accepted by the pre-gate worker before it stopped.
+    vi.spyOn(native.image, "poll").mockResolvedValueOnce("running");
+    const reference = vi.spyOn(native.image, "submit");
+    const key = "reference:pre-gate";
+    await media.jobs.tick(
+      t.context,
+      run,
+      key,
+      native.image,
+      { prompt: "Leaf" },
+      imageCallCents(),
+      defaultProviderModels.image,
+      "art-director:v2",
+    );
+    const step = await t.db.videoRunStep.findFirstOrThrow({
+      where: { runId: run.id, key: `media:${key}` },
+    });
+    expect(step.state).toBe("WAITING_EXTERNAL");
+    await t.engine.process(job);
+    const enqueue = vi.fn<RunsQueue["enqueue"]>().mockResolvedValue(undefined);
+    t.runs.queue = Object.assign(Object.create(RunsQueue.prototype), { enqueue });
+    await t.engine.recover({ settlementsOnly: true });
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ stepId: step.id, collectOnly: true }),
+      expect.any(Number),
+    );
+    await t.engine.process(enqueue.mock.calls[0]![0]);
+    expect(reference).toHaveBeenCalledOnce();
+    expect(await t.db.videoRunStep.findUnique({ where: { id: step.id } })).toMatchObject({
+      state: "SUCCEEDED",
+      costMinor: imageCallCents(),
+    });
+    expect(await t.store.get(t.context, run.id)).toMatchObject({
+      state: "SCRIPTING",
+      pauseReason: "BUDGET_CAP",
+    });
+  });
+});

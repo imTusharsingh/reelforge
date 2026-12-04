@@ -39,11 +39,16 @@ export async function deliverTextObservation(
   step: Step,
   nonce: string,
   observation: TextObservation,
+  source: "active-sender" | "director-read" = "active-sender",
 ): Promise<boolean> {
   try {
     await ingest(access, context, step, nonce, observation);
   } catch (error) {
     if (invalidObservation(error) || error instanceof NotFoundException) throw error;
+    // Background reads are replayable by their accepted provider ID. Once the
+    // original sender is retired they must not write an object the sweep cannot
+    // discover after a crash between storage and its database signal.
+    if (source === "director-read") throw error;
     await spoolTextObservation(access, context, step, nonce, observation);
     return false;
   }
@@ -216,7 +221,8 @@ export async function recoverTextEvidence(access: MediaAccess, context: Context)
 function awaitsSender(state: TextAttemptState): boolean {
   if (!state.armNonce || state.phase === "NOT_DISPATCHED") return false;
   return (
-    !state.senderRetired || !["REJECTED", "SUCCEEDED", "OWNER_CONFIRMED"].includes(state.phase)
+    !state.senderRetired ||
+    (!state.directorEnded && !["REJECTED", "SUCCEEDED", "OWNER_CONFIRMED"].includes(state.phase))
   );
 }
 

@@ -1,5 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { ProviderKeys } from "../openai/provider-keys.js";
+import { reclaimProviderKeys } from "../openai/provider-key-version.js";
+import { TokenVault } from "../social-accounts/token-vault.js";
 import { json } from "../runs/runs.types.js";
 import { runsFixture } from "../runs/runs.fixture.js";
 import { PLANNING_MANIFEST_KEY } from "../runs/run-outcomes.js";
@@ -21,6 +25,15 @@ it.skipIf(!database || !ffmpeg).each([false, true])(
   "rechecks saved paid narration only when no shot has been started (prior work = %s)",
   async (started) => {
     const { t, run, job, native, bindings } = await atShotPlanning(fixture, 40, "L2", 45);
+    const keys = new ProviderKeys(t.db, new TokenVault(randomBytes(32).toString("base64url")));
+    const originalKey = "AIza" + "aK1".repeat(12);
+    await keys.write(t.context, "gemini", { key: originalKey });
+    const pins = await t.db.$transaction((tx) => keys.pinGenerationKeys(t.context, tx));
+    await t.db.videoRun.update({
+      where: { id: run.id },
+      data: { inputSnapshot: json({ ...(run.inputSnapshot as object), providerKeyPins: pins }) },
+    });
+    await keys.write(t.context, "gemini", { key: "AIza" + "bR2".repeat(12) });
     const media = bindings();
     const words = await alignFixture(media, t, run);
     using _alignment = fixturePinnedAlignment(words);
@@ -47,6 +60,8 @@ it.skipIf(!database || !ffmpeg).each([false, true])(
       state: "FAILED",
       pauseReason: "NARRATION_TOO_SHORT",
     });
+    await reclaimProviderKeys(t.db, t.context.workspaceId);
+    expect(await keys.resolve(t.context, "gemini", pins.gemini)).toBe(originalKey);
     const shots = { runId: run.id, key: { startsWith: "shot-" } };
     const original = await t.db.videoRunStep.findMany({ where: shots, orderBy: { key: "asc" } });
     expect(speak).toHaveBeenCalledOnce();
@@ -77,5 +92,11 @@ it.skipIf(!database || !ffmpeg).each([false, true])(
     expect(await t.store.get(t.context, run.id)).toMatchObject({ state: "GENERATING" });
     expect(speak).toHaveBeenCalledOnce();
     expect(native.submitted).toHaveLength(0);
+    expect(await keys.resolve(t.context, "gemini", pins.gemini)).toBe(originalKey);
+    await t.control.cancel(t.context, run.id);
+    await reclaimProviderKeys(t.db, t.context.workspaceId);
+    await expect(keys.resolve(t.context, "gemini", pins.gemini)).rejects.toThrow(
+      "saved provider key",
+    );
   },
 );

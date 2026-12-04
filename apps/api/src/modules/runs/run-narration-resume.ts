@@ -6,6 +6,7 @@ import {
   readAdmission,
   readAdmissions,
 } from "../usage-budget/run-admission-state.js";
+import { lockKeyPins } from "../openai/provider-key-version.js";
 import { pinnedBudget } from "../usage-budget/run-envelope.js";
 import type { RunsBoundary } from "./runs.boundary.js";
 import { activeSubmissionHold, PLANNING_MANIFEST_KEY } from "./run-outcomes.js";
@@ -54,6 +55,7 @@ export async function resumeSavedNarration(
       !failureCodes.includes(current.pauseReason ?? "")
     )
       return notReusable();
+    await lockKeyPins(tx, context.workspaceId);
     const { narration, envelope } = await verifySavedNarration(db, tx, context, current);
     await boundary.assertNotStopped(context, current);
     // This is only the estimate for never-started clips. The settled provider and usage ledgers

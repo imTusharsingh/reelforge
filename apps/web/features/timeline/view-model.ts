@@ -77,6 +77,8 @@ export function canSettleTerminalText(run: RunSummary): boolean {
 export function runPauseLabel(detail: RunDetailView): string {
   const reason = detail.run.pauseReason;
   if (!reason || reason === "PUBLISH_DRY_RUN") return "";
+  if (reason === "BUDGET_CAP" && detail.run.state === "SCRIPTING")
+    return "Even the shortest supported cut exceeds this Short’s approved cap. Start a new Short with a shorter target or a higher cap.";
   if (reason === "BUDGET_CAP" && detail.run.state === "SHOT_PLANNING")
     return "The shot plan exceeds this Short’s approved maximum. No clips were started. Completed narration is saved.";
   if (reason.startsWith("RECONCILE_REQUIRED: provider submission outcome unknown")) {

@@ -51,7 +51,7 @@ export async function collectDirectorBackground(
   )
     throw new Error(submissionHold(step.id));
   const observe = (event: Parameters<typeof deliverTextObservation>[4]): Promise<boolean> =>
-    deliverTextObservation(access, context, step, evidence.armNonce!, event);
+    deliverTextObservation(access, context, step, evidence.armNonce!, event, "director-read");
   const schema = directorShotSchema(savedPlanningSpec(step).promptVersion.version);
   const hold = (status: string, usage?: Record<string, unknown>): Promise<never> =>
     holdDirector(observe, step, providerJobId, status, usage);

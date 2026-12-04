@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runClient, runRequest, watchRun } from "./client";
 import { detail, FakeEventSource, runId, workspaceId } from "./timeline.fixture";
-import { dollars, latestCritic, pauseLabel, runStateLabel } from "./view-model";
+import { dollars, latestCritic, pauseLabel, runPauseLabel, runStateLabel } from "./view-model";
 afterEach(() => {
   vi.unstubAllGlobals();
   FakeEventSource.instances = [];
@@ -31,6 +31,8 @@ describe("V8 V3 HTTP and SSE clients on fakes", () => {
     source.emit("text_attempt_folded", 5);
     source.emit("planning_invalid", 6);
     expect(update).toHaveBeenCalledTimes(6);
+    source.emit("budget_paused", 7);
+    expect(update).toHaveBeenCalledTimes(7);
     expect(pauseLabel("PROVIDER_INVALID_OUTPUT")).not.toContain("PROVIDER_INVALID_OUTPUT");
     source.onerror?.();
     expect(connection).toHaveBeenCalledWith("Reconnecting…");
@@ -103,4 +105,12 @@ it("distinguishes approval from a reserved publishing slot", () => {
   expect(runStateLabel({ ...run, state: "SCHEDULED", publishingSlotReserved: true })).toBe(
     "Scheduled",
   );
+});
+
+it("offers a new Short rather than a resume when the approved planning cap is too low", () => {
+  const data = detail();
+  data.run.state = "SCRIPTING";
+  data.run.pauseReason = "BUDGET_CAP";
+  expect(runPauseLabel(data)).toContain("Start a new Short");
+  expect(runPauseLabel(data)).not.toContain("resum");
 });

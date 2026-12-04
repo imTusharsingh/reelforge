@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
+import type { Prisma } from "@reelforge/database";
 import { parseTraceparent } from "@reelforge/observability";
 import { z } from "zod";
 import type { RunQueueHealth, RunQueuePort } from "../runs.queue.js";
 import {
-  json,
   RunJobSchema,
   type Database,
   type Run,
@@ -35,20 +35,28 @@ export async function saveResume(
   state: Run["state"],
   userId: string,
 ): Promise<void> {
-  const prior = run.inputSnapshot;
-  const snapshot = prior && typeof prior === "object" && !Array.isArray(prior) ? prior : {};
   await db.videoRun.updateMany({
     where: { id: run.id },
     data: {
       state,
       pauseReason: null,
-      inputSnapshot: json({
-        ...snapshot,
-        continuationActorId: userId,
-        continuationRevision: run.revision + 1,
-      }),
+      inputSnapshot: continuationSnapshot(run.inputSnapshot, run.revision + 1, userId),
     },
   });
+}
+
+/** Automatic recovery advances child wake identity without changing who may run it. */
+export function continuationSnapshot(
+  prior: Run["inputSnapshot"],
+  revision: number,
+  userId?: string,
+): Prisma.JsonObject {
+  const snapshot = prior && typeof prior === "object" && !Array.isArray(prior) ? prior : {};
+  return {
+    ...snapshot,
+    ...(userId && { continuationActorId: userId }),
+    continuationRevision: revision,
+  };
 }
 
 /** Keep the original actor or the last editor who explicitly resumed the run. */

@@ -2,7 +2,7 @@ import { ConflictException, Inject, Injectable, NotFoundException } from "@nestj
 import { foundationWorkspaceGuard } from "@reelforge/database";
 import { VIDEO_RUN_TRANSITIONS, type VideoRunState } from "@reelforge/contracts";
 import { recordRunHold } from "../notifications/run-hold-notification.js";
-import { recordActiveRunWake } from "./wake/wake-queue.js";
+import { continuationSnapshot, recordActiveRunWake } from "./wake/wake-queue.js";
 import { scopedTransaction } from "./runs.transaction.js";
 import {
   type Context,
@@ -83,7 +83,16 @@ export class RunsStore {
       const { pauseReason } = current;
       await fenceInterruptedRender(tx, run, current);
       await recordRunHold(tx, run, current, run.revision + 1);
-      if (this.useWakeOutbox && (run.state !== current.state || (run.pauseReason && !pauseReason)))
+      const resumed = run.pauseReason !== null && pauseReason === null;
+      if (this.useWakeOutbox && resumed && current.state === "GENERATING") {
+        // A child may have acknowledged the old wake while this run was held.
+        current.inputSnapshot = continuationSnapshot(current.inputSnapshot, run.revision + 1);
+        await db.videoRun.updateMany({
+          where: { id },
+          data: { inputSnapshot: current.inputSnapshot },
+        });
+      }
+      if (this.useWakeOutbox && (run.state !== current.state || resumed))
         await recordActiveRunWake(tx, { ...run, ...current }, run.revision + 1);
 
       // A sibling can place a hold while this step settles. Preserve both causes.

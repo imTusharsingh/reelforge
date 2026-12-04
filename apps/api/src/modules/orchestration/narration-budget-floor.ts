@@ -3,7 +3,7 @@ import type { ShotSpec } from "@reelforge/contracts";
 import { reservationCents, type ProviderModels } from "@reelforge/ai-providers";
 import { shortestExplainerCut } from "../composition/narration-timing.js";
 import { maxProviderSeconds, minProviderSeconds } from "../composition/shot-narration-plan.js";
-import { clipMoney } from "../scene-media/media-prices.js";
+import { clipMoney, textCallCents } from "../scene-media/media-prices.js";
 import { runProviderModels } from "../openai/run-provider-models.js";
 import type { RunsService } from "../runs/runs.service.js";
 import { json, type Context, type Run, type Scoped, type Transaction } from "../runs/runs.types.js";
@@ -19,15 +19,19 @@ export async function narrationBudgetFloor(
   canShorten: boolean,
 ): Promise<void> {
   const db = runs.store.scoped(context);
-  if (await hasNarrationOrEnvelope(db, run.id)) return;
+  if (run.state === "SHOT_PLANNING" && (await hasNarrationOrEnvelope(db, run.id))) return;
   const result = await runs.store.mutate(
     context,
     run.id,
     "narration_budget_checked",
     async (scoped, current, tx) => {
-      if (current.state !== "SHOT_PLANNING" || current.pauseReason)
+      if (
+        current.state !== run.state ||
+        !["SCRIPTING", "SHOT_PLANNING"].includes(current.state) ||
+        current.pauseReason
+      )
         throw new AssemblyInterrupted(null);
-      if (await hasNarrationOrEnvelope(scoped, current.id))
+      if (current.state === "SHOT_PLANNING" && (await hasNarrationOrEnvelope(scoped, current.id)))
         return { value: null, payload: { replay: true } };
       return checkFloor(scoped, current, tx, shots, canShorten);
     },
@@ -93,9 +97,19 @@ async function checkFloor(
   const spentMinor = await settledMediaSpend(db, run.id, true, false);
   const reservedMinor = await heldTextCost(tx, run);
   const models = runProviderModels(run.inputSnapshot);
+  const artAllowance = await unstartedArtAllowance(db, run);
+  // TTS submits the original storyboard; only the clip requests can be shortened at this point.
+  const narrationSeconds = shots.reduce((total, shot) => total + shot.durationSeconds, 0);
   const minimum = canShorten ? cheapestMinimumRequests(shots, models) : shots;
   try {
-    const estimate = runEstimate(minimum, false, hardCapMinor, spentMinor + reservedMinor, models);
+    const estimate = runEstimate(
+      minimum,
+      false,
+      hardCapMinor,
+      spentMinor + reservedMinor + artAllowance,
+      models,
+      narrationSeconds,
+    );
     return { value: null, payload: { minimumMinor: estimate.baseEstimateMinor, hardCapMinor } };
   } catch (error) {
     const detail = error instanceof ConflictException ? error.getResponse() : null;
@@ -108,6 +122,15 @@ async function checkFloor(
       throw error;
     return pausePlannedBudget(db, run.id, hardCapMinor, spentMinor, reservedMinor);
   }
+}
+
+async function unstartedArtAllowance(db: Scoped, run: Run): Promise<number> {
+  if (run.state !== "SCRIPTING") return 0;
+  const art = await db.videoRunStep.findFirst({
+    where: { runId: run.id, key: "media:text:art-director" },
+    select: { id: true },
+  });
+  return art ? 0 : textCallCents();
 }
 
 export async function pausePlannedBudget(

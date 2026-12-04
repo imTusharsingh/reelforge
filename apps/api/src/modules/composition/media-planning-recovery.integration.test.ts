@@ -225,6 +225,11 @@ describe.skipIf(
     expect(dispatch).not.toHaveBeenCalled();
     expect(render).toHaveBeenCalledTimes(1);
     const rows = t.store.scoped(t.context).videoRunStep;
+    // A genuine reshoot must still invalidate a legacy archive based on the saved manifest.
+    await rows.updateMany({
+      where: { runId: current.id, key: "local:assembly" },
+      data: { input: {} },
+    });
     const reshoot = await rows.findFirstOrThrow({
       where: { runId: current.id, key: "shot-1", attempt: 3 },
     });

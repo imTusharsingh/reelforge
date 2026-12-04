@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FargateRenderTransport } from "../../render-task/fargate-render.js";
+import {
+  FargateRenderTransport,
+  fargateConfig,
+  renderLaunchWindowMs,
+} from "../../render-task/fargate-render.js";
+import { reapRenderTasks } from "../../render-task/render-task-reaper.js";
 import { runStoredRenderTask, taskReference } from "../../render-task/stored-render-task.js";
+import { StorageObjectNotFoundError } from "../asset/storage/storage.port.js";
 import { runsFixture } from "../runs/runs.fixture.js";
 import { runWakeBatch } from "../runs/wake/run-wake-batch.js";
 import { WakeQueue } from "../runs/wake/wake-queue.js";
@@ -50,6 +56,23 @@ async function setup(fixture: ReturnType<typeof runsFixture>): ReturnType<typeof
     },
   });
   return data;
+}
+
+function configureFargate(): ReturnType<typeof fargateConfig.parse> {
+  const config = {
+    cluster: "arn:aws:ecs:ap-south-1:123456789012:cluster/test",
+    taskDefinition: "arn:aws:ecs:ap-south-1:123456789012:task-definition/test:3",
+    container: "render",
+    subnets: ["subnet-aabb0011"],
+    securityGroups: ["sg-aabb0011"],
+    publicIp: false,
+  };
+  vi.stubEnv("RENDER_EXECUTOR", "fargate");
+  vi.stubEnv("RUN_QUEUE_BACKEND", "outbox");
+  vi.stubEnv("STORAGE_DRIVER", "s3");
+  vi.stubEnv("AWS_REGION", "ap-south-1");
+  vi.stubEnv("RENDER_FARGATE_CONFIG", JSON.stringify(config));
+  return config;
 }
 
 describe.skipIf(!process.env.DATABASE_URL)("opt-in staged assembly flow", () => {
@@ -240,21 +263,88 @@ describe.skipIf(!process.env.DATABASE_URL)("opt-in staged assembly flow", () => 
     expect(narration).toHaveBeenCalledTimes(1);
     expect(music).toHaveBeenCalledTimes(1);
   });
+  it.each(["ECS status", "reaper"])(
+    "adopts the original completion written across the launch deadline during %s",
+    async (observer) => {
+      const { t, run, bindings } = await setup(fixture);
+      configureFargate();
+      const start = vi
+        .spyOn(FargateRenderTransport.prototype, "start")
+        .mockResolvedValue("arn:aws:ecs:ap-south-1:123456789012:task/test/aabb");
+      const status = vi
+        .spyOn(FargateRenderTransport.prototype, "status")
+        .mockResolvedValue("pending");
+      const render = vi.spyOn(bindings.renderer, "renderFromAssets").mockResolvedValue(result);
+      const now = vi.spyOn(Date, "now");
+      let restoreRead: (() => void) | undefined;
+      try {
+        const execute = (): ReturnType<typeof bindings.assembly.execute> =>
+          bindings.assembly.execute(t.context, run, t.brief);
+        await expect(execute()).rejects.toMatchObject({ delay: 15_000 });
+        const admission = start.mock.calls[0]?.[0] as { reference: unknown; admittedAt: string };
+        const reference = taskReference.parse(admission.reference);
+        now.mockReturnValue(Date.parse(admission.admittedAt) + renderLaunchWindowMs + 1);
+        await expect(execute()).rejects.toMatchObject({ delay: 120_000 });
+        expect(status).toHaveBeenCalledOnce();
+
+        const finish = async (): Promise<"stopped"> => {
+          await runStoredRenderTask(reference, bindings.renderer, t.storage);
+          return "stopped";
+        };
+        if (observer === "ECS status") status.mockImplementationOnce(finish);
+        else {
+          await t.db.runRenderTask.update({
+            where: { attemptId: reference.attemptId },
+            data: { reapAfter: new Date(0) },
+          });
+          const open = t.storage.openObject.bind(t.storage);
+          const read = vi.spyOn(t.storage, "openObject").mockImplementation(async (input) => {
+            try {
+              return await open(input);
+            } catch (error) {
+              if (
+                error instanceof StorageObjectNotFoundError &&
+                input.objectKey.includes("/completion-")
+              ) {
+                read.mockRestore();
+                await finish();
+                await expect(
+                  reapRenderTasks(
+                    t.db,
+                    () => ({
+                      status: vi.fn().mockResolvedValue("stopped"),
+                      stop: vi.fn(),
+                      activeTasks: vi.fn(),
+                    }),
+                    t.context.workspaceId,
+                  ),
+                ).resolves.toEqual({ closed: 1, pending: 0 });
+              }
+              throw error;
+            }
+          });
+          restoreRead = (): void => {
+            read.mockRestore();
+          };
+        }
+        const artifacts = await execute();
+        expect(artifacts).toHaveLength(4);
+        expect(start).toHaveBeenCalledOnce();
+        expect(render).toHaveBeenCalledOnce();
+        expect(await t.db.runRenderTask.count({ where: { runId: run.id } })).toBe(1);
+      } finally {
+        now.mockRestore();
+        start.mockRestore();
+        status.mockRestore();
+        restoreRead?.();
+        render.mockRestore();
+      }
+    },
+  );
+
   it("recovers an ambiguous Fargate launch with the same pinned request, then adopts the worker output", async () => {
     const { t, run, bindings, native } = await setup(fixture);
-    const config = {
-      cluster: "arn:aws:ecs:ap-south-1:123456789012:cluster/test",
-      taskDefinition: "arn:aws:ecs:ap-south-1:123456789012:task-definition/test:3",
-      container: "render",
-      subnets: ["subnet-aabb0011"],
-      securityGroups: ["sg-aabb0011"],
-      publicIp: false,
-    };
-    vi.stubEnv("RENDER_EXECUTOR", "fargate");
-    vi.stubEnv("RUN_QUEUE_BACKEND", "outbox");
-    vi.stubEnv("STORAGE_DRIVER", "s3");
-    vi.stubEnv("AWS_REGION", "ap-south-1");
-    vi.stubEnv("RENDER_FARGATE_CONFIG", JSON.stringify(config));
+    const config = configureFargate();
     const start = vi
       .spyOn(FargateRenderTransport.prototype, "start")
       .mockRejectedValueOnce(new Error("response lost"))

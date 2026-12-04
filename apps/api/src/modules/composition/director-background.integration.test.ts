@@ -105,7 +105,8 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
     await t.db.videoRun.update({
       where: { id: run.id },
       data: {
-        inputSnapshot: { ...(run.inputSnapshot as Record<string, string>), approvedMaxMinor: 350 },
+        // Above the minimum fitted floor, below the original full-length quote.
+        inputSnapshot: { ...(run.inputSnapshot as Record<string, string>), approvedMaxMinor: 450 },
       },
     });
     provider.finish();
@@ -220,7 +221,11 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
         );
       await t.engine.process(job).catch(() => undefined);
       expect((await t.store.get(t.context, t.run.id)).pauseReason).toContain("RECONCILE_REQUIRED");
+      const spoolReads = vi.spyOn(t.artifacts, "readTextSpool");
       await t.planning.recoverText(t.context);
+      await t.planning.recoverText(t.context);
+      expect(spoolReads).not.toHaveBeenCalled();
+      expect(await t.db.textRecoveryWork.count({ where: { attemptId: step.id } })).toBe(0);
       expect(provider.read).toHaveBeenCalledOnce();
       expect(
         (await t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: step.id } }))
@@ -236,6 +241,54 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
       ).toBe(0);
     },
   );
+  it("keeps the parked ID retryable if the owner read cannot journal its result", async () => {
+    const t = await fixture.tenant("L2", 30, narrator, false);
+    const provider = nativeFor(t);
+    bindMedia(t, provider.native);
+    const job = t.runs.job(t.context, t.run.id);
+    await t.engine.process(job);
+    await t.engine.process(job);
+    const step = await provider.step();
+    provider.read.mockRejectedValueOnce(new ProviderFailure("INVALID", true, 0, { status: 404 }));
+    await t.engine.process(job).catch(() => undefined);
+    await t.planning.recoverText(t.context);
+
+    provider.finish();
+    const write = vi.spyOn(t.artifacts, "writeTextSpool");
+    const read = provider.read.getMockImplementation()!;
+    const transact = t.db.$transaction.bind(t.db);
+    const probe = async (stage: "ingest" | "fold"): Promise<void> => {
+      const transaction = vi.spyOn(t.db, "$transaction");
+      provider.read.mockImplementationOnce(async (...args) => {
+        const result = await read(...args);
+        if (stage === "fold") transaction.mockImplementationOnce(transact);
+        transaction.mockRejectedValueOnce(
+          new Error(stage === "ingest" ? "database unavailable" : "fold interrupted"),
+        );
+        return result;
+      });
+      try {
+        await t.runs.probeHeldDirector!(t.context, t.run.id, step.id);
+      } finally {
+        transaction.mockRestore();
+      }
+    };
+    await expect(probe("ingest")).rejects.toThrow("database unavailable");
+    expect(write).not.toHaveBeenCalled();
+    expect(
+      (await t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: step.id } }))
+        .reservedMinor,
+    ).toBeGreaterThan(0);
+    await probe("fold");
+    expect(await t.db.textRecoveryWork.count({ where: { attemptId: step.id } })).toBe(1);
+    await t.planning.recoverText(t.context);
+    expect(
+      (await t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: step.id } }))
+        .reservedMinor,
+    ).toBe(0);
+    expect(provider.read.mock.calls.map(([id]) => id)).toEqual([googleId, googleId, googleId]);
+    expect(provider.post).toHaveBeenCalledOnce();
+  });
   it("allows terminal confirmation after an identical spooled acceptance has been applied", async () => {
     const t = await fixture.tenant("L2", 30, narrator, false);
     const provider = nativeFor(t);

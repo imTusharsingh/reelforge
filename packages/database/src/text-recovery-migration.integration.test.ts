@@ -1,0 +1,82 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { expect, it } from "vitest";
+
+const sql = (name: string): Promise<string> =>
+  readFile(new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url), "utf8");
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "retries recovery install after an interrupted preview",
+  async () => {
+    const adapter = await new PrismaPg({ connectionString: process.env.DATABASE_URL }).connect();
+    const pool = adapter.underlyingDriver();
+    const schema = `text_recovery_${randomUUID().replaceAll("-", "")}`;
+    const connection = await pool.connect(),
+      writer = await pool.connect();
+    try {
+      const install = await sql("20261204010000_render_and_text_recovery");
+      const bootstrap = await sql("20261204020000_bootstrap_text_recovery");
+      await connection.query(`CREATE SCHEMA ${schema}; SET search_path TO ${schema}`);
+      const attempt = await populatedPreview(connection);
+      const schemaOnly = install.slice(install.indexOf("BEGIN;"), install.indexOf("-- Evidence"));
+      await connection.query(`${schemaOnly} COMMIT;`); // First transaction of original preview.
+      await writer.query(
+        `SET search_path TO ${schema}; BEGIN; LOCK TABLE text_attempt_evidence IN ROW EXCLUSIVE MODE`,
+      );
+      await expect(connection.query(install.replace("'5s'", "'20ms'"))).rejects.toMatchObject({
+        code: "55P03",
+      });
+      await connection.query("ROLLBACK");
+      await writer.query("COMMIT");
+
+      await connection.query(install);
+      await connection.query(bootstrap);
+      expect(
+        (await connection.query("SELECT attempt_id, has_spool FROM text_recovery_work")).rows,
+      ).toEqual([{ attempt_id: attempt, has_spool: true }]);
+      const oldToken = (await connection.query("SELECT token FROM text_recovery_work")).rows[0]
+        ?.token;
+      await connection.query(
+        "INSERT INTO text_attempt_evidence VALUES ($1, $2, 3, 'REJECTED', 'fixture-arm')",
+        [workspace, attempt],
+      );
+      expect(
+        (await connection.query("SELECT token FROM text_recovery_work")).rows[0]?.token,
+      ).not.toBe(oldToken);
+    } finally {
+      await writer.query("ROLLBACK");
+      await connection.query("ROLLBACK");
+      await connection.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      writer.release();
+      connection.release();
+      await adapter.dispose();
+    }
+  },
+);
+
+const workspace = randomUUID();
+type PgPool = ReturnType<Awaited<ReturnType<PrismaPg["connect"]>>["underlyingDriver"]>;
+
+async function populatedPreview(connection: Pick<PgPool, "query">): Promise<string> {
+  const attempt = randomUUID();
+  await connection.query(`
+    CREATE TABLE run_render_tasks (id uuid PRIMARY KEY);
+    CREATE TABLE video_run_steps (workspace_id uuid, id uuid, PRIMARY KEY (workspace_id, id));
+    CREATE TABLE text_attempt_evidence
+      (workspace_id uuid, attempt_id uuid, sequence integer, kind text, nonce text);
+    CREATE TABLE text_attempt_projections (workspace_id uuid, attempt_id uuid, applied_sequence integer);
+    CREATE TABLE character_templates (starter_asset_key text, license_type text, rights_holder text);
+    CREATE TABLE assets (ownership text, object_key text, license_type text, rights_holder text);
+  `);
+  await connection.query("INSERT INTO video_run_steps VALUES ($1, $2)", [workspace, attempt]);
+  await connection.query(
+    "INSERT INTO text_attempt_evidence VALUES ($1, $2, 1, 'ARMED', 'fixture-arm'), ($1, $2, 2, 'OWNER_CONFIRMED', NULL)",
+    [workspace, attempt],
+  );
+  await connection.query("INSERT INTO text_attempt_projections VALUES ($1, $2, 2)", [
+    workspace,
+    attempt,
+  ]);
+  return attempt;
+}

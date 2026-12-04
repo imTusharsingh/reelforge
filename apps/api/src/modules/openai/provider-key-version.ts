@@ -45,6 +45,23 @@ export async function reclaimProviderKeys(
       AND NOT EXISTS (SELECT 1 FROM video_runs r WHERE r.workspace_id=v.workspace_id
         AND r.input_snapshot->'providerKeyPins'->>v.provider_id = v.id
         AND (r.state NOT IN ('CANCELED','FAILED','PUBLISHED','LEARNING')
+          -- A paid narration timing failure can resume on the original pinned provider.
+          -- Keep the pin until the latest full source expires or the run leaves this state.
+          OR (r.state='FAILED' AND r.pause_reason IN ('NARRATION_TOO_SHORT','NARRATION_TOO_LONG')
+            AND EXISTS (
+              SELECT 1 FROM video_run_steps n
+              WHERE n.run_id=r.id AND n.key='media:narration' AND n.state='SUCCEEDED'
+                AND n.input->'spec'->'fullAudio' = 'true'::jsonb
+                AND n.provider_job_id IS NOT NULL
+                AND n.output->'result'->'receipt'->>'providerJobId' = n.provider_job_id
+                AND n.output->'result'->'artifact'->>'kind' = 'narration'
+                AND CASE
+                  WHEN n.output->'result'->'artifact'->'expiresAt' = 'null'::jsonb THEN true
+                  WHEN pg_input_is_valid(n.output->'result'->'artifact'->>'expiresAt', 'timestamptz')
+                    THEN (n.output->'result'->'artifact'->>'expiresAt')::timestamptz > clock_timestamp()
+                  ELSE false END
+                AND NOT EXISTS (SELECT 1 FROM video_run_steps newer
+                  WHERE newer.run_id=n.run_id AND newer.key=n.key AND newer.attempt>n.attempt)))
           OR EXISTS (SELECT 1 FROM budget_envelopes b WHERE b.run_id=r.id AND b.reserved_minor>0)
           OR EXISTS (SELECT 1 FROM video_run_steps s WHERE s.run_id=r.id AND (
             (s.state IN ('RUNNING','WAITING_EXTERNAL') AND (s.provider_job_id IS NOT NULL OR s.key LIKE 'media:%' OR s.key LIKE 'shot-%')

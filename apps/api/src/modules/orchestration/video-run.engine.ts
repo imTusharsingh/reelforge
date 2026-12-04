@@ -43,6 +43,10 @@ import { DirectorPending, directorPollDelayMs } from "../scene-media/director-ba
 import { DirectorSubmitted } from "../usage-budget/text-attempt-runtime.js";
 import { RunPlanning } from "./video-run.planning.js";
 
+function scriptBudgetHold(run: Run): boolean {
+  return run.state === "SCRIPTING" && run.pauseReason === "BUDGET_CAP";
+}
+
 @Injectable()
 export class VideoRunEngine {
   public readonly queueName = "video-runs-v3";
@@ -69,7 +73,7 @@ export class VideoRunEngine {
         withSpan(
           `run.step.${job.stepId ? "GENERATING" : run.state}`,
           async () => {
-            if (run.state === "FAILED") {
+            if (run.state === "FAILED" || scriptBudgetHold(run)) {
               if (!job.stepId) return null;
               const [accepted] = await collectibleFailedSteps(
                 this.runs.store.scoped(context),
@@ -367,7 +371,7 @@ export class VideoRunEngine {
         run.revision,
       );
     const admitted =
-      run.state === "FAILED"
+      run.state === "FAILED" || scriptBudgetHold(run)
         ? await collectibleFailedSteps(db, this.runs.store.db, run)
         : await db.videoRunStep.findMany({
             where: {

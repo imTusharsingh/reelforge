@@ -45,7 +45,8 @@ H.264/AAC with cuts and crossfades. Only narration and the voice-ducked instrume
 Install **aeneas==1.7.3.0**, local eSpeak language data and FFmpeg/FFprobe. The
 alignment Python interpreter is selected by `ALIGNMENT_PYTHON_PATH` (default
 `python3`); `FFMPEG_PATH`/`FFPROBE_PATH` select local media binaries. Install fonts
-covering the channel's language. Put `espeak` and its language data on PATH.
+covering the channel's language and the fontconfig CLI. Put `fc-list` and
+`espeak` on PATH and install the required eSpeak language data.
 The API and worker preflight the configured Python/aeneas, eSpeak (including
 reference speech synthesis), FFmpeg with libass, and FFprobe before starting the
 HTTP listener or consuming jobs. Before each new reservation and dispatch, a
@@ -171,7 +172,7 @@ the new journal observations.
 On Debian-based hosts, install eSpeak and its development library alongside Python 3.10 with venv support. Use the same interpreter for API and worker preflight.
 
 ```sh
-sudo apt install espeak libespeak-dev
+sudo apt install espeak libespeak-dev fontconfig
 python3.10 -m venv ~/reelforge-alignment
 ~/reelforge-alignment/bin/pip install numpy==1.26.4 setuptools==59.8.0 wheel
 AENEAS_WITH_CEW=False ~/reelforge-alignment/bin/pip install --no-build-isolation aeneas==1.7.3.0

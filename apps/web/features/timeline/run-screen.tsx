@@ -13,6 +13,7 @@ import { Storyboard } from "./storyboard";
 import { useRun } from "./use-run";
 import { mayReuseNarration, SavedNarrationResume } from "./saved-narration-resume";
 import { RunNextStep } from "./run-next-step";
+import { PublishingPackageRecheck } from "../publishing/publishing-package-recheck";
 import { StudioLink } from "../../components/studio-link";
 import { RunCost } from "./run-cost";
 import { runRequest } from "./client";
@@ -142,6 +143,7 @@ function RunContent({
     <section className="rf-stack">
       <RunHeading detail={detail} review={review} />
       <RunFeedback paused={runPauseLabel(detail)} error={error} retry={refresh} />
+      <PublishingPackageRecheck {...{ run: detail.run, workspaceId, editable, refresh }} />
       {!review && (
         <RunNextStep
           detail={detail}

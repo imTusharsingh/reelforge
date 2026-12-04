@@ -1,3 +1,4 @@
+import { narrationBudgetFloor } from "../orchestration/narration-budget-floor.js";
 import { runProviderModels } from "../openai/run-provider-models.js";
 import { collectDirectorBackground } from "./director-background.js";
 import { materializeDirectorShots } from "../script/director-shots.js";
@@ -89,12 +90,18 @@ export class MediaPlanning {
       art,
       library,
     );
-    return service.plan(context, {
-      runId: run.id,
-      brief,
-      idea: brief.topic,
-      format: brief.formatKey as "explainer",
-    });
+    return service.plan(
+      context,
+      { runId: run.id, brief, idea: brief.topic, format: brief.formatKey as "explainer" },
+      (shots) =>
+        narrationBudgetFloor(
+          this.access.runs,
+          context,
+          run,
+          shots,
+          brief.formatKey === "explainer",
+        ),
+    );
   }
   private imagePort(context: Context, run: Run): ImageGenPort {
     return {

@@ -108,11 +108,11 @@ export function runEstimate(
   hardCapMinor = 800,
   planningSpentMinor?: number,
   models?: ProviderModels,
-  narrationPaid = false,
+  narration?: "settled" | number,
 ): Estimate & { expectedSpendMinor: number; receiptBufferMinor: number } {
   const { clipsMinor, receiptBufferMinor } = clipCoverage(shots, fallback, models);
   const expectedSpendMinor =
-    clipsMinor + plannedRunOverheadCents(shots, planningSpentMinor, narrationPaid);
+    clipsMinor + plannedRunOverheadCents(shots, planningSpentMinor, narration);
   const baseEstimateMinor = expectedSpendMinor + receiptBufferMinor;
   if (baseEstimateMinor > hardCapMinor)
     throw new ConflictException({

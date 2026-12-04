@@ -4,6 +4,11 @@ import type { Scoped, Step } from "./runs.types.js";
 export const MAX_SHOT_RESHOOTS = 2;
 
 const request = z.object({ ordinal: z.int().nonnegative(), attempt: z.int().positive() });
+const legacyReedit = z.strictObject({});
+
+export function isLegacyEmptyReedit(step: Pick<Step, "key" | "input">): boolean {
+  return step.key === "REEDIT" && legacyReedit.safeParse(step.input).success;
+}
 
 export async function shotReshoots(
   db: Scoped,
@@ -28,6 +33,8 @@ export function completedRedos<T extends Pick<Step, "state" | "key" | "attempt" 
     .filter((step) => step.state === "SUCCEEDED")
     .sort((a, b) => a.attempt - b.attempt);
   return [
+    // Legacy empty re-edits still occupy their original critic revision, but do not
+    // change its assembly inputs. Renumbering could abandon an already paid attempt.
     ...successes.filter(
       (step) =>
         step.key === "REEDIT" &&

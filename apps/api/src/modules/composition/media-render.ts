@@ -104,7 +104,7 @@ export class MediaRenderer {
           `Paced narration runs ${duration.toFixed(2)}s in a ${seconds.toFixed(2)}s Short.`,
         );
       };
-      if (duration > seconds + (adjustRequests ? 5 : 0.15)) tooLong();
+      if (format === "explainer" && duration > seconds + (adjustRequests ? 5 : 0.15)) tooLong();
       const { words, highlights } = await this.aligner.alignMeasured(
         path,
         input.transcript,
@@ -114,7 +114,8 @@ export class MediaRenderer {
       );
       const end = words.at(-1)?.end ?? 0;
       const mismatch = narrationPacingFailure(format, seconds, words);
-      const legacyFits = duration <= seconds + 0.15 && end <= seconds && !mismatch;
+      const durationFits = duration <= seconds + (format === "explainer" ? 0.15 : 0);
+      const legacyFits = durationFits && end <= seconds && !mismatch;
       if (
         format === "explainer" &&
         end > 0 &&
@@ -139,11 +140,23 @@ export class MediaRenderer {
         }
       }
       if (legacyFits) return;
+      if (format !== "explainer" && !mismatch && (await this.silentTail(path, seconds))) return;
       if (!mismatch || duration > seconds + 0.15 || end > seconds) tooLong();
       throw new LocalAssemblyFailure("NARRATION_TOO_SHORT", mismatch!);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  }
+
+  /** A measured word end alone does not prove that the discarded source is silent. */
+  private async silentTail(path: string, cut: number): Promise<boolean> {
+    const report = await this.call(
+      "ffmpeg",
+      ["-nostdin", "-ss", String(cut), "-i", path, "-af", "volumedetect", "-f", "null", "-"],
+      "stderr",
+    );
+    const peak = /max_volume: (-?\d+(?:\.\d+)?) dB/u.exec(report)?.[1];
+    return peak !== undefined && Number(peak) <= -50;
   }
 
   private async prepareNarration(input: NarrationInput, root: string): Promise<string> {
@@ -251,7 +264,11 @@ export class MediaRenderer {
       throw new Error("Pinned media checksum mismatch");
     await writeFile(path, bytes);
   }
-  private async call(executable: "ffmpeg" | "ffprobe", argv: string[]): Promise<string> {
+  private async call(
+    executable: "ffmpeg" | "ffprobe",
+    argv: string[],
+    output: "stdout" | "stderr" = "stdout",
+  ): Promise<string> {
     const result = await this.runner.run({ executable, argv, signal: AbortSignal.timeout(300000) });
     if (
       result.exitCode &&
@@ -265,7 +282,7 @@ export class MediaRenderer {
       throw new Error("Local media process failed", {
         cause: new Error(result.stderr.slice(-3000)),
       });
-    return result.stdout;
+    return result[output];
   }
   private async inspect(path: string): Promise<Record<string, unknown>[]> {
     const result: unknown = JSON.parse(

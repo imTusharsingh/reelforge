@@ -123,6 +123,7 @@ const eventTypes = [
   "text_evidence_recorded",
   "text_rejection_reconciled",
   "budget_estimated",
+  "budget_paused",
   "fallback",
   "reedit_requested",
   "critic_packaged",

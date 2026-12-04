@@ -347,6 +347,6 @@ function estimatePreparedRun(
     hardCapMinor,
     planningCost,
     runProviderModels(run.inputSnapshot),
-    narrationPaid,
+    narrationPaid ? "settled" : undefined,
   );
 }

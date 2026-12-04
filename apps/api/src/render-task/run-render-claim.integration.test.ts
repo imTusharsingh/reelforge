@@ -185,11 +185,29 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
       where: { attemptId: original.scope.attemptId },
       data: { reapAfter: new Date(0) },
     });
-    const result = await reapRenderTasks(
-      t.db,
-      () => ({ status: vi.fn().mockResolvedValue("stopped"), stop: vi.fn(), activeTasks: vi.fn() }),
-      t.context.workspaceId,
-    );
+    const status = vi.fn<FargateRenderTransport["status"]>().mockResolvedValue("unknown");
+    const transport = (): Pick<FargateRenderTransport, "stop" | "status" | "activeTasks"> => ({
+      status,
+      stop: vi.fn(),
+      activeTasks: vi.fn().mockResolvedValue([]),
+    });
+    await expect(reapRenderTasks(t.db, transport, t.context.workspaceId)).resolves.toEqual({
+      closed: 0,
+      pending: 1,
+    });
+    expect(
+      await t.db.runRenderTask.findUnique({ where: { attemptId: original.scope.attemptId } }),
+    ).toMatchObject({ reapedAt: null, adoptAfterExpiry: true });
+    // The next sweep applies the reaper's backoff, even though the task is unresolved.
+    await expect(reapRenderTasks(t.db, transport, t.context.workspaceId)).resolves.toEqual({
+      closed: 0,
+      pending: 0,
+    });
+    expect(status).toHaveBeenCalledOnce();
+    status.mockResolvedValue("stopped");
+    await t.db
+      .$executeRaw`UPDATE run_render_tasks SET next_reap_at = clock_timestamp() WHERE attempt_id = ${original.scope.attemptId}::uuid`;
+    const result = await reapRenderTasks(t.db, transport, t.context.workspaceId);
     expect(result.closed).toBe(1);
     const replay = await claimAssemblyRender(
       t.store,

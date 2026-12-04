@@ -249,6 +249,52 @@ it.skipIf(!process.env.DATABASE_URL)(
   },
 );
 
+it
+  .skipIf(!process.env.DATABASE_URL)
+  .each(["restored", "no prior slot", "missing MP4", "stale slot"] as const)(
+  "rechecks an existing publishing block in dry-run mode: %s",
+  async (scenario) => {
+    const { t, service, slots, final, publishNow, createScheduledPost } = await savedRun();
+    const { run, context, db, storage } = t;
+    vi.stubEnv("PUBLISH_DRY_RUN", "true");
+    await t.control.approve(context, run.id);
+    const reserved = scenario === "no prior slot" ? null : await service.prepare(context, run.id);
+    // Seed the exact old hold after the manifest has recovered, without bypassing the retry API.
+    await db.videoRun.update({
+      where: { id: run.id },
+      data: { pauseReason: "PUBLISHING_PACKAGE_INVALID" },
+    });
+    if (scenario === "missing MP4")
+      await storage.deleteObject({ workspaceId: context.workspaceId, objectKey: final.objectKey });
+    if (scenario === "stale slot") {
+      const reserve = slots.reserve.bind(slots);
+      vi.spyOn(slots, "reserve").mockImplementationOnce(async (...args) => {
+        const slot = await reserve(...args);
+        await db.v9PublishSlot.update({ where: { id: slot.id }, data: { package: {} } });
+        return slot;
+      });
+    }
+
+    const recovered = scenario === "restored" || scenario === "no prior slot";
+    if (recovered) await service.retry(context, run.id);
+    else await expect(service.retry(context, run.id)).rejects.toThrow();
+
+    expect(await t.store.get(context, run.id)).toMatchObject({
+      state: recovered ? "PUBLISHED" : "SCHEDULED",
+      pauseReason: recovered ? "PUBLISH_DRY_RUN" : "PUBLISHING_PACKAGE_INVALID",
+    });
+    expect(await db.v9PublishSlot.findMany({ where: { runId: run.id } })).toMatchObject([
+      {
+        id: reserved?.id ?? expect.any(String),
+        status: recovered ? "DRY_RUN" : "QUEUED",
+        scheduledPostId: null,
+      },
+    ]);
+    expect(publishNow).not.toHaveBeenCalled();
+    expect(createScheduledPost).not.toHaveBeenCalled();
+  },
+);
+
 it.skipIf(!process.env.DATABASE_URL)(
   "does not simulate a revision that changed after its slot was reserved",
   async () => {

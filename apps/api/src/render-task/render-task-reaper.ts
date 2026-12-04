@@ -8,6 +8,7 @@ type Target = {
   taskArn: string | null;
   launch: unknown;
   reapAfter: Date;
+  adoptAfterExpiry: boolean;
 };
 type Transport = Pick<FargateRenderTransport, "status" | "stop" | "activeTasks">;
 
@@ -67,7 +68,7 @@ function claimStopIntents(db: Store, workspaceId: string | null): Promise<Target
            next_reap_at = statement_timestamp() + interval '2 minutes'
       FROM candidates WHERE task.attempt_id = candidates.attempt_id
     RETURNING task.attempt_id AS "attemptId", task.task_arn AS "taskArn",
-              task.launch, task.reap_after AS "reapAfter"
+              task.launch, task.reap_after AS "reapAfter", task.adopt_after_expiry AS "adoptAfterExpiry"
   `;
 }
 
@@ -83,6 +84,8 @@ async function clean(target: Target, plan: RenderDispatch, transport: Transport)
   // Recover a launch accepted before an ACK was journaled (including a cancel race).
   const active = await transport.activeTasks(plan.config, target.attemptId);
   for (const arn of active) await transport.stop(plan.config, arn);
+  // Absence from the active list cannot prove a known task stopped writing (e.g. desired STOPPED).
+  if (target.taskArn && target.adoptAfterExpiry) return false;
   // Allow AWS discovery to catch up after the last permitted launch.
   return active.length === 0 && Date.now() > target.reapAfter.getTime() + 5 * 60_000;
 }

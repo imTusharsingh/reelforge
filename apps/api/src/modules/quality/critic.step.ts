@@ -1,6 +1,4 @@
-import { selectedShotReceipts } from "../composition/assembly-receipts.js";
-import { z } from "zod";
-import { completedRedos, shotReshoots } from "../runs/shot-reshoots.js";
+import { completedRedos, isLegacyEmptyReedit, shotReshoots } from "../runs/shot-reshoots.js";
 import { assemblyStageOutput } from "../composition/assembly-receipts.js";
 import { ConflictException } from "@nestjs/common";
 import type { ModuleRef } from "@nestjs/core";
@@ -13,6 +11,7 @@ import { RunsService } from "../runs/runs.service.js";
 import { json, type Context, type Json, type Run, type Step } from "../runs/runs.types.js";
 import { envelopeRoom } from "../usage-budget/run-envelope.js";
 import { criticReservationCents } from "./critic-text-port.js";
+import { assemblyInputsChanged } from "./critic-assembly-inputs.js";
 import type { RunCritic } from "./run-critic.js";
 
 export class CriticStep implements StepHandler {
@@ -128,7 +127,12 @@ export class CriticStep implements StepHandler {
     const cached = await db.videoRunStep.findFirst({
       where: { runId: run.id, key: "local:assembly" },
     });
-    if (cached && (await assemblyInputsChanged(db, run, cached, completed))) {
+    const changed = completed.filter((step) => !isLegacyEmptyReedit(step));
+    if (
+      cached &&
+      changed.length &&
+      (await assemblyInputsChanged(this.modules, db, context, run, cached, changed))
+    ) {
       const archived = await runs.store.mutate(
         context,
         run.id,
@@ -171,42 +175,4 @@ export class CriticStep implements StepHandler {
       },
     );
   }
-}
-
-async function assemblyInputsChanged(
-  db: ReturnType<RunsService["store"]["scoped"]>,
-  run: Run,
-  cached: Step,
-  completed: Step[],
-): Promise<boolean> {
-  const latestChange = Math.max(
-    ...completed.map((item) =>
-      (item.key === "REEDIT" ? item.createdAt : (item.finishedAt ?? item.createdAt)).getTime(),
-    ),
-  );
-  const saved = z
-    .object({
-      selectedShots: z.array(
-        z.object({
-          key: z.string().regex(/^shot-\d+$/u),
-          checksumSha256: z.string(),
-          providerJobId: z.string().nullable(),
-        }),
-      ),
-    })
-    .safeParse(cached.input);
-  const selected = saved.success
-    ? await selectedShotReceipts(
-        db,
-        run.id,
-        saved.data.selectedShots.map((s) => Number(s.key.slice(5))),
-      )
-    : null;
-  return saved.success && selected
-    ? selected.some(
-        (s, i) =>
-          s.checksumSha256 !== saved.data.selectedShots[i]!.checksumSha256 ||
-          s.providerJobId !== saved.data.selectedShots[i]!.providerJobId,
-      )
-    : cached.createdAt.getTime() < latestChange;
 }

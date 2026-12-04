@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { generating, runsFixture } from "../runs.fixture.js";
-import type { RunJob } from "../runs.types.js";
+import { submissionHold } from "../run-outcomes.js";
+import { RECOVERY_PRINCIPAL, type RunJob } from "../runs.types.js";
 import { consumeRunWake } from "./run-wake-consumer.js";
 import { WakeQueue } from "./wake-queue.js";
 
@@ -123,6 +124,61 @@ describe.skipIf(!process.env.DATABASE_URL)("durable queue connects to the run se
     await queue.fanout(job, [shot.id], run.revision + 2);
     expect(await t.db.runWake.count({ where })).toBe(2);
     expect(await t.db.runWake.count({ where: { ...where, completedAt: null } })).toBe(1);
+  });
+
+  it("wakes an acknowledged sibling after a provider ID automatically clears the hold", async () => {
+    const t = await tenant();
+    const run = await generating(t);
+    t.store.useWakeOutbox = true;
+    const queue = new WakeQueue(t.db);
+    t.runs.queue = queue;
+    const accepted = await t.db.videoRunStep.findFirstOrThrow({
+      where: { runId: run.id, key: "shot-0" },
+    });
+    const sibling = await t.db.videoRunStep.findFirstOrThrow({
+      where: { runId: run.id, key: "shot-1" },
+    });
+    const job = t.runs.job(t.context, run.id);
+    const where = { runId: run.id, dedupeKey: { startsWith: "shot:" + sibling.id } };
+    await queue.fanout(job, [sibling.id], run.revision);
+    const original = await t.db.runWake.findFirstOrThrow({ where });
+    const waitingOnProvider = await t.db.videoRunStep.update({
+      where: { id: accepted.id },
+      data: { state: "RUNNING", providerId: "gemini" },
+    });
+    await t.db.videoRun.update({
+      where: { id: run.id },
+      data: { pauseReason: submissionHold(accepted.id) },
+    });
+    const submit = vi.spyOn(t.generation.provider, "submit");
+    const consume = (wakeId: string): Promise<string> =>
+      consumeRunWake(
+        t.db,
+        { v: 1, wakeId, workspaceId: run.workspaceId },
+        t.engine.process.bind(t.engine),
+      );
+    await expect(consume(original.id)).resolves.toBe("done");
+    expect(submit).not.toHaveBeenCalled();
+
+    const recovery = { ...t.context, userId: RECOVERY_PRINCIPAL };
+    await t.runs.attachJob(recovery, waitingOnProvider, "recovered-provider-job");
+    const resumed = await t.store.get(t.context, run.id);
+    expect(resumed).toMatchObject({ state: "GENERATING", pauseReason: null });
+    const parent = await t.db.runWake.findFirstOrThrow({
+      where: { runId: run.id, dedupeKey: { startsWith: "run-step:" }, completedAt: null },
+    });
+    await expect(consume(parent.id)).resolves.toBe("done");
+    await t.runs.attachJob(recovery, waitingOnProvider, "recovered-provider-job");
+    await t.engine.process(job); // Another delivery can fan out under the same continuation epoch.
+    const renewed = await t.db.runWake.findMany({ where: { ...where, completedAt: null } });
+    expect(renewed).toHaveLength(1);
+    expect(renewed[0]?.job).toMatchObject({ userId: t.context.userId, stepId: sibling.id });
+    await expect(consume(renewed[0]!.id)).resolves.toBe("done");
+    await expect(consume(renewed[0]!.id)).resolves.toBe("ignored");
+    expect(submit).toHaveBeenCalledOnce();
+    expect(await t.db.videoRunStep.findUniqueOrThrow({ where: { id: sibling.id } })).toMatchObject({
+      state: "SUCCEEDED",
+    });
   });
 
   it("fans out each shot once and records a parent wake when a child settles", async () => {

@@ -8,6 +8,7 @@ import {
 import { type PrismaClient, type Prisma } from "@reelforge/database";
 import type { Context, Run } from "../runs/runs.types.js";
 import { nextPublishingSlot } from "./automation-cadence.js";
+import { INVALID_PUBLISHING_PACKAGE_HOLD } from "./publishing-mode.js";
 export type AutoSlot = Prisma.V9PublishSlotGetPayload<object>;
 
 @Injectable()
@@ -100,10 +101,13 @@ async function lockNativeApprovedRun(
   context: Context,
   run: Run,
 ): Promise<void> {
+  if (run.pauseReason !== null && run.pauseReason !== INVALID_PUBLISHING_PACKAGE_HOLD)
+    throw new ConflictException("The approved Short changed");
   const eligible = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM video_runs
     WHERE id = ${run.id}::uuid AND workspace_id = ${context.workspaceId}::uuid
-      AND revision = ${run.revision} AND state = 'SCHEDULED' AND pause_reason IS NULL
+      AND revision = ${run.revision} AND state = 'SCHEDULED'
+      AND pause_reason IS NOT DISTINCT FROM ${run.pauseReason}::text
     FOR UPDATE
   `;
   if (eligible.length !== 1) throw new ConflictException("The approved Short changed");
