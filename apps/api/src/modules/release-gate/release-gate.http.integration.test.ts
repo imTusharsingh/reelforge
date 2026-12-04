@@ -288,6 +288,17 @@ suite("M20 release gate: tenant isolation, no live calls, and event contracts ov
     expect(wrong).toEqual([]);
   });
 
+  it("uses the director probe's path workspace for membership before reading a job", async () => {
+    const path = `${PREFIX}/workspaces/${victimWorkspaceId}/runs/${randomUUID()}/steps/${randomUUID()}/probe-director`;
+    await request(server())
+      .post(path)
+      .set("authorization", `Bearer ${attackerToken}`)
+      .query({ workspaceId: attackerWorkspaceId })
+      .expect(403);
+    await request(server()).post(path).set("authorization", `Bearer ${victimToken}`).expect(409);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("exposes only the reviewed routes outside a workspace scope (T06 route inventory)", async () => {
     if (!db) return;
     const unscoped = collectRoutes(app!)

@@ -160,7 +160,7 @@ returned Gemini ID in the text attempt journal, then performs only GETs for that
 ID. Loss of the POST acknowledgement without a persisted ID remains an unknown
 submission and does not authorize an automatic retry.
 
-Polling slows after 15 minutes and stops after 30 minutes or a permanent read denial. After restoring access, a workspace owner can issue one read-only probe of the pinned interaction via `POST /api/v1/runs/:id/steps/:stepId/probe-director?workspaceId=…`. An unavailable interaction retains its budget reservation and
+Polling slows after 15 minutes and stops after 30 minutes or a permanent read denial. After restoring access, a workspace owner can issue one read-only probe of the pinned interaction via `POST /api/v1/workspaces/:workspaceId/runs/:runId/steps/:stepId/probe-director`. An unavailable interaction retains its budget reservation and
 requires reconciliation; it is not evidence of a refund or a new charge. An
 accepted interaction can still be collected after cancellation without restarting
 planning. Drain older workers before enabling this revision, as they cannot read

@@ -17,6 +17,7 @@ import { RunsBoundary } from "./runs.boundary.js";
 import { RunsArtifacts } from "./runs.artifacts.js";
 import { RunsControl } from "./runs.control.js";
 import { RunsController } from "./runs.controller.js";
+import { WorkspaceRunsController } from "./workspace-runs.controller.js";
 import { readWakeConfig } from "./wake/wake-config.js";
 import { WakeQueue } from "./wake/wake-queue.js";
 import { RunsQueue } from "./runs.queue.js";
@@ -31,7 +32,7 @@ import { RunsEvents } from "./runs.events.js";
     UsageBudgetModule,
     ProvidersModule,
   ],
-  controllers: [RunsController],
+  controllers: [RunsController, WorkspaceRunsController],
   providers: [
     RunsStore,
     RunsService,

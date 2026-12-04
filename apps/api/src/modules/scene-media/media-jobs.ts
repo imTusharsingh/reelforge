@@ -25,6 +25,8 @@ class TerminalMediaJobFailure extends ConflictException {}
 export class MediaChecksumMismatch extends Error {}
 
 type CompletedMedia = { receipt: MediaReceipt; artifact: Artifact };
+export type AudioDrainPurpose = "may-render" | "settlement-only";
+const fullNarration = z.object({ spec: z.object({ fullAudio: z.literal(true) }) });
 @Injectable()
 export class MediaJobs {
   public constructor(
@@ -148,6 +150,7 @@ export class MediaJobs {
     step: Step,
     port: MediaJobPort<T>,
     seconds: number,
+    purpose: AudioDrainPurpose,
   ): Promise<void> {
     const pending = step.providerJobId ? step : await this.recoverIntent(context, step);
     if (!pending) return;
@@ -160,6 +163,7 @@ export class MediaJobs {
         pending,
         key === "media:narration" ? "channel-narrator:v1" : "instrumental-bed:v1",
         seconds,
+        purpose === "settlement-only" && !fullNarration.safeParse(pending.input).success,
       );
     } catch (error) {
       if (!(error instanceof TerminalMediaJobFailure)) throw error;
@@ -173,6 +177,7 @@ export class MediaJobs {
     step: Step,
     promptVersion: string,
     seconds: number,
+    trimLegacyNarration = false,
   ): Promise<CompletedMedia | null> {
     const status = await port.poll(step.providerJobId!);
     if (status === "queued" || status === "running") return null;
@@ -182,8 +187,8 @@ export class MediaJobs {
       await this.access.runs.events?.publish(event);
       throw new TerminalMediaJobFailure(code);
     }
-    // Measure the complete source even for jobs admitted before the timing preflight.
-    const trim = key === "narration" ? undefined : seconds || undefined;
+    // Only terminal settlement may trim an older narration admission.
+    const trim = key === "narration" && !trimLegacyNarration ? undefined : seconds || undefined;
     const media = await port.fetch(step.providerJobId!, trim).catch(async (error: unknown) => {
       if (key !== "narration" && key !== "music") throw error;
       if (!(error instanceof InvalidProviderMedia || error instanceof InvalidAudioPayload))

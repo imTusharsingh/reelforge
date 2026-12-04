@@ -184,22 +184,6 @@ export class RunsController {
       this.id(stepId),
     );
   }
-  @Post(":id/steps/:stepId/probe-director")
-  @HttpCode(204)
-  public async probeDirector(
-    @Req() request: AuthenticatedRequest,
-    @Param("id") id: string,
-    @Param("stepId") stepId: string,
-    @Query("workspaceId") workspaceId: string,
-  ): Promise<void> {
-    if (!this.runs.probeHeldDirector)
-      throw new NotFoundException("Director recovery is unavailable");
-    await this.runs.probeHeldDirector(
-      await this.context(request, workspaceId),
-      this.id(id),
-      this.id(stepId),
-    );
-  }
   @Post(":id/steps/:stepId/reask")
   @HttpCode(204)
   public async reaskText(

@@ -14,11 +14,11 @@ import {
 import { z } from "zod";
 import { Inject, Injectable, Optional, PayloadTooLargeException } from "@nestjs/common";
 import { maxDeliveryBytes } from "../asset/content-delivery.js";
-import { isRenderStage } from "../runs/run-render-stage.js";
+import { isRenderStage, terminalRenderFailure } from "../runs/run-render-stage.js";
 import { ShotSpecSchema, planningTranscript, type ChannelBrief } from "@reelforge/contracts";
 import { type Context, type Run, type Step, type Artifact } from "../runs/runs.types.js";
 import { MediaAccess } from "../scene-media/media-access.js";
-import { MediaJobs } from "../scene-media/media-jobs.js";
+import { MediaJobs, type AudioDrainPurpose } from "../scene-media/media-jobs.js";
 import { MediaPorts } from "../scene-media/media-ports.js";
 import { MediaPlanning } from "../scene-media/media-planning.js";
 import { narrationCut, narrationDeliveryDuration } from "./fitted-narration.js";
@@ -182,7 +182,7 @@ export class MediaAssembly {
   ): Promise<void> {
     const failed = await failedAudio(this.access.runs.store.scoped(context), run.id);
     if (failed) {
-      await this.drainAudio(context, run, ports, seconds);
+      await this.drainAudio(context, run, ports, seconds, "settlement-only");
       const db = this.access.runs.store.scoped(context);
       if (
         (await db.videoRunStep.findFirst({
@@ -207,7 +207,15 @@ export class MediaAssembly {
     const seconds = parsed.success
       ? await narrationDeliveryDuration(db, run.id, parsed.data)
       : await this.savedAudioDuration(context, run, accepted);
-    await this.drainAudio(context, run, await this.ports.forRun(context, run), seconds, accepted);
+    const closed = run.state === "CANCELED" || !!(await terminalRenderFailure(db, run));
+    await this.drainAudio(
+      context,
+      run,
+      await this.ports.forRun(context, run),
+      seconds,
+      closed ? "settlement-only" : "may-render",
+      accepted,
+    );
     return (await acceptedAudio(db, this.access.runs.store.db, run)).length ? 12000 : null;
   }
 
@@ -237,6 +245,7 @@ export class MediaAssembly {
     run: Run,
     ports: Awaited<ReturnType<MediaPorts["get"]>>,
     seconds: number,
+    purpose: AudioDrainPurpose,
     accepted?: Step[],
   ): Promise<void> {
     const active =
@@ -250,8 +259,8 @@ export class MediaAssembly {
       }));
     for (const step of active) {
       if (step.key === "media:narration")
-        await this.jobs.drainAudio(context, step, ports.tts, seconds);
-      else await this.jobs.drainAudio(context, step, ports.music, seconds);
+        await this.jobs.drainAudio(context, step, ports.tts, seconds, purpose);
+      else await this.jobs.drainAudio(context, step, ports.music, seconds, purpose);
     }
   }
   private async failAssembly(context: Context, run: Run, failure: Step): Promise<never> {

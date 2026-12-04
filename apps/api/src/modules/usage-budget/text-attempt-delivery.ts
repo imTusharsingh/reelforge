@@ -178,7 +178,13 @@ export async function recoverTextEvidence(access: MediaAccess, context: Context)
   let cursor: string | undefined;
   for (;;) {
     const rows = await db.textRecoveryWork.findMany({
-      where: { workspaceId: context.workspaceId, ...(cursor && { attemptId: { gt: cursor } }) },
+      where: {
+        workspaceId: context.workspaceId,
+        ...(cursor && { attemptId: { gt: cursor } }),
+        // recoverPreparations owns unarmed senders. Folding PREPARED would advance
+        // the run revision before its live sender can authorize the original attempt.
+        attempt: { textEvidence: { some: { kind: { in: ["ARMED", "NOT_DISPATCHED"] } } } },
+      },
       include: { attempt: true },
       orderBy: { attemptId: "asc" },
       take: 100,
