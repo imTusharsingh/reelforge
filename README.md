@@ -163,7 +163,7 @@ The API and worker use only the current workspace’s saved AI provider keys, in
 
 ### PR #182 migration and credential rollout
 
-Apply all eighteen PR migrations in name order before starting the API, workers, relay or reaper. The original seven add provider key versions, workspace model settings, the run wake outbox, consumer leases, the render task journal, render reap backoff (`next_reap_at`) and bounded wake repair (`repair_attempts`). The remaining eleven are:
+Apply all nineteen PR migrations in name order before starting the API, workers, relay or reaper. The original seven add provider key versions, workspace model settings, the run wake outbox, consumer leases, the render task journal, render reap backoff (`next_reap_at`) and bounded wake repair (`repair_attempts`). The remaining twelve are:
 
 1. `20261204000000_validate_workspace_provider_models` validates the model CHECK in a separate transaction.
 2. `20261204010000_render_and_text_recovery` atomically installs render adoption state, the recovery work table and its evidence trigger.
@@ -176,6 +176,7 @@ Apply all eighteen PR migrations in name order before starting the API, workers,
 9. `20261204080000_bound_render_cleanup` gives the ECS reaper a cleanup hold independent of the render coordinator.
 10. `20261204090000_backfill_unarmed_text_preparations` restores missing work entries from interrupted previews without changing the sender's revision.
 11. `20261204100000_authorize_render_replacement` records explicit owner authorization to replace the exact retired render attempt.
+12. `20261205000000_preserve_render_retirement_origin` keeps an expired original eligible for final verification during replacement. Historical retirements with unknown authority remain fenced.
 
 Drain old workers and journal writers before migrating. If a transactional recovery migration times out, leave workers stopped, clear the lock contention and inspect `prisma migrate status`. Each migration is transactional; mark only the failed migration rolled back with `prisma migrate resolve --rolled-back <failed_migration_name>` and run deploy again. Do not mark a partial preview migration applied. Verify that the recovery trigger exists and that the bootstrap migration completed before starting workers. Monitor the recovery queue as its bounded passes drain the one-time backlog, including settlement for archived workspaces. Verify staged director results can be read by the recovery worker. For preview deployments, run the [one-time director copy inventory](apps/api/src/modules/usage-budget/TEXT_ATTEMPT_RECOVERY.md#inventory-applied-preview-director-copies). On AWS S3, deploy the applied-copy retention rule in [the media lifecycle policy](infra/s3-media-lifecycle.json) and grant the recovery role conditional object writes, version listing and tagging for the director collection keys. Do not expire pending or quarantined evidence or reader fences. See the [director recovery runbook](apps/api/src/modules/usage-budget/TEXT_ATTEMPT_RECOVERY.md#retire-an-interrupted-director-reader).
 

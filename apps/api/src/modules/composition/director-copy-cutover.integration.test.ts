@@ -6,6 +6,7 @@ import {
   GetObjectCommand,
   ListObjectVersionsCommand,
   PutObjectTaggingCommand,
+  S3ServiceException,
   type S3Client,
 } from "@aws-sdk/client-s3";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -82,6 +83,7 @@ describe.skipIf(!process.env.DATABASE_URL)("director preview copy inventory", ()
       const Key = `${workspaceId}/${location.objectKey}`;
       const send = vi.fn(async (command: unknown) => {
         if (command instanceof ListObjectVersionsCommand) {
+          if (command.input.Prefix?.includes("/collection-control/")) return { Versions: [] };
           if (command.input.VersionIdMarker === "previous")
             return { Versions: [{ Key, VersionId: "unmatched" }] };
           return {
@@ -90,10 +92,23 @@ describe.skipIf(!process.env.DATABASE_URL)("director preview copy inventory", ()
             NextVersionIdMarker: "previous",
             Versions: [
               { Key, VersionId: "current" },
+              { Key, VersionId: "expired-before-read" },
+              { Key, VersionId: "expired-before-tag" },
               { Key, VersionId: "previous" },
             ],
           };
         }
+        if (
+          (command instanceof GetObjectCommand &&
+            command.input.VersionId === "expired-before-read") ||
+          (command instanceof PutObjectTaggingCommand &&
+            command.input.VersionId === "expired-before-tag")
+        )
+          throw new S3ServiceException({
+            name: "NoSuchVersion",
+            $fault: "client",
+            $metadata: { httpStatusCode: 404 },
+          });
         if (command instanceof GetObjectCommand)
           return {
             Body: {
@@ -114,7 +129,26 @@ describe.skipIf(!process.env.DATABASE_URL)("director preview copy inventory", ()
         send.mock.calls.flatMap(([command]) =>
           command instanceof PutObjectTaggingCommand ? [command.input.VersionId] : [],
         ),
-      ).toEqual(["current", "previous"]);
+      ).toEqual(["current", "expired-before-tag", "previous"]);
+      for (const failure of [
+        new S3ServiceException({
+          name: "AccessDenied",
+          $fault: "client",
+          $metadata: { httpStatusCode: 403 },
+        }),
+        new Error("storage transport failed"),
+      ]) {
+        const failed = new S3StorageAdapter(
+          {
+            send: vi.fn(async (cmd: unknown) => {
+              if (cmd instanceof PutObjectTaggingCommand) throw failure;
+              return send(cmd);
+            }) as S3Client["send"],
+          },
+          "private",
+        );
+        await expect(inventoryDirectorCopies(t.db, failed, options)).rejects.toBe(failure);
+      }
       expect(provider.post).toHaveBeenCalledOnce();
     } finally {
       await rm(root, { recursive: true, force: true });

@@ -28,6 +28,7 @@ export function priorRenderCleanup(
   stopRequestedAt: Date | null;
   reapedAt: Date | null;
   adoptAfterExpiry: boolean;
+  verifyBeforeReplacement: boolean;
   reconciliationBlockedAt: Date | null;
   cleanupBlockedAt: Date | null;
   replacementAuthorizedActorId: string | null;
@@ -38,6 +39,7 @@ export function priorRenderCleanup(
       stopRequestedAt: true,
       reapedAt: true,
       adoptAfterExpiry: true,
+      verifyBeforeReplacement: true,
       reconciliationBlockedAt: true,
       cleanupBlockedAt: true,
       replacementAuthorizedActorId: true,
@@ -48,17 +50,20 @@ export function priorRenderCleanup(
 export function parkCurrentRenderJournal(
   tx: Transaction,
   scope: RenderClaimScope,
+  stoppedArn?: string,
 ): Promise<number> {
   const { attemptId, workspaceId, runId, stageId, inputChecksum } = renderTaskIdentity(scope);
   return tx.$executeRaw`
     UPDATE run_render_tasks
     SET reconciliation_blocked_at = coalesce(reconciliation_blocked_at, statement_timestamp()),
+        reaped_at = CASE WHEN task_arn = ${stoppedArn ?? null}::text THEN coalesce(reaped_at, statement_timestamp()) ELSE reaped_at END,
         stop_requested_at = coalesce(stop_requested_at, statement_timestamp()), adopt_after_expiry = true
     WHERE attempt_id = ${attemptId}::uuid AND workspace_id = ${workspaceId}::uuid
       AND run_id = ${runId}::uuid AND stage_id = ${stageId}::uuid AND input_checksum = ${inputChecksum}
+      AND (${stoppedArn ?? null}::text IS NULL OR task_arn = ${stoppedArn ?? null}::text)
       AND (
         (reaped_at IS NULL AND (stop_requested_at IS NULL OR adopt_after_expiry))
-        OR (adopt_after_expiry AND reconciliation_blocked_at IS NOT NULL)
+        OR adopt_after_expiry
       )`;
 }
 
@@ -66,15 +71,22 @@ export async function consumeRenderReplacement(
   tx: Transaction,
   scope: RenderClaimScope,
   actorId: string,
+  verified: boolean,
+  verifyBeforeReplacement: boolean,
 ): Promise<boolean> {
   const result = await tx.runRenderTask.updateMany({
     where: {
       ...renderTaskIdentity(scope),
       replacementAuthorizedActorId: actorId,
+      verifyBeforeReplacement,
       reapedAt: { not: null },
       adoptAfterExpiry: false,
     },
-    data: { replacementAuthorizedActorId: null },
+    data: {
+      replacementAuthorizedActorId: null,
+      adoptAfterExpiry: verified,
+      verifyBeforeReplacement: false,
+    },
   });
   return result.count === 1;
 }
@@ -103,6 +115,7 @@ export async function parkedRenderTask(
 ): Promise<{
   scope: RenderClaimScope;
   adoptAfterExpiry: boolean;
+  verifyBeforeReplacement: boolean;
   taskArn: string | null;
   launch: unknown;
   reapedAt: Date | null;
@@ -135,7 +148,13 @@ export async function parkedRenderTask(
         { reapedAt: { not: null }, adoptAfterExpiry: false },
       ],
     },
-    select: { adoptAfterExpiry: true, taskArn: true, launch: true, reapedAt: true },
+    select: {
+      adoptAfterExpiry: true,
+      verifyBeforeReplacement: true,
+      taskArn: true,
+      launch: true,
+      reapedAt: true,
+    },
   });
   return task ? { scope, ...task } : null;
 }

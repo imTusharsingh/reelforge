@@ -1,7 +1,13 @@
+import {
+  artBudgetHold,
+  type PlanningRun,
+  type PlanningFloor,
+} from "../orchestration/narration-budget-floor.js";
+import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import { audioOwnerHold } from "../runs/run-audio.js";
 import { authorizesScriptRepair } from "../script/script-repair.js";
 import { abandonedMediaAttempt, pendingTextReask } from "../usage-budget/text-reask.js";
-import { claimMediaIntent, prepareMediaIntent } from "./media-intent.js";
+import { canRetryMediaIntent, claimMediaIntent, prepareMediaIntent } from "./media-intent.js";
 import {
   dispatchPaidText,
   refuseTextPreparation,
@@ -36,7 +42,7 @@ export class MediaAccounts {
   public constructor(private readonly access: MediaAccess) {}
   public async begin(
     context: Context,
-    run: Run,
+    run: PlanningRun,
     key: string,
     input: unknown,
     cost: number,
@@ -44,7 +50,7 @@ export class MediaAccounts {
     journal = false,
   ): Promise<Step> {
     await this.access.boundary.check(context, run);
-    const result = await this.access.runs.store.mutate(
+    const result = await this.access.runs.store.mutate<Step | null>(
       context,
       run.id,
       "media_intent",
@@ -64,6 +70,8 @@ export class MediaAccounts {
             payload: { replay: true },
           };
         if (previous && !repair && !reask) await this.verifyRetry(tx, context, previous, journal);
+        const hold = await artBudgetHold(db, current, tx, run.planningFloor);
+        if (hold) return hold;
         await assertCriticRevision(db, tx, current, { key, input: { spec: input } });
         const { budget, warning } = await this.checkRoom(db, current, cost);
         const step = await claimMediaIntent(
@@ -81,6 +89,7 @@ export class MediaAccounts {
       },
     );
     await this.access.runs.events?.publish(result.event);
+    if (!result.value) throw new AssemblyInterrupted(null);
     this.assertNewIntent(result.event.payload, result.value);
 
     return result.value;
@@ -93,19 +102,11 @@ export class MediaAccounts {
   ): Promise<void> {
     const safe = journal
       ? (await readTextAttempt(tx, previous))?.phase === "NOT_DISPATCHED"
-      : await this.asyncMediaRetry(tx, context, previous);
+      : await canRetryMediaIntent(tx, context, previous);
     if (!safe)
       throw new ConflictException(
         `RECONCILE_REQUIRED: conflicting closed attempt (${previous.id})`,
       );
-  }
-  private async asyncMediaRetry(
-    tx: Transaction,
-    context: Context,
-    previous: Step,
-  ): Promise<boolean> {
-    const admission = await readAdmission(tx, context, previous);
-    return canRollback(admission) || admission.evidence === "released-nondispatch";
   }
   private async checkRoom(
     db: Scoped,
@@ -149,8 +150,9 @@ export class MediaAccounts {
     step: Step,
     call: () => Promise<T>,
     assertLocked?: () => Promise<void>,
+    floor?: PlanningFloor,
   ): Promise<T> {
-    return this.access.paid.dispatch(context, step, call, assertLocked);
+    return this.access.paid.dispatch(context, step, call, assertLocked, floor);
   }
   public refuseTextPreparation(context: Context, step: Step, error: unknown): Promise<never> {
     return refuseTextPreparation(this.access, context, step, error);

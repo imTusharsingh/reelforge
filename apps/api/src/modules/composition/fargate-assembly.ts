@@ -1,3 +1,4 @@
+import { InvalidRenderOutput } from "../../render-task/render-task-result.js";
 import { ECSClient } from "@aws-sdk/client-ecs";
 import {
   FargateRenderTransport,
@@ -50,18 +51,18 @@ export function fargateSettings(env: NodeJS.ProcessEnv = process.env): {
   return { region, config };
 }
 
-export async function fargateAssembly({
-  store,
-  storage,
-  scope,
-  context,
-  task,
-}: Request): Promise<StoragePutResult> {
+export async function fargateAssembly(request: Request): Promise<StoragePutResult> {
+  const { store, storage, scope, context } = request;
   const reference = taskReference.parse(scope);
   const ready = await readRenderCompletion(storage, reference).catch(async (error: unknown) => {
     // An unavailable storage service must not keep waking a task already parked by the reaper.
     const cleanup = await expiredRenderJournal(store, scope);
-    if (cleanup?.reconciliationBlockedAt || cleanup?.cleanupBlockedAt)
+    if (
+      cleanup?.reapedAt ||
+      cleanup?.reconciliationBlockedAt ||
+      cleanup?.cleanupBlockedAt ||
+      error instanceof InvalidRenderOutput
+    )
       return parkFargateRender(store, context, scope);
     throw error;
   });
@@ -75,13 +76,9 @@ export async function fargateAssembly({
         return parkFargateRender(store, context, scope);
       throw new AssemblyInterrupted(reconcileEveryMs);
     }
-    return completionAfterStop(
-      storage,
-      reference,
-      "The expired render has no saved completion. Reconcile the original task before starting another render.",
-    );
+    return completionAfterStop(request, reference);
   }
-  return inspectRender({ store, storage, scope, context, task }, reference);
+  return inspectRender(request, reference);
 }
 
 function expiredRenderJournal(
@@ -145,7 +142,7 @@ async function inspectRender(
       if (expiredReconciliation(reapAfter)) return parkFargateRender(store, context, scope);
       throw new AssemblyInterrupted(delay);
     }
-    return completionAfterStop(storage, reference, "The render task stopped without an output.");
+    return completionAfterStop({ store, context, scope, storage }, reference, dispatch.taskArn);
   } finally {
     client.destroy();
   }
@@ -156,14 +153,14 @@ function expiredReconciliation(reapAfter: number): boolean {
 }
 
 async function completionAfterStop(
-  storage: StoragePort,
+  { store, context, scope, storage }: Omit<Request, "task">,
   reference: ReturnType<typeof taskReference.parse>,
-  missingMessage: string,
+  stoppedArn?: string,
 ): Promise<StoragePutResult> {
-  // A completion can appear between the initial storage read and confirmed shutdown.
-  const result = await readRenderCompletion(storage, reference);
+  // Re-read after shutdown. If storage is unavailable the owner can retry verification.
+  const result = await readRenderCompletion(storage, reference).catch(() => null);
   if (result) return result;
-  throw new LocalAssemblyFailure("LOCAL_RENDER_FAILED", missingMessage);
+  return parkFargateRender(store, context, scope, stoppedArn);
 }
 
 async function retryNetwork<T>(request: () => Promise<T>): Promise<T> {

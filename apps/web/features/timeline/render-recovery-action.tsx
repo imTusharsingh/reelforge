@@ -26,6 +26,10 @@ export function RenderRecoveryAction({
   const owner = useActiveWorkspace().role === "OWNER";
   if (!owner) return null;
   const reason = detail.run.pauseReason;
+  const assembly = detail.steps.find(
+    (step) => step.key === "ASSEMBLING" && step.state === "RUNNING" && step.attempt === 1,
+  );
+  const attemptId = originalAttemptId(assembly?.input);
   if (reason === "RENDER_RECONCILIATION_REQUIRED")
     return (
       <>
@@ -37,17 +41,13 @@ export function RenderRecoveryAction({
         </Button>
         <Button
           tone="secondary"
-          disabled={busy}
-          onClick={() => void action("resume", { retireOriginalRender: true })}
+          disabled={busy || !attemptId}
+          onClick={() => attemptId && void action("resume", { retireOriginalRender: attemptId })}
         >
           Retire stopped render
         </Button>
       </>
     );
-  const assembly = detail.steps.find(
-    (step) => step.key === "ASSEMBLING" && step.state === "RUNNING" && step.attempt === 1,
-  );
-  const attemptId = originalAttemptId(assembly?.input);
   if (reason !== "RENDER_SHUTDOWN_CONFIRMED" || !attemptId) return null;
   return (
     <Button

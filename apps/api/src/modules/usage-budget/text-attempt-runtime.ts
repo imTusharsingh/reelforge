@@ -1,3 +1,4 @@
+import { requireFoldedArtCharges } from "./text-admission-lock.js";
 import { InvalidCompletedScript, isScriptRepair } from "../script/script-repair.js";
 import { redactString } from "@reelforge/observability";
 import { randomUUID } from "node:crypto";
@@ -115,6 +116,7 @@ async function authorizeTextArm(
       });
       const decoded = preparedInput.safeParse(prepared?.data);
       const prior = await readTextAttempt(tx, current);
+      if (current.key === "media:text:art-director") await requireFoldedArtCharges(tx, run);
       await assertCriticRevision(db, tx, run, current);
       if (
         !decoded.success ||

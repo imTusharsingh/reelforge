@@ -20,6 +20,7 @@ import {
   DirectorCollectionFenced,
   finishDirectorCollection,
   finishDirectorCopyCleanup,
+  parkLateDirectorReceipt,
   readDirectorRecord,
   rotateDirectorWork,
   startDirectorCollection,
@@ -47,6 +48,7 @@ export async function withDirectorCollection<T>(
   const db = access.runs.store.db;
   const id = await startDirectorCollection(db, context, step, nonce);
   const progress: { end: ReaderEnd } = { end: "unwritten" };
+  let authorizationAttempted = false;
   let authorized = false;
   const scope = { access, context, step, nonce };
   try {
@@ -63,13 +65,14 @@ export async function withDirectorCollection<T>(
         return progress.end !== "unresolved";
       },
       async () => {
+        authorizationAttempted = true;
         await authorizeDirectorCollection(db, context, step, nonce, id);
         authorized = true;
       },
     );
   } finally {
     stopDirectorReader(id);
-    await finishRead(scope, id, progress.end, authorized);
+    await finishRead(scope, id, progress.end, authorizationAttempted);
   }
 }
 
@@ -77,7 +80,7 @@ async function finishRead(
   scope: CollectionScope,
   id: string,
   end: ReaderEnd,
-  authorized: boolean,
+  authorizationAttempted: boolean,
 ): Promise<void> {
   if (end === "unresolved") return;
   try {
@@ -86,7 +89,7 @@ async function finishRead(
     reportSweepFailure(scope.step.id, error);
     // A healthy API process can finish without the recovery worker seeing its memory.
     // This acknowledgment never shares the immutable result key.
-    if (end === "unwritten" && authorized)
+    if (end === "unwritten" && authorizationAttempted)
       await writeControl(scope, id, "unwritten")
         .catch(() => writeControl(scope, id, "unwritten"))
         .catch((error: unknown) => reportSweepFailure(scope.step.id, error));
@@ -204,10 +207,29 @@ async function boundedDirectorWork(
 async function recoverOne(scope: CollectionScope, id: string, readers: unknown): Promise<boolean> {
   const { access, context, step, nonce } = scope;
   const record = readDirectorRecord(id, readers);
-  if (record?.retryAt && Date.parse(record.retryAt) > Date.now()) return false;
+  if (record?.lateReceiptOnly && (!record.retryAt || Date.parse(record.retryAt) > Date.now()))
+    return false;
+  // A negative read authorizes retirement only if the writer had already exited
+  // before either object was read. A live writer may publish immediately afterwards.
+  const exited = directorReaderExited(id, readers);
   const key = directorSpoolKey(step, nonce, id);
   const bytes = await read(scope, key);
-  if (!bytes) return recoverMissingReceipt(scope, id, readers);
+  if (!bytes) {
+    if (record?.lateReceiptOnly) {
+      await parkLateDirectorReceipt(access.runs.store.db, context, step, id, record.retryAt!);
+      return false;
+    }
+    const marker = await readControl(scope, id);
+    if (
+      marker === "unwritten" ||
+      (exited && !marker && record?.writeProtocol === "independent-control")
+    ) {
+      await finish(scope, id, marker === "unwritten");
+      return true;
+    }
+    if (exited) await deferDirectorReceipt(access.runs.store.db, context, step, id);
+    return false;
+  }
   if (bytes.equals(foldedSeal)) {
     await finish(scope, id, false);
     return true;
@@ -226,33 +248,6 @@ async function recoverOne(scope: CollectionScope, id: string, readers: unknown):
   await applyTextObservation(access, context, step);
   await finish(scope, id, true);
   return true;
-}
-
-async function recoverMissingReceipt(
-  scope: CollectionScope,
-  id: string,
-  readers: unknown,
-): Promise<boolean> {
-  const { access, context, step } = scope;
-  const record = readDirectorRecord(id, readers);
-  if (record?.lateReceiptOnly) {
-    await deferDirectorReceipt(access.runs.store.db, context, step, id);
-    return false;
-  }
-  const marker = await readControl(scope, id);
-  if (marker === "unwritten") {
-    await finish(scope, id, true); // Durable no-write acknowledgment; retire its control copy.
-    return true;
-  }
-  if (!directorReaderExited(id, readers)) return false;
-  if (!marker && record?.writeProtocol === "independent-control") {
-    await finish(scope, id, false); // No writer could have issued a result PUT.
-    return true;
-  }
-  // Exit is not proof an already issued object PUT was dropped. Permit terminal booking
-  // without losing this watch; a late result will adjust the existing posting.
-  await deferDirectorReceipt(access.runs.store.db, context, step, id);
-  return false;
 }
 
 async function read({ access, context }: CollectionScope, key: string): Promise<Buffer | null> {

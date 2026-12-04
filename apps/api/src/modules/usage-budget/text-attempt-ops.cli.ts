@@ -18,23 +18,20 @@ const commands = {
   reject: ingestMatchedTextRejection,
 };
 
-async function main(): Promise<void> {
-  const { values, positionals } = parseArgs({
-    options: {
-      proof: { type: "string" },
-      workspace: { type: "string" },
-      after: { type: "string" },
-      apply: { type: "boolean" },
-    },
-    allowPositionals: true,
-  });
-  const [command] = positionals;
-  const connection = process.env.DATABASE_URL;
-  if (!connection || positionals.length !== 1)
-    throw new Error("Pass one operator command and DATABASE_URL.");
-  if (command === "inventory-director-copies") {
+async function inventory(
+  values: {
+    workspace?: string | undefined;
+    after?: string | undefined;
+    apply?: boolean | undefined;
+  },
+  connection: string | undefined,
+  argumentCount: number,
+): Promise<void> {
+  try {
     const workspaceId = z.uuid().parse(values.workspace);
     const after = z.uuid().optional().parse(values.after);
+    if (!connection || argumentCount !== 1)
+      throw new Error("Expected DATABASE_URL and one command");
     const db = createDatabaseClient(connection);
     try {
       console.log(
@@ -47,8 +44,36 @@ async function main(): Promise<void> {
     } finally {
       await db.$disconnect();
     }
+  } catch {
+    const workspace = z.uuid().safeParse(values.workspace).data ?? "<workspace-uuid>";
+    const after = values.after
+      ? ` --after ${z.uuid().safeParse(values.after).data ?? "<cursor-uuid>"}`
+      : "";
+    console.error(
+      `Director inventory failed. Check workspace and cursor UUIDs, database access and storage permissions. Resume this page with inventory-director-copies --workspace ${workspace}${after}${values.apply ? " --apply" : ""}.`,
+    );
+    process.exitCode = 1;
+  }
+}
+
+async function main(): Promise<void> {
+  const { values, positionals } = parseArgs({
+    options: {
+      proof: { type: "string" },
+      workspace: { type: "string" },
+      after: { type: "string" },
+      apply: { type: "boolean" },
+    },
+    allowPositionals: true,
+  });
+  const [command] = positionals;
+  const connection = process.env.DATABASE_URL;
+  if (command === "inventory-director-copies") {
+    await inventory(values, connection, positionals.length);
     return;
   }
+  if (!connection || positionals.length !== 1)
+    throw new Error("Pass one operator command and DATABASE_URL.");
   if (
     !values.apply ||
     !values.proof ||
@@ -76,7 +101,7 @@ async function main(): Promise<void> {
 
 await main().catch(() => {
   console.error(
-    "Operator evidence did not finish; check proof schema, exact arm identity, audit times and DB access. After correcting connectivity, replay the same proof to finish safely.",
+    "Operator evidence did not finish. Check the proof schema, arm identity, audit times and database access, then replay the same proof.",
   );
   process.exitCode = 1;
 });

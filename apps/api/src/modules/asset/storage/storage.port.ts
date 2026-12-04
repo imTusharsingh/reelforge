@@ -70,6 +70,11 @@ export interface StoragePort {
   readonly expiresRunDrafts?: boolean;
   readonly directUpload?: DirectUploadPort | undefined;
   signedVersionedDownload?(input: VersionedDownload): Promise<string | undefined>;
+  /** Content-addressed objects small enough to be receipts in this exact staging directory. */
+  listRenderReceipts?(
+    input: { workspaceId: string; objectKey: string },
+    maxBytes: number,
+  ): AsyncIterable<StoragePutResult>;
   openObject?(
     input: { workspaceId: string; objectKey: string },
     signal?: AbortSignal,

@@ -137,7 +137,7 @@ export class RunsController {
       .strictObject({
         reuseSavedNarration: z.literal(true).optional(),
         checkOriginalRender: z.literal(true).optional(),
-        retireOriginalRender: z.literal(true).optional(),
+        retireOriginalRender: z.uuid().optional(),
         replaceStoppedRender: z.uuid().optional(),
       })
       .refine(

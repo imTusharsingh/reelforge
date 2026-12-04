@@ -1,4 +1,4 @@
-import { narrationBudgetFloor } from "../orchestration/narration-budget-floor.js";
+import { narrationBudgetFloor, type PlanningRun } from "../orchestration/narration-budget-floor.js";
 import { runProviderModels } from "../openai/run-provider-models.js";
 import { collectDirectorBackground } from "./director-background.js";
 import { materializeDirectorShots } from "../script/director-shots.js";
@@ -70,10 +70,11 @@ export class MediaPlanning {
     if (saved) return saved;
     const prompts = this.access.modules.get(PlanningPromptService, { strict: false });
     const library = this.access.modules.get(ReferenceLibraryService, { strict: false });
+    const planningRun: PlanningRun = { ...run };
     const text: TextPort = {
-      generate: (input): Promise<unknown> => this.text(context, run, input),
+      generate: (input): Promise<unknown> => this.text(context, planningRun, input),
     };
-    const images = this.imagePort(context, run);
+    const images = this.imagePort(context, planningRun);
     const art = new ArtDirectorService(
       text,
       images,
@@ -92,15 +93,11 @@ export class MediaPlanning {
     return service.plan(
       context,
       { runId: run.id, brief, idea: brief.topic, format: brief.formatKey as "explainer" },
-      (shots, phase) =>
-        narrationBudgetFloor(
-          this.access.runs,
-          context,
-          run,
-          shots,
-          brief.formatKey === "explainer",
-          phase,
-        ),
+      async (shots, art) => {
+        const canShorten = brief.formatKey === "explainer";
+        await narrationBudgetFloor(this.access.runs, context, run, shots, canShorten, art);
+        planningRun.planningFloor = { shots, canShorten, art };
+      },
     );
   }
   private imagePort(context: Context, run: Run): ImageGenPort {

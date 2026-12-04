@@ -2767,6 +2767,7 @@ model RunRenderTask {
   nextReapAt     DateTime? @map("next_reap_at") @db.Timestamptz(6)
   reconciliationBlockedAt DateTime? @map("reconciliation_blocked_at") @db.Timestamptz(6)
   cleanupBlockedAt DateTime? @map("cleanup_blocked_at") @db.Timestamptz(6)
+  verifyBeforeReplacement Boolean @default(false) @map("verify_before_replacement")
   replacementAuthorizedActorId String? @map("replacement_authorized_actor_id") @db.Uuid
   reapedAt       DateTime? @map("reaped_at") @db.Timestamptz(6)
   stage          VideoRunStep @relation(fields: [workspaceId, runId, stageId], references: [workspaceId, runId, id], onDelete: Cascade, map: "run_render_tasks_stage_fk")

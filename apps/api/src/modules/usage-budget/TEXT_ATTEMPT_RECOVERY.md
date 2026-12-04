@@ -69,9 +69,9 @@ drain; a drain alone is not provider evidence.
 
 A director GET uses the already accepted Google ID. It does not create or retry
 the paid interaction. Recovery first checks the copy for that reader's exact
-collection token. It does not assume an absent copy means the reader died. If
-local process identity proves the reader exited, recovery conditionally seals
-the slot or imports the result if the result reached storage first.
+collection token. It does not assume an absent copy means the reader died. After proving exit,
+recovery reads the result and the independent control record. It imports saved
+output and retains the exact token when a result PUT could still arrive.
 
 After a cross-host crash, a DBA can record independently verified terminal
 supervisor evidence when local procfs cannot prove exit. Match
@@ -101,8 +101,10 @@ control record. A reader that finishes without output retries an independent
 `unwritten` acknowledgment if database finalization fails. If neither store
 can establish completion, the authorization stays held and an operator needs
 verified supervisor evidence. An exited reader with a possibly in-flight write
-keeps a bounded recovery probe. Once the provider's terminal result is verified,
-owner confirmation can book the existing attempt without discarding that probe.
+gets one delayed storage probe. After a miss, automatic reads stop. Run
+`inventory-director-copies --apply` for the workspace to wake recovery when
+an object arrives later. Owner confirmation can book a verified terminal
+result while the token remains available for reconciliation.
 Any later matching output corrects the same posting; it does not resubmit work.
 
 ## Inventory applied preview director copies
@@ -120,8 +122,9 @@ node apps/api/dist/modules/usage-budget/text-attempt-ops.cli.js inventory-direct
 Without `--apply`, it reports matches without changing storage. Pass the
 returned `next` UUID as `--after` until it returns null; replay the current
 page after interruption. Each page handles at most 50 director attempts.
-Only copies exactly matching projected evidence for the workspace, attempt
-and arm are eligible. Tracked, unmatched or quarantined copies stay in place.
+For result copies, retirement requires an exact match to projected evidence for
+the workspace, attempt and arm. Inventory can also retire recognized control
+records after checking that their reader and cleanup tokens have retired. Tracked, unmatched or quarantined copies stay in place.
 Local matches are deleted; S3 versions are verified and tagged individually
 for the applied-copy lifecycle. The S3 operator role requires scoped
 `s3:ListBucketVersions`, `s3:GetObjectVersion` and

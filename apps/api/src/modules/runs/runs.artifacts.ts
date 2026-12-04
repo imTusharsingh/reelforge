@@ -1,6 +1,6 @@
 import type { RenderClaimScope } from "../../render-task/run-render-claim.js";
 import { verifyStagedRender } from "../../render-task/render-task-result.js";
-import { readRenderCompletion } from "../../render-task/stored-render-task.js";
+import { readRenderCompletion, verifyStoppedRender } from "../../render-task/stored-render-task.js";
 import { refreshAssemblyManifests } from "../composition/assembly-manifest-refresh.js";
 import {
   deliveryChunkHashes,
@@ -39,7 +39,11 @@ export class RunsArtifacts {
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     private readonly store: RunsStore,
   ) {}
-  public async hasVerifiedRenderCompletion(scope: RenderClaimScope): Promise<boolean> {
+  public async hasVerifiedRenderCompletion(
+    scope: RenderClaimScope,
+    recoverStaged = false,
+  ): Promise<boolean> {
+    if (recoverStaged) return verifyStoppedRender(this.storage, scope);
     const completion = await readRenderCompletion(this.storage, scope);
     if (!completion) return false;
     await verifyStagedRender(this.storage, scope, completion);

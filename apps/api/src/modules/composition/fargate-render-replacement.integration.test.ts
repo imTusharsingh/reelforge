@@ -14,7 +14,6 @@ const accessDenied = (): Error =>
   Object.assign(new Error("IAM denied"), { name: "AccessDeniedException" });
 const replacementArn = "arn:aws:ecs:ap-south-1:123456789012:task/test/ccdd";
 const check = { checkOriginalRender: true } as const;
-const retire = { retireOriginalRender: true } as const;
 
 describe.skipIf(!process.env.DATABASE_URL)("explicit ECS replacement recovery", () => {
   const fixture = runsFixture();
@@ -37,6 +36,7 @@ describe.skipIf(!process.env.DATABASE_URL)("explicit ECS replacement recovery", 
       await expect(t.engine.process(job)).resolves.toBe(15_000);
       const { reference } = getLaunch(start);
       const where = { attemptId: reference.attemptId };
+      const retire = { retireOriginalRender: reference.attemptId };
       await expect(t.engine.process(job)).resolves.toBeNull();
       if (mode === "verified original")
         await runStoredRenderTask(reference, bindings.renderer, t.storage);
@@ -102,6 +102,123 @@ describe.skipIf(!process.env.DATABASE_URL)("explicit ECS replacement recovery", 
       });
       expect(start).toHaveBeenCalledOnce();
       expect(status).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["coordinator", "reaper"] as const)(
+    "parks an ordinary stop observed by the %s and rejects an old tab's retirement",
+    async (observer) => {
+      const { t, run, job } = await createRun(fixture);
+      const start = vi
+        .spyOn(FargateRenderTransport.prototype, "start")
+        .mockResolvedValueOnce(arn)
+        .mockResolvedValue(replacementArn);
+      const status = vi
+        .spyOn(FargateRenderTransport.prototype, "status")
+        .mockResolvedValue("stopped");
+      await t.engine.process(job);
+      const { reference } = getLaunch(start);
+      if (observer === "reaper") {
+        await t.db.runRenderTask.update({
+          where: { attemptId: reference.attemptId },
+          data: { reapAfter: new Date(0) },
+        });
+        expect(
+          await reapRenderTasks(
+            t.db,
+            () => ({ status, activeTasks: vi.fn(), stop: vi.fn() }),
+            t.context.workspaceId,
+          ),
+        ).toEqual({ closed: 1, pending: 0 });
+      }
+      await expect(t.engine.process(job)).resolves.toBeNull();
+      expect(await t.store.get(t.context, run.id)).toMatchObject({
+        state: "ASSEMBLING",
+        pauseReason: RENDER_RECONCILIATION_REQUIRED,
+      });
+      const retire = { retireOriginalRender: reference.attemptId };
+      await t.control.resume(t.context, run.id, false, retire);
+      await t.engine.process(job);
+      expect(start).toHaveBeenCalledOnce();
+      await t.control.resume(t.context, run.id, false, {
+        replaceStoppedRender: reference.attemptId,
+      });
+      await t.engine.process(job);
+      await t.engine.process(job);
+      const second = await t.db.runRenderTask.findFirstOrThrow({
+        where: { runId: run.id, attemptId: { not: reference.attemptId } },
+      });
+      await expect(t.control.resume(t.context, run.id, false, retire)).rejects.toThrow(
+        "exact render",
+      );
+      expect((await t.store.get(t.context, run.id)).pauseReason).toBe(
+        RENDER_RECONCILIATION_REQUIRED,
+      );
+      expect(
+        await t.db.runRenderTask.findUnique({ where: { attemptId: second.attemptId } }),
+      ).toMatchObject({ adoptAfterExpiry: true, replacementAuthorizedActorId: null });
+      expect(start).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(["before replacement", "in flight at replacement", "before grant consumption"] as const)(
+    "adopts the original completion %s without a second charge",
+    async (timing) => {
+      const { t, run, job, bindings } = await createRun(fixture);
+      const start = vi.spyOn(FargateRenderTransport.prototype, "start").mockResolvedValue(arn);
+      vi.spyOn(FargateRenderTransport.prototype, "status").mockResolvedValue("stopped");
+      await t.engine.process(job);
+      const { reference } = getLaunch(start);
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const put = t.storage.putObject.bind(t.storage);
+      vi.spyOn(t.storage, "putObject").mockImplementation(async (input) => {
+        if (input.objectKey.includes("/completion-")) {
+          entered.resolve();
+          await release.promise;
+        }
+        return put(input);
+      });
+      // Delay only the task's original PUT. Recovery uses its own storage client.
+      const original = runStoredRenderTask(reference, bindings.renderer, t.storage);
+      try {
+        await entered.promise;
+        vi.mocked(t.storage.putObject).mockRestore();
+        await t.engine.process(job);
+        await t.control.resume(t.context, run.id, false, {
+          retireOriginalRender: reference.attemptId,
+        });
+        expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_SHUTDOWN_CONFIRMED);
+        if (timing === "before replacement") {
+          release.resolve();
+          await original;
+        }
+        if (timing === "before grant consumption") {
+          // No durable result was visible to the authorization check. The worker
+          // must independently verify before spending the authority.
+          vi.spyOn(t.artifacts, "hasVerifiedRenderCompletion").mockResolvedValueOnce(false);
+        }
+        await t.control.resume(t.context, run.id, false, {
+          replaceStoppedRender: reference.attemptId,
+        });
+        if (timing === "before grant consumption") {
+          expect(
+            await t.db.runRenderTask.findUnique({ where: { attemptId: reference.attemptId } }),
+          ).toMatchObject({ replacementAuthorizedActorId: t.context.userId });
+          release.resolve();
+          await original;
+        }
+        await t.engine.process(job);
+        expect(await t.store.get(t.context, run.id)).toMatchObject({
+          state: "CRITIC",
+          pauseReason: null,
+        });
+        expect(await t.db.runRenderTask.count({ where: { runId: run.id } })).toBe(1);
+        expect(start).toHaveBeenCalledOnce();
+      } finally {
+        release.resolve();
+        await original;
+      }
     },
   );
 

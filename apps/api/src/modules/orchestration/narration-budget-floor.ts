@@ -11,8 +11,17 @@ import type { RunsService } from "../runs/runs.service.js";
 import { json, type Context, type Run, type Scoped, type Transaction } from "../runs/runs.types.js";
 import { pinnedBudget, runEstimate, shotReceiptBufferMinor } from "../usage-budget/run-envelope.js";
 import { settledMediaSpend } from "../usage-budget/run-media-spend.js";
+import { requireFoldedArtCharges } from "../usage-budget/text-admission-lock.js";
 import { needsPlanningTextDispatch } from "../usage-budget/text-reask.js";
 import { AssemblyInterrupted } from "./video-run.handlers.js";
+
+export type PlanningFloor = {
+  shots: readonly ShotSpec[];
+  canShorten: boolean;
+  art: ArtBudgetPhase;
+};
+
+export type PlanningRun = Run & { planningFloor?: PlanningFloor };
 
 export async function narrationBudgetFloor(
   runs: RunsService,
@@ -42,6 +51,19 @@ export async function narrationBudgetFloor(
   );
   await runs.events?.publish(result.event);
   if (result.event.type === "budget_paused") throw new AssemblyInterrupted(null);
+}
+
+/** Reprice the remaining cut inside the transaction authorizing this purchase. */
+export async function artBudgetHold(
+  db: Scoped,
+  run: Run,
+  tx: Transaction,
+  floor: PlanningFloor | undefined,
+): Promise<Awaited<ReturnType<typeof checkFloor>> | undefined> {
+  if (!floor) return;
+  if (run.pauseReason) throw new AssemblyInterrupted(null);
+  const decision = await checkFloor(db, run, tx, floor.shots, floor.canShorten, floor.art);
+  return decision.eventType ? decision : undefined;
 }
 
 type Split = { covered: number; durations: number[] };
@@ -98,6 +120,7 @@ async function checkFloor(
   canShorten: boolean,
   art?: ArtBudgetPhase,
 ): Promise<{ value: null; payload: ReturnType<typeof json>; eventType?: string }> {
+  if (art) await requireFoldedArtCharges(tx, run);
   const { hardCapMinor } = pinnedBudget(run);
   const spentMinor = await settledMediaSpend(db, run.id, true, false);
   const reservedMinor = await heldTextCost(tx, run);

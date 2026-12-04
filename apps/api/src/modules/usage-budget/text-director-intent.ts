@@ -64,6 +64,42 @@ export async function deferDirectorReceipt(
         token = gen_random_uuid(), last_probed_at = clock_timestamp()
     WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${step.id}::uuid
       AND ${id}::uuid = ANY(director_collections)
+      AND NOT coalesce((director_reader_identities -> ${id}::text ->> 'lateReceiptOnly')::boolean, false)
+  `;
+}
+
+/** Retain the token for explicit inventory, without polling an empty object forever. */
+export async function parkLateDirectorReceipt(
+  db: Database,
+  { workspaceId }: Context,
+  step: Step,
+  id: string,
+  retryAt: string,
+): Promise<void> {
+  await db.$executeRaw`
+    UPDATE text_recovery_work
+       SET director_reader_identities = director_reader_identities #- ARRAY[${id}::text, 'retryAt'],
+           token = gen_random_uuid(), last_probed_at = clock_timestamp()
+     WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${step.id}::uuid
+       AND ${id}::uuid = ANY(director_collections)
+       AND director_reader_identities -> ${id}::text ->> 'retryAt' = ${retryAt}
+  `;
+}
+
+export async function wakeLateDirectorReceipt(
+  db: Database,
+  workspaceId: string,
+  attemptId: string,
+  id: string,
+): Promise<void> {
+  await db.$executeRaw`
+    UPDATE text_recovery_work
+       SET director_reader_identities = jsonb_set(director_reader_identities,
+             ARRAY[${id}::text, 'retryAt'], to_jsonb(${new Date().toISOString()}::text)),
+           token = gen_random_uuid(), last_probed_at = 'epoch'
+     WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${attemptId}::uuid
+       AND ${id}::uuid = ANY(director_collections)
+       AND director_reader_identities -> ${id}::text ->> 'lateReceiptOnly' = 'true'
   `;
 }
 

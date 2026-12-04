@@ -1,5 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { link, mkdir, open, opendir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  link,
+  mkdir,
+  open,
+  opendir,
+  stat,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { sha256Hex } from "./checksum.js";
 import { StorageObjectAlreadyExistsError, StorageObjectNotFoundError } from "./storage.port.js";
@@ -84,6 +94,33 @@ export class LocalFilesystemStorageAdapter implements StoragePort {
     } catch (error) {
       await handle.close();
       throw error;
+    }
+  }
+
+  public async *listRenderReceipts(
+    input: { workspaceId: string; objectKey: string },
+    maxBytes: number,
+  ): AsyncGenerator<StoragePutResult> {
+    const root = this.resolveWorkspaceObject(input.workspaceId, input.objectKey);
+    const directory = await opendir(root).catch((error: unknown) => {
+      if (isMissingFile(error)) return null;
+      throw error;
+    });
+    if (!directory) return;
+    for await (const entry of directory) {
+      if (!entry.isFile() || !/^[a-f0-9]{64}$/u.test(entry.name)) continue;
+      const size = (
+        await stat(resolve(root, entry.name)).catch((error: unknown) => {
+          if (isMissingFile(error)) return null;
+          throw error;
+        })
+      )?.size;
+      if (size && size <= maxBytes)
+        yield {
+          objectKey: input.objectKey + "/" + entry.name,
+          checksumSha256: entry.name,
+          byteSize: size,
+        };
     }
   }
 

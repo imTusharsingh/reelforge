@@ -70,6 +70,7 @@ export async function claimAssemblyRender(
   snapshot: Pick<Run, "id" | "revision">,
   stageId: string,
   inputs: TaskInputs,
+  checked?: { attemptId: string; valid: boolean } | null,
 ): Promise<ClaimedRender> {
   const nextAttempt = randomUUID();
   const claimed = await store.mutate<ClaimedRender | null>(
@@ -91,14 +92,14 @@ export async function claimAssemblyRender(
       }
       const task = prepareTask(inputs, run, previous?.attemptId ?? nextAttempt);
       const matching = previous?.inputChecksumSha256 === renderTaskChecksum(task);
-      const retired = !!(cleanup?.reapedAt && !cleanup.adoptAfterExpiry);
-      if (
-        retired &&
-        !(await consumeMatchingReplacement(tx, previous, cleanup, run, stageId, matching))
-      )
-        return markRenderHold(db, run.id, stage.id);
-      const reuse = matching && !retired;
-      if (!reuse && parked && !retired) return markRenderHold(db, run.id, stage.id);
+      const scopeForPrevious = previous && {
+        workspaceId: run.workspaceId,
+        runId: run.id,
+        stageId,
+        ...previous,
+      };
+      const reuse = await reuseRenderClaim(tx, scopeForPrevious, cleanup, matching, checked);
+      if (reuse === null) return markRenderHold(db, run.id, stage.id);
       if (!reuse) task.attemptId = nextAttempt;
       const scope = {
         workspaceId: task.workspaceId,
@@ -124,20 +125,31 @@ export async function claimAssemblyRender(
   return claimed.value;
 }
 
-async function consumeMatchingReplacement(
+async function reuseRenderClaim(
   tx: Transaction,
-  prior: z.infer<typeof claimSchema> | undefined,
-  journal: Awaited<ReturnType<typeof priorRenderCleanup>>,
-  run: Run,
-  stageId: string,
+  scope: RenderClaimScope | undefined,
+  cleanup: Awaited<ReturnType<typeof priorRenderCleanup>>,
   matching: boolean,
-): Promise<boolean> {
-  if (!matching || !prior || !journal?.replacementAuthorizedActorId) return false;
-  return consumeRenderReplacement(
+  checked: { attemptId: string; valid: boolean } | null | undefined,
+): Promise<boolean | null> {
+  if (!cleanup?.reapedAt || cleanup.adoptAfterExpiry)
+    return !matching &&
+      (cleanup?.stopRequestedAt || cleanup?.cleanupBlockedAt || cleanup?.reconciliationBlockedAt)
+      ? null
+      : matching;
+  if (!matching || !scope || !cleanup.replacementAuthorizedActorId) return null;
+  if (cleanup.verifyBeforeReplacement && checked?.attemptId !== scope.attemptId)
+    throw new AssemblyInterrupted(0);
+  const adopt = cleanup.verifyBeforeReplacement && checked?.valid === true;
+  const consumed = await consumeRenderReplacement(
     tx,
-    { workspaceId: run.workspaceId, runId: run.id, stageId, ...prior },
-    journal.replacementAuthorizedActorId,
+    scope,
+    cleanup.replacementAuthorizedActorId,
+    adopt,
+    cleanup.verifyBeforeReplacement,
   );
+  if (!consumed) throw new AssemblyInterrupted(0);
+  return adopt;
 }
 
 function writeScopeClaim(
@@ -263,6 +275,7 @@ export async function parkFargateRender(
   store: Pick<RunsStore, "mutate">,
   context: Context,
   scope: RenderClaimScope,
+  stoppedArn?: string,
 ): Promise<never> {
   if (context.workspaceId !== scope.workspaceId) throw new AssemblyInterrupted(null);
   const { event } = await store.mutate(
@@ -271,7 +284,8 @@ export async function parkFargateRender(
     "render_reconciliation_required",
     async (db, run, tx) => {
       const { stage } = await currentClaim(db, run, scope);
-      if (!(await parkCurrentRenderJournal(tx, scope))) throw new AssemblyInterrupted(120_000);
+      if (!(await parkCurrentRenderJournal(tx, scope, stoppedArn)))
+        throw new AssemblyInterrupted(120_000);
       return markRenderHold(db, run.id, stage.id);
     },
   );

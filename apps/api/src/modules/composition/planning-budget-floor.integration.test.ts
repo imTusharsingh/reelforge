@@ -157,6 +157,46 @@ describe.skipIf(!process.env.DATABASE_URL)("first-run art spend and narration bu
       expect(native.submitted).toHaveLength(0);
     },
   );
+  it.each(["art preparation", "reference dispatch"] as const)(
+    "refuses the purchase after a 413¢ floor passes and the bill changes before %s",
+    async (point) => {
+      const { t, media, native } = await setup(fixture, 413);
+      const text = vi.spyOn(native.text, "completePaid");
+      const references = vi.spyOn(native.image, "submit");
+      if (point === "art preparation") {
+        const begin = media.accounts.begin.bind(media.accounts);
+        vi.spyOn(media.accounts, "begin").mockImplementation(async (...args) => {
+          if (args[2] === "media:text:art-director") await correctWriterCharge(t);
+          return begin(...args);
+        });
+      } else {
+        const reserve = media.accounts.reserve.bind(media.accounts);
+        vi.spyOn(media.accounts, "reserve").mockImplementation(async (...args) => {
+          await reserve(...args);
+          if (args[2].key.startsWith("media:reference:")) await correctWriterCharge(t);
+        });
+      }
+      const job = t.runs.job(t.context, t.run.id);
+      await t.engine.process(job);
+      await t.engine.process(job);
+      const where = { runId: t.run.id, type: "narration_budget_checked" };
+      expect(await t.db.runEvent.findFirst({ where })).toMatchObject({
+        payload: { minimumMinor: 413 },
+      });
+      expect(await t.store.get(t.context, t.run.id)).toMatchObject({ pauseReason: "BUDGET_CAP" });
+      expect(
+        text.mock.calls.filter(([, key]) => key.includes("media:text:art-director")),
+      ).toHaveLength(point === "art preparation" ? 0 : 1);
+      expect(references).not.toHaveBeenCalled();
+      if (point === "art preparation")
+        expect(
+          await t.db.videoRunStep.count({
+            where: { runId: t.run.id, key: "media:text:art-director" },
+          }),
+        ).toBe(0);
+    },
+  );
+
   it("prices all character views plus style before the first reference submission", async () => {
     const { t, native } = await setup(fixture, 413, true);
     const text = vi.spyOn(native.text, "complete");

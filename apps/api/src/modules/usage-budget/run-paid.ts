@@ -1,3 +1,4 @@
+import type { PlanningFloor } from "../orchestration/narration-budget-floor.js";
 import { settleFailedRequest } from "./run-paid-rejection.js";
 import { markDispatching } from "./run-paid-dispatch.js";
 import { finalizeFailed } from "./run-paid-failure.js";
@@ -151,13 +152,16 @@ export class RunPaidCalls {
     step: Step,
     call: () => Promise<T>,
     assertLocked?: () => Promise<void>,
+    floor?: PlanningFloor,
   ): Promise<T> {
     if (step.key.startsWith("media:text:"))
       throw new ConflictException("Text transport must use its evidence journal");
-    await markDispatching(this.store, context, step, assertLocked).catch(async (error: unknown) => {
-      await this.rollbackAdmission(context, step);
-      throw error;
-    });
+    await markDispatching(this.store, context, step, assertLocked, floor).catch(
+      async (error: unknown) => {
+        await this.rollbackAdmission(context, step);
+        throw error;
+      },
+    );
     try {
       return await call();
     } catch (error) {

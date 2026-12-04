@@ -80,19 +80,6 @@ describe("render recovery in the mounted run screen", () => {
     await act(async () => root.render(createElement(RunScreen, { id: runId })));
     expect(host.textContent).not.toContain("Check original render");
 
-    data.run.pauseReason = "RENDER_RECONCILIATION_REQUIRED";
-    await act(async () => FakeEventSource.instances[0]!.emit("render_reconciliation_required", 7));
-    expect(host.textContent).toContain("Awaiting reconciliation");
-    const button = (label: string): HTMLButtonElement | undefined =>
-      [...host.querySelectorAll("button")].find((item) => item.textContent === label);
-    const actionBody = (): unknown =>
-      fetcher.mock.calls.findLast(([url]) => String(url).includes(`/runs/${runId}/resume`))?.[1]
-        ?.body;
-    await act(async () => button("Check original render")!.click());
-    expect(actionBody()).toBe(JSON.stringify({ checkOriginalRender: true }));
-    await act(async () => button("Retire stopped render")!.click());
-    expect(actionBody()).toBe(JSON.stringify({ retireOriginalRender: true }));
-
     const attemptId = "3fc1aa5f-0000-4000-8000-000000000002";
     data.steps.push({
       id: "3fc1aa5f-0000-4000-8000-000000000001",
@@ -104,6 +91,19 @@ describe("render recovery in the mounted run screen", () => {
       input: { standaloneRender: { attemptId } },
       output: null,
     });
+    data.run.pauseReason = "RENDER_RECONCILIATION_REQUIRED";
+    await act(async () => FakeEventSource.instances[0]!.emit("render_reconciliation_required", 7));
+    expect(host.textContent).toContain("Awaiting reconciliation");
+    const button = (label: string): HTMLButtonElement | undefined =>
+      [...host.querySelectorAll("button")].find((item) => item.textContent === label);
+    const actionBody = (): unknown =>
+      fetcher.mock.calls.findLast(([url]) => String(url).includes(`/runs/${runId}/resume`))?.[1]
+        ?.body;
+    await act(async () => button("Check original render")!.click());
+    expect(actionBody()).toBe(JSON.stringify({ checkOriginalRender: true }));
+    await act(async () => button("Retire stopped render")!.click());
+    expect(actionBody()).toBe(JSON.stringify({ retireOriginalRender: attemptId }));
+
     data.run.pauseReason = "RENDER_SHUTDOWN_CONFIRMED";
     await act(async () => FakeEventSource.instances[0]!.emit("render_shutdown_confirmed", 8));
     expect(host.textContent).not.toContain("Check original render");

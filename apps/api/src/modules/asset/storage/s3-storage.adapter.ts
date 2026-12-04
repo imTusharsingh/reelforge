@@ -4,6 +4,7 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   ListObjectVersionsCommand,
+  ListObjectsV2Command,
   PutObjectTaggingCommand,
   PutObjectCommand,
   S3ServiceException,
@@ -169,13 +170,17 @@ export class S3StorageAdapter implements StoragePort {
     const location = this.location(input);
     let latest: { versionId: string | undefined } | undefined;
     const tag = async (versionId: string | undefined): Promise<void> => {
-      await this.client.send(
-        new PutObjectTaggingCommand({
-          ...location,
-          VersionId: versionId,
-          Tagging: { TagSet: [{ Key: "rf-retention", Value: "director-applied" }] },
-        }),
-      );
+      await this.client
+        .send(
+          new PutObjectTaggingCommand({
+            ...location,
+            VersionId: versionId,
+            Tagging: { TagSet: [{ Key: "rf-retention", Value: "director-applied" }] },
+          }),
+        )
+        .catch((error: unknown) => {
+          if (!isMissingObject(error)) throw error;
+        });
     };
     let next: { KeyMarker?: string; VersionIdMarker?: string } = {};
     for (;;) {
@@ -206,6 +211,39 @@ export class S3StorageAdapter implements StoragePort {
     if (latest) await tag(latest.versionId);
   }
 
+  public async *listRenderReceipts(
+    input: ObjectLocation,
+    maxBytes: number,
+  ): AsyncGenerator<StoragePutResult> {
+    const { Bucket, Key } = this.location(input);
+    const Prefix = Key + "/";
+    let cursor: string | undefined;
+    do {
+      const page = await this.client.send(
+        new ListObjectsV2Command({
+          Bucket,
+          Prefix,
+          ContinuationToken: cursor,
+          MaxKeys: 100,
+        }),
+      );
+      for (const item of page.Contents ?? []) {
+        if (!item.Key?.startsWith(Prefix) || !item.Size || item.Size > maxBytes) continue;
+        const digest = item.Key.slice(Prefix.length);
+        if (/^[a-f0-9]{64}$/u.test(digest))
+          yield {
+            objectKey: input.objectKey + "/" + digest,
+            checksumSha256: digest,
+            byteSize: item.Size,
+          };
+      }
+      if (!page.IsTruncated) return;
+      if (!page.NextContinuationToken || page.NextContinuationToken === cursor)
+        throw new Error("Render staging inventory did not advance");
+      cursor = page.NextContinuationToken;
+    } while (cursor);
+  }
+
   public async *listDirectorCopies(input: ObjectLocation): AsyncGenerator<DirectorCopy> {
     const { Bucket, Key } = this.location(input);
     const prefix = `${Key}/`;
@@ -231,12 +269,14 @@ export class S3StorageAdapter implements StoragePort {
               await this.client.send(new GetObjectCommand(location)).catch(rethrowReadError),
             ),
           retire: async (): Promise<void> => {
-            await this.client.send(
-              new PutObjectTaggingCommand({
-                ...location,
-                Tagging: { TagSet: [{ Key: "rf-retention", Value: "director-applied" }] },
-              }),
-            );
+            await this.client
+              .send(
+                new PutObjectTaggingCommand({
+                  ...location,
+                  Tagging: { TagSet: [{ Key: "rf-retention", Value: "director-applied" }] },
+                }),
+              )
+              .catch(rethrowReadError);
           },
         };
       }
@@ -263,13 +303,15 @@ export class S3StorageAdapter implements StoragePort {
   }
 }
 
-function rethrowReadError(error: unknown): never {
-  if (
+function isMissingObject(error: unknown): boolean {
+  return (
     error instanceof S3ServiceException &&
-    (error.name === "NoSuchKey" || error.name === "NotFound")
-  ) {
-    throw new StorageObjectNotFoundError();
-  }
+    (error.name === "NoSuchKey" || error.name === "NoSuchVersion" || error.name === "NotFound")
+  );
+}
+
+function rethrowReadError(error: unknown): never {
+  if (isMissingObject(error)) throw new StorageObjectNotFoundError();
   throw error;
 }
 

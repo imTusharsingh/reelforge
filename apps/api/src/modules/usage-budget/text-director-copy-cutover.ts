@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { wakeLateDirectorReceipt } from "./text-director-intent.js";
 import { z } from "zod";
 import {
   StorageObjectNotFoundError,
@@ -57,29 +58,24 @@ async function inventoryAttempt(
   const { workspaceId, attemptId } = identity;
   let matched = 0,
     retained = 0;
-  const [events, projection, work] = await Promise.all([
+  const [events, projection] = await Promise.all([
     db.textAttemptEvidence.findMany({
       where: { ...identity, kind: { in: ["ARMED", "SUCCEEDED", "DIRECTOR_ENDED"] } },
       orderBy: { sequence: "asc" },
     }),
     db.textAttemptProjection.findUnique({ where: { workspaceId_attemptId: identity } }),
-    db.textRecoveryWork.findUnique({ where: { workspaceId_attemptId: identity } }),
   ]);
   const armNonce = events.find((event) => event.kind === "ARMED")?.nonce;
-  if (!z.uuid().safeParse(armNonce).success) return { matched: 0, retained: 0 };
-  const seen = new Set([
-    ...(work?.directorCollections ?? []),
-    ...(work?.preparedDirectorCollections ?? []),
-    ...(work?.directorCollectionCleanup ?? []),
-  ]);
+  if (!armNonce || !z.uuid().safeParse(armNonce).success) return { matched: 0, retained: 0 };
   const prefix = `runs/text-evidence/${attemptId}/${armNonce}/collections`;
   for await (const copy of list({ workspaceId, objectKey: prefix })) {
     const name = copy.objectKey.slice(prefix.length + 1, -5);
-    if (
-      copy.objectKey !== `${prefix}/${name}.json` ||
-      !z.uuid().safeParse(name).success ||
-      seen.has(name)
-    ) {
+    if (copy.objectKey !== `${prefix}/${name}.json` || !z.uuid().safeParse(name).success) {
+      retained++;
+      continue;
+    }
+    if (await trackedReader(db, identity, name)) {
+      if (apply) await wakeLateDirectorReceipt(db, workspaceId, attemptId, name);
       retained++;
       continue;
     }
@@ -96,10 +92,11 @@ async function inventoryAttempt(
       retained++;
       continue;
     }
-    if (apply) await copy.retire();
+    if (apply && !(await retireCopy(copy))) continue;
     matched++;
   }
-  return { matched, retained };
+  const controls = await inventoryControls(db, list, identity, armNonce, apply);
+  return { matched: matched + controls.matched, retained: retained + controls.retained };
 }
 
 async function readCopy(copy: DirectorCopy): Promise<unknown> {
@@ -110,4 +107,74 @@ async function readCopy(copy: DirectorCopy): Promise<unknown> {
     if (error instanceof SyntaxError) return null;
     throw error;
   }
+}
+
+async function retireCopy(copy: DirectorCopy): Promise<boolean> {
+  try {
+    await copy.retire();
+    return true;
+  } catch (error) {
+    if (error instanceof StorageObjectNotFoundError) return false;
+    throw error;
+  }
+}
+
+async function inventoryControls(
+  db: Database,
+  list: NonNullable<StoragePort["listDirectorCopies"]>,
+  identity: { workspaceId: string; attemptId: string },
+  armNonce: string,
+  apply: boolean,
+): Promise<{ matched: number; retained: number }> {
+  const { workspaceId, attemptId } = identity;
+  const prefix = `runs/text-evidence/${attemptId}/${armNonce}/collection-control`;
+  let matched = 0,
+    retained = 0;
+  for await (const copy of list({ workspaceId, objectKey: prefix })) {
+    const id = copy.objectKey.slice(prefix.length + 1, -5);
+    if (copy.objectKey !== `${prefix}/${id}.json` || !z.uuid().safeParse(id).success) continue;
+    const body = await copy.read().catch((error: unknown) => {
+      if (error instanceof StorageObjectNotFoundError) return null;
+      throw error;
+    });
+    if (!body) continue;
+    const marker = body.toString("utf8");
+    if (marker === "unwritten" && apply) {
+      // Authorization may have rolled back. Only remove this preparation.
+      await db.$executeRaw`
+        UPDATE text_recovery_work SET prepared_director_collections = array_remove(prepared_director_collections, ${id}::uuid),
+               token = gen_random_uuid()
+         WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${attemptId}::uuid
+           AND ${id}::uuid = ANY(prepared_director_collections)
+      `;
+    }
+    // Read membership after observing the control. IDs are allocated before publication
+    // and never reused, so absence here proves retirement even if finish lost its ACK.
+    if (
+      (await trackedReader(db, identity, id)) ||
+      (marker !== "unwritten" && marker !== "started")
+    ) {
+      retained++;
+      continue;
+    }
+    if (!apply || (await retireCopy(copy))) matched++;
+  }
+  return { matched, retained };
+}
+
+function trackedReader(
+  db: Database,
+  identity: { workspaceId: string; attemptId: string },
+  id: string,
+): Promise<number> {
+  return db.textRecoveryWork.count({
+    where: {
+      ...identity,
+      OR: [
+        { directorCollections: { has: id } },
+        { preparedDirectorCollections: { has: id } },
+        { directorCollectionCleanup: { has: id } },
+      ],
+    },
+  });
 }

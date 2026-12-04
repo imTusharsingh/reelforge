@@ -166,3 +166,32 @@ it.skipIf(!process.env.DATABASE_URL)(
     }
   },
 );
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "adds retirement origin safely to preview tasks and preserves it on replay",
+  async () => {
+    const adapter = await new PrismaPg({ connectionString: process.env.DATABASE_URL }).connect();
+    const connection = await adapter.underlyingDriver().connect();
+    const schema = `render_retirement_${randomUUID().replaceAll("-", "")}`;
+    try {
+      await connection.query(
+        `CREATE SCHEMA ${schema}; SET search_path TO ${schema}; CREATE TABLE run_render_tasks(id int primary key); INSERT INTO run_render_tasks VALUES(1)`,
+      );
+      const migration = await sql("20261205000000_preserve_render_retirement_origin");
+      await connection.query(migration);
+      expect(
+        (await connection.query("SELECT verify_before_replacement FROM run_render_tasks")).rows,
+      ).toEqual([{ verify_before_replacement: false }]);
+      await connection.query("UPDATE run_render_tasks SET verify_before_replacement = true");
+      await connection.query(migration);
+      expect(
+        (await connection.query("SELECT verify_before_replacement FROM run_render_tasks")).rows,
+      ).toEqual([{ verify_before_replacement: true }]);
+    } finally {
+      await connection.query("ROLLBACK");
+      await connection.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      connection.release();
+      await adapter.dispose();
+    }
+  },
+);

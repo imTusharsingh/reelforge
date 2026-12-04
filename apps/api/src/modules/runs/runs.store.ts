@@ -3,7 +3,7 @@ import { foundationWorkspaceGuard } from "@reelforge/database";
 import { VIDEO_RUN_TRANSITIONS, type VideoRunState } from "@reelforge/contracts";
 import { recordRunHold } from "../notifications/run-hold-notification.js";
 import { continuationSnapshot, recordActiveRunWake } from "./wake/wake-queue.js";
-import { RENDER_RECONCILIATION_REQUIRED } from "./run-render-stage.js";
+import { RENDER_RECONCILIATION_REQUIRED, RENDER_SHUTDOWN_CONFIRMED } from "./run-render-stage.js";
 import { scopedTransaction } from "./runs.transaction.js";
 import {
   type Context,
@@ -216,7 +216,8 @@ async function fenceInterruptedRender(
     data: { replacementAuthorizedActorId: null },
   });
   if (
-    !(current.pauseReason && current.pauseReason !== RENDER_RECONCILIATION_REQUIRED) &&
+    (!current.pauseReason ||
+      [RENDER_RECONCILIATION_REQUIRED, RENDER_SHUTDOWN_CONFIRMED].includes(current.pauseReason)) &&
     current.state !== "CANCELED" &&
     current.state !== "FAILED"
   )
@@ -226,7 +227,7 @@ async function fenceInterruptedRender(
     data: { stopRequestedAt: new Date() },
   });
   await tx.runRenderTask.updateMany({
-    where: { ...scope, adoptAfterExpiry: true },
-    data: { adoptAfterExpiry: false },
+    where: { ...scope, OR: [{ adoptAfterExpiry: true }, { verifyBeforeReplacement: true }] },
+    data: { adoptAfterExpiry: false, verifyBeforeReplacement: false },
   });
 }

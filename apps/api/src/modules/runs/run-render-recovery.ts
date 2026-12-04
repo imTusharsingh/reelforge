@@ -21,7 +21,7 @@ import { saveResume } from "./wake/wake-queue.js";
 type ParkedTask = NonNullable<Awaited<ReturnType<typeof parkedRenderTask>>>;
 export type RenderRecoveryRequest = {
   checkOriginalRender?: true | undefined;
-  retireOriginalRender?: true | undefined;
+  retireOriginalRender?: string | undefined;
   replaceStoppedRender?: string | undefined;
 };
 
@@ -45,13 +45,23 @@ export async function checkParkedRender(
     return false;
   if (context.role !== "OWNER")
     throw new ForbiddenException("Workspace owner required to recover the saved render");
-  if (confirmed && (checkOriginalRender || retireOriginalRender)) return true;
-  if (confirmed && !replaceStoppedRender)
+  if (confirmed && !replaceStoppedRender && !checkOriginalRender && !retireOriginalRender)
     throw new ConflictException("Explicitly authorize a replacement for the stopped render.");
   if (!required && !confirmed)
     throw new ConflictException("There is no held original render to check.");
   const task = await parkedRenderTask(runs.store, context, run);
   if (!task) throw new ConflictException("The original render is no longer available to check.");
+  if (retireOriginalRender && retireOriginalRender !== task.scope.attemptId)
+    throw new ConflictException("Only the displayed exact render can be retired.");
+  if (confirmed && !replaceStoppedRender) {
+    if (
+      checkOriginalRender &&
+      task.verifyBeforeReplacement &&
+      (await verifyOriginal(runs, task, true)) === "valid"
+    )
+      await resumeStoppedRender(runs, context, run, task, true);
+    return true;
+  }
   if (replaceStoppedRender) {
     await authorizeRenderReplacement(runs, context, run, task, replaceStoppedRender);
     return true;
@@ -77,9 +87,12 @@ export async function checkParkedRender(
 async function verifyOriginal(
   runs: RunsService,
   task: ParkedTask,
+  recoverStaged = false,
 ): Promise<"valid" | "absent" | "invalid"> {
   try {
-    return (await runs.artifacts.hasVerifiedRenderCompletion(task.scope)) ? "valid" : "absent";
+    return (await runs.artifacts.hasVerifiedRenderCompletion(task.scope, recoverStaged))
+      ? "valid"
+      : "absent";
   } catch (error) {
     if (error instanceof InvalidRenderOutput || error instanceof StorageObjectNotFoundError)
       return "invalid";
@@ -109,7 +122,7 @@ async function confirmRenderRetirement(
       assertRenderRevision(run, current, RENDER_RECONCILIATION_REQUIRED);
       const retired = await tx.$executeRaw`
       UPDATE run_render_tasks
-      SET reaped_at = coalesce(reaped_at, statement_timestamp()), adopt_after_expiry = false
+      SET reaped_at = coalesce(reaped_at, statement_timestamp()), verify_before_replacement = adopt_after_expiry, adopt_after_expiry = false
       WHERE workspace_id = ${workspaceId}::uuid AND run_id = ${runId}::uuid AND stage_id = ${stageId}::uuid
         AND attempt_id = ${attemptId}::uuid AND input_checksum = ${inputChecksum}
         AND task_arn = ${taskArn} AND stop_requested_at IS NOT NULL
@@ -138,6 +151,18 @@ async function authorizeRenderReplacement(
     task.adoptAfterExpiry
   )
     throw new ConflictException("Only the exact confirmed stopped render can be replaced.");
+  const adopt =
+    task.verifyBeforeReplacement && (await verifyOriginal(runs, task, true)) === "valid";
+  await resumeStoppedRender(runs, context, run, task, adopt);
+}
+
+async function resumeStoppedRender(
+  runs: RunsService,
+  context: Context,
+  run: Run,
+  task: ParkedTask,
+  adopt: boolean,
+): Promise<void> {
   const saved = await runs.store.mutate(context, run.id, "resumed", async (db, current, tx) => {
     assertRenderRevision(run, current, RENDER_SHUTDOWN_CONFIRMED);
     await assertAssemblyResumable(db, current);
@@ -148,17 +173,22 @@ async function authorizeRenderReplacement(
         ...renderTaskIdentity(task.scope),
         taskArn: task.taskArn,
         adoptAfterExpiry: false,
+        verifyBeforeReplacement: task.verifyBeforeReplacement,
         reapedAt: { not: null },
         replacementAuthorizedActorId: null,
       },
-      data: { replacementAuthorizedActorId: context.userId },
+      data: adopt
+        ? { adoptAfterExpiry: true, verifyBeforeReplacement: false }
+        : { replacementAuthorizedActorId: context.userId },
     });
     if (!authorized.count) throw new ConflictException("The stopped render changed");
     await saveResume(db, current, "ASSEMBLING", context.userId);
     return {
       value: null,
       payload: {
-        replacementOf: attemptId,
+        ...(adopt
+          ? { adoptedOriginal: task.scope.attemptId }
+          : { replacementOf: task.scope.attemptId }),
         from: "ASSEMBLING",
         to: "ASSEMBLING",
         actorId: context.userId,

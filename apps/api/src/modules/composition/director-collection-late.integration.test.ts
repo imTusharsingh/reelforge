@@ -1,18 +1,28 @@
-import { randomUUID } from "node:crypto";
-import { ProviderFailure } from "@reelforge/ai-providers";
+import { createHash, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StorageObjectNotFoundError } from "../asset/storage/storage.port.js";
-import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
-import type { Step } from "../runs/runs.types.js";
+import { runsFixture } from "../runs/runs.fixture.js";
 import {
   authorizeDirectorCollection,
   readDirectorRecord,
   startDirectorCollection,
   stopDirectorReader,
 } from "../usage-budget/text-director-intent.js";
-import { recordDirectorReaderExit } from "../usage-budget/text-director-operator.js";
-import { googleId, narrator, nativeFor } from "./director-background.fixture.js";
-import { bindMedia } from "./media-bindings.fixture.js";
+import * as intent from "../usage-budget/text-director-intent.js";
+import { inventoryDirectorCopies } from "../usage-budget/text-director-copy-cutover.js";
+import { recoverDirectorCollectionSpool } from "../usage-budget/text-director-collection.js";
+import { googleId } from "./director-background.fixture.js";
+import {
+  acceptedDirector,
+  confirmOnce,
+  delayFirstResult,
+  expired,
+  makeLateWatchDue,
+  proveExit,
+  terminal,
+  workRow,
+  workWhere,
+} from "./director-collection-late.fixture.js";
 
 describe.skipIf(!process.env.DATABASE_URL)("director result control and late recovery", () => {
   const fixture = runsFixture();
@@ -72,6 +82,67 @@ describe.skipIf(!process.env.DATABASE_URL)("director result control and late rec
     expect(provider.post).toHaveBeenCalledOnce();
   });
 
+  it.each(["promoted", "prepared", "already finalized"] as const)(
+    "reconciles an unacknowledged authorization and failed finish when the token is %s",
+    async (outcome) => {
+      const f = await acceptedDirector(fixture);
+      const { t, step, armNonce, provider } = f;
+      provider.read.mockRejectedValueOnce(expired());
+      await t.planning.recoverText(t.context);
+      const authorize = intent.authorizeDirectorCollection;
+      const finish = intent.finishDirectorCollection;
+      let id = "";
+      vi.spyOn(intent, "authorizeDirectorCollection").mockImplementationOnce(async (...args) => {
+        id = args[4];
+        if (outcome !== "prepared") {
+          await authorize(...args);
+          const record = readDirectorRecord(id, (await workRow(f)).directorReaderIdentities);
+          await t.db.textRecoveryWork.update({
+            where: workWhere(f),
+            data: {
+              directorReaderIdentities: {
+                [id]: {
+                  ...record,
+                  reader: {
+                    incarnation: randomUUID(),
+                    pid: process.pid,
+                    platform: process.platform,
+                  },
+                },
+              },
+            },
+          });
+        }
+        throw new Error("authorization connection lost");
+      });
+      vi.spyOn(intent, "finishDirectorCollection").mockImplementationOnce(async (...args) => {
+        if (outcome === "already finalized") await finish(...args);
+        throw new Error("finish connection lost");
+      });
+      try {
+        await t.runs.probeHeldDirector!(t.context, t.run.id, step.id);
+      } finally {
+        vi.restoreAllMocks();
+      }
+      expect(provider.read).toHaveBeenCalledOnce();
+      const key = `runs/text-evidence/${step.id}/${armNonce}/collection-control/${id}.json`;
+      expect((await t.artifacts.readTextSpool(t.context, key)).toString()).toBe("unwritten");
+      provider.read.mockResolvedValueOnce(terminal());
+      await t.runs.probeHeldDirector!(t.context, t.run.id, step.id);
+      await t.engine.recover({ settlementsOnly: true });
+      await confirmOnce(f);
+      await inventoryDirectorCopies(t.db, t.storage, {
+        workspaceId: step.workspaceId,
+        apply: true,
+      });
+      await expect(t.artifacts.readTextSpool(t.context, key)).rejects.toBeInstanceOf(
+        StorageObjectNotFoundError,
+      );
+      expect(provider.post).toHaveBeenCalledOnce();
+      expect(provider.read).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("settles a result PUT already issued before exit, even after owner confirmation and provider 410", async () => {
     const f = await acceptedDirector(fixture);
     const { t, provider, step, armNonce } = f;
@@ -79,19 +150,48 @@ describe.skipIf(!process.env.DATABASE_URL)("director result control and late rec
     const handedOff = Promise.withResolvers<string>();
     const finishPut = Promise.withResolvers<void>();
     const write = t.artifacts.writeTextSpool.bind(t.artifacts);
-    const spy = vi
-      .spyOn(t.artifacts, "writeTextSpool")
-      .mockImplementation(delayFirstResult(write, handedOff, finishPut));
+    const markerPending = Promise.withResolvers<string>();
+    const publishMarker = Promise.withResolvers<void>();
+    const delayed = delayFirstResult(write, handedOff, finishPut);
+    const spy = vi.spyOn(t.artifacts, "writeTextSpool").mockImplementation(async (...args) => {
+      if (args[1].includes("/collection-control/") && args[2].toString() === "started") {
+        markerPending.resolve(args[1]);
+        await publishMarker.promise;
+      }
+      await delayed(...args);
+    });
     const original = t.planning.recoverText(t.context);
     let id: string;
     try {
-      const key = await Promise.race([
-        handedOff.promise,
+      const marker = await Promise.race([
+        markerPending.promise,
         original.then(() => {
-          throw new Error("Result PUT was not reached");
+          throw new Error("Reader never reached its marker");
         }),
       ]);
-      id = key.split("/").at(-1)!.slice(0, -5);
+      id = marker.split("/").at(-1)!.slice(0, -5);
+      const read = t.artifacts.readTextSpool.bind(t.artifacts);
+      const negative = vi
+        .spyOn(t.artifacts, "readTextSpool")
+        .mockImplementation(async (...args) => {
+          try {
+            return await read(...args);
+          } catch (error) {
+            if (args[1] === marker && error instanceof StorageObjectNotFoundError) {
+              publishMarker.resolve();
+              await handedOff.promise;
+              stopDirectorReader(id);
+            }
+            throw error;
+          }
+        });
+      try {
+        await recoverDirectorCollectionSpool(f.access, t.context, step, armNonce, await workRow(f));
+      } finally {
+        negative.mockRestore();
+      }
+      const key = await handedOff.promise;
+      expect((await workRow(f)).directorCollections).toContain(id);
       await proveExit(f, id);
       provider.read.mockRejectedValueOnce(expired());
       await t.engine.recover({ settlementsOnly: true });
@@ -105,12 +205,22 @@ describe.skipIf(!process.env.DATABASE_URL)("director result control and late rec
       await t.runs.probeHeldDirector!(t.context, t.run.id, step.id);
       await confirmOnce(f);
       provider.read.mockRejectedValue(expired());
+      await makeLateWatchDue(f, id);
+      await t.engine.recover({ settlementsOnly: true });
+      const reads = vi.spyOn(t.artifacts, "readTextSpool");
+      try {
+        for (let i = 0; i < 3; i++) await t.engine.recover({ settlementsOnly: true });
+        expect(reads).not.toHaveBeenCalled();
+      } finally {
+        reads.mockRestore();
+      }
     } finally {
+      publishMarker.resolve();
       finishPut.resolve();
       await original;
       spy.mockRestore();
     }
-    await makeLateWatchDue(f, id!);
+    await inventoryDirectorCopies(t.db, t.storage, { workspaceId: step.workspaceId, apply: true });
     await t.engine.recover({ settlementsOnly: true });
     await t.engine.recover({ settlementsOnly: true });
     await confirmOnce(f);
@@ -133,6 +243,57 @@ describe.skipIf(!process.env.DATABASE_URL)("director result control and late rec
       googleId,
     ]);
     expect(provider.post).toHaveBeenCalledOnce();
+  });
+
+  it("retires the control for a quarantined result and keeps a pending reader's marker", async () => {
+    const f = await acceptedDirector(fixture);
+    const { t, step, armNonce, access } = f;
+    const invalid = await startDirectorCollection(t.db, t.context, step, armNonce);
+    const pending = await startDirectorCollection(t.db, t.context, step, armNonce);
+    await authorizeDirectorCollection(t.db, t.context, step, armNonce, invalid);
+    await authorizeDirectorCollection(t.db, t.context, step, armNonce, pending);
+    const root = `runs/text-evidence/${step.id}/${armNonce}`;
+    const body = Buffer.from("invalid");
+    const control = (id: string): string => `${root}/collection-control/${id}.json`;
+    try {
+      for (const id of [invalid, pending])
+        await t.artifacts.writeTextSpool(
+          t.context,
+          control(id),
+          Buffer.from("started"),
+          false,
+          true,
+        );
+      await t.artifacts.writeTextSpool(
+        t.context,
+        `${root}/collections/${invalid}.json`,
+        body,
+        false,
+        true,
+      );
+      await recoverDirectorCollectionSpool(access, t.context, step, armNonce, await workRow(f));
+      expect((await workRow(f)).directorCollections).toEqual([pending]);
+      await inventoryDirectorCopies(t.db, t.storage, {
+        workspaceId: step.workspaceId,
+        apply: true,
+      });
+      await expect(t.artifacts.readTextSpool(t.context, control(invalid))).rejects.toBeInstanceOf(
+        StorageObjectNotFoundError,
+      );
+      expect((await t.artifacts.readTextSpool(t.context, control(pending))).toString()).toBe(
+        "started",
+      );
+      const digest = createHash("sha256").update(body).digest("hex");
+      expect(
+        await t.artifacts.readTextSpool(
+          t.context,
+          `${root}/collections/${invalid}.quarantine-${digest}.json`,
+        ),
+      ).toEqual(body);
+    } finally {
+      stopDirectorReader(invalid);
+      stopDirectorReader(pending);
+    }
   });
 
   it("caps the readers visited within one attempt and rotates past unresolved head tokens", async () => {
@@ -167,110 +328,3 @@ describe.skipIf(!process.env.DATABASE_URL)("director result control and late rec
     expect(provider.read).toHaveBeenCalledOnce();
   });
 });
-
-type Fixture = { t: Tenant; provider: ReturnType<typeof nativeFor>; step: Step; armNonce: string };
-
-async function acceptedDirector(fixture: ReturnType<typeof runsFixture>): Promise<Fixture> {
-  const t = await fixture.tenant("L2", 30, narrator, false);
-  const provider = nativeFor(t);
-  bindMedia(t, provider.native);
-  const job = t.runs.job(t.context, t.run.id);
-  await t.engine.process(job);
-  expect(await t.engine.process(job)).toBe(12_000);
-  const step = await provider.step();
-  const accepted = await t.db.textAttemptEvidence.findFirstOrThrow({
-    where: { attemptId: step.id, kind: "DIRECTOR_ACCEPTED" },
-  });
-  await t.control.cancel(t.context, t.run.id);
-  if (!accepted.nonce) throw new Error("Missing fixture arm");
-  return { t, provider, step, armNonce: accepted.nonce };
-}
-
-function expired(): ProviderFailure {
-  return new ProviderFailure("INVALID", true, 0, { status: 410 });
-}
-
-function terminal(): {
-  status: "terminal-without-output";
-  providerStatus: "failed";
-  usage: { output_tokens: number };
-} {
-  return {
-    status: "terminal-without-output",
-    providerStatus: "failed",
-    usage: { output_tokens: 0 },
-  };
-}
-
-function workWhere({ t, step }: Fixture): {
-  workspaceId_attemptId: { workspaceId: string; attemptId: string };
-} {
-  return { workspaceId_attemptId: { workspaceId: t.context.workspaceId, attemptId: step.id } };
-}
-
-function workRow(f: Fixture): ReturnType<Tenant["db"]["textRecoveryWork"]["findUniqueOrThrow"]> {
-  return f.t.db.textRecoveryWork.findUniqueOrThrow({ where: workWhere(f) });
-}
-
-async function proveExit(f: Fixture, id: string): Promise<void> {
-  const { t, step, armNonce } = f;
-  const record = readDirectorRecord(id, (await workRow(f)).directorReaderIdentities);
-  if (!record?.reader) throw new Error("Expected authorized reader identity");
-  await recordDirectorReaderExit(t.db, {
-    workspaceId: step.workspaceId,
-    attemptId: step.id,
-    collectionId: id,
-    armNonce,
-    dispatchKey: step.idempotencyKey,
-    observedAt: new Date().toISOString(),
-    source: "supervisor-exit",
-    reader: record.reader,
-    actor: "operator",
-    reference: "fixture verified reader process exited with storage request in flight",
-  });
-}
-
-async function makeLateWatchDue(f: Fixture, id: string): Promise<void> {
-  const { t, step } = f;
-  await t.db.$executeRaw`
-    UPDATE text_recovery_work SET director_reader_identities = jsonb_set(
-      director_reader_identities, ARRAY[${id}::text, 'retryAt'], '"2000-01-01T00:00:00.000Z"')
-    WHERE workspace_id = ${step.workspaceId}::uuid AND attempt_id = ${step.id}::uuid
-  `;
-}
-
-async function confirmOnce({ t, step }: Fixture): Promise<void> {
-  await t.control.abandonTerminalText(t.context, t.run.id, step.id);
-  await t.control.abandonTerminalText(t.context, t.run.id, step.id);
-  expect(
-    await t.db.textAttemptEvidence.count({
-      where: { workspaceId: step.workspaceId, attemptId: step.id, kind: "OWNER_CONFIRMED" },
-    }),
-  ).toBe(1);
-  expect(
-    await t.db.usageReservation.findMany({
-      where: { workspaceId: step.workspaceId, correlationId: step.id },
-    }),
-  ).toMatchObject([{ status: "COMMITTED", committedMinor: 17n }]);
-  expect(
-    await t.db.textAttemptProjection.findFirstOrThrow({
-      where: { workspaceId: step.workspaceId, attemptId: step.id },
-    }),
-  ).toMatchObject({ reservedMinor: 0, netMinor: 17 });
-}
-
-function delayFirstResult(
-  write: Tenant["artifacts"]["writeTextSpool"],
-  handedOff: PromiseWithResolvers<string>,
-  finishPut: PromiseWithResolvers<void>,
-): Tenant["artifacts"]["writeTextSpool"] {
-  let delayed = false;
-  return async (...args): Promise<void> => {
-    if (!delayed && args[1].includes("/collections/")) {
-      delayed = true;
-      handedOff.resolve(args[1]);
-      await finishPut.promise;
-    }
-    await write(...args);
-  };
-}

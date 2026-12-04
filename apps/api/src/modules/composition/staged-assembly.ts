@@ -1,3 +1,4 @@
+import { verifyStoppedRender } from "../../render-task/stored-render-task.js";
 import type { MediaReceipt } from "@reelforge/contracts";
 import { InvalidRenderOutput, readStagedRender } from "../../render-task/render-task-result.js";
 import { runRenderTask } from "../../render-task/render-task.js";
@@ -6,7 +7,7 @@ import {
   parkFargateRender,
   type RenderClaimScope,
 } from "../../render-task/run-render-claim.js";
-import type { StoragePort } from "../asset/storage/storage.port.js";
+import { StorageObjectNotFoundError, type StoragePort } from "../asset/storage/storage.port.js";
 import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import type { RunsStore } from "../runs/runs.store.js";
 import type { Context, Run, Scoped } from "../runs/runs.types.js";
@@ -57,6 +58,7 @@ export async function stagedAssembly(request: Request): Promise<{
       language: inputs.language,
       pace: inputs.pace,
     },
+    await checkReplacement(request, storage, stage.id),
   );
   try {
     const result =
@@ -66,7 +68,12 @@ export async function stagedAssembly(request: Request): Promise<{
             throw localRenderFailure(error);
           });
     const rendered = await readStagedRender(storage, scope, result).catch((error: unknown) => {
-      if (fargateParked) return parkFargateRender(store, context, scope);
+      if (
+        fargateParked ||
+        (fargateAdmitted &&
+          (error instanceof InvalidRenderOutput || error instanceof StorageObjectNotFoundError))
+      )
+        return parkFargateRender(store, context, scope);
       throw error;
     });
     return { scope, rendered, assertInputs };
@@ -77,6 +84,39 @@ export async function stagedAssembly(request: Request): Promise<{
         "The staged video failed verification and was not published.",
       );
     throw error;
+  }
+}
+
+async function checkReplacement(
+  { store, context, run }: Request,
+  storage: StoragePort,
+  stageId: string,
+): Promise<{ attemptId: string; valid: boolean } | null> {
+  const grant = await store.db.runRenderTask.findFirst({
+    where: {
+      workspaceId: context.workspaceId,
+      runId: run.id,
+      stageId,
+      verifyBeforeReplacement: true,
+      replacementAuthorizedActorId: { not: null },
+      reapedAt: { not: null },
+      adoptAfterExpiry: false,
+    },
+    select: { attemptId: true, inputChecksum: true },
+  });
+  if (!grant) return null;
+  const reference = {
+    workspaceId: context.workspaceId,
+    runId: run.id,
+    attemptId: grant.attemptId,
+    inputChecksumSha256: grant.inputChecksum,
+  };
+  try {
+    return { attemptId: grant.attemptId, valid: await verifyStoppedRender(storage, reference) };
+  } catch (error) {
+    if (error instanceof InvalidRenderOutput || error instanceof StorageObjectNotFoundError)
+      return { attemptId: grant.attemptId, valid: false };
+    throw new AssemblyInterrupted(120_000);
   }
 }
 

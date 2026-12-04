@@ -1,3 +1,4 @@
+import type { PlanningRun } from "../orchestration/narration-budget-floor.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { ConflictException, Inject, Injectable } from "@nestjs/common";
@@ -36,7 +37,7 @@ export class MediaJobs {
   ) {}
   public async tick<T>(
     context: Context,
-    run: Run,
+    run: PlanningRun,
     key: string,
     port: MediaJobPort<T>,
     spec: T,
@@ -66,6 +67,7 @@ export class MediaJobs {
           claimed,
           () => port.submit(spec, claimed.idempotencyKey),
           assertLocked,
+          run.planningFloor,
         );
         await this.access.paid.recordJob(context, claimed, job.providerJobId);
         step = await this.access.runs.attachJob(context, claimed, job.providerJobId);

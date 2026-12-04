@@ -2,11 +2,18 @@ import { z } from "zod";
 import { sha256Hex } from "../modules/asset/storage/checksum.js";
 import {
   StorageObjectNotFoundError,
+  StorageObjectAlreadyExistsError,
   type StoragePort,
   type StoragePutResult,
 } from "../modules/asset/storage/storage.port.js";
 import type { MediaRenderer } from "../modules/composition/media-render.js";
-import { InvalidRenderOutput, parseRenderJson, stagingKey } from "./render-task-result.js";
+import {
+  InvalidRenderOutput,
+  maxRenderReceiptBytes,
+  parseRenderJson,
+  stagingKey,
+  verifyStagedRender,
+} from "./render-task-result.js";
 import { renderTaskChecksum, renderTaskSchema, runRenderTask } from "./render-task.js";
 
 const checksumSha256 = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -58,6 +65,53 @@ export async function readRenderCompletion(
   return saved;
 }
 
+/** After ECS shutdown, the receipt for every issued completion PUT is already
+ * durably staged. This also recovers writers from before conditional publication. */
+export async function verifyStoppedRender(
+  storage: StoragePort,
+  reference: Reference,
+): Promise<boolean> {
+  const existing = await readRenderCompletion(storage, reference);
+  if (existing) {
+    await verifyStagedRender(storage, reference, existing);
+    return true;
+  }
+  if (!storage.listRenderReceipts) throw new Error("Render receipt inventory is unavailable");
+  const objectKey = `render-staging/${reference.runId}/${reference.attemptId}`;
+  for await (const receipt of storage.listRenderReceipts(
+    { workspaceId: reference.workspaceId, objectKey },
+    maxRenderReceiptBytes,
+  )) {
+    try {
+      await verifyStagedRender(storage, reference, receipt);
+    } catch (error) {
+      if (error instanceof InvalidRenderOutput || error instanceof StorageObjectNotFoundError)
+        continue;
+      throw error;
+    }
+    await publishCompletion(storage, reference, receipt);
+    return true;
+  }
+  return false;
+}
+
+async function publishCompletion(
+  storage: Reader & Pick<StoragePort, "putObject">,
+  reference: Reference,
+  receipt: StoragePutResult,
+): Promise<StoragePutResult> {
+  try {
+    await putJson(storage, reference, "completion", Buffer.from(JSON.stringify(receipt)));
+    return receipt;
+  } catch (error) {
+    if (!(error instanceof StorageObjectAlreadyExistsError)) throw error;
+    const published = await readRenderCompletion(storage, reference);
+    if (!published || published.checksumSha256 !== receipt.checksumSha256)
+      throw new Error("Conflicting stored render completions");
+    return published;
+  }
+}
+
 /** Process an immutable manifest without passing transcript or signed asset URLs in task arguments. */
 export async function runStoredRenderTask(
   input: unknown,
@@ -78,8 +132,7 @@ export async function runStoredRenderTask(
   )
     throw new Error("Stored render manifest belongs to a different attempt");
   const completed = await runRenderTask(task, renderer, storage);
-  await putJson(storage, reference, "completion", Buffer.from(JSON.stringify(completed)));
-  return completed;
+  return publishCompletion(storage, reference, completed);
 }
 
 function key(reference: Reference, kind: "input" | "completion"): string {
@@ -98,6 +151,7 @@ async function putJson(
     objectKey,
     body,
     contentType: "application/json",
+    ifAbsent: kind === "completion",
   });
   if (
     result.objectKey !== objectKey ||
