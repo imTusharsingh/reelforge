@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AssemblyInterrupted } from "../modules/orchestration/video-run.handlers.js";
+import { RENDER_RECONCILIATION_REQUIRED } from "../modules/runs/run-render-stage.js";
 import type { RunsStore } from "../modules/runs/runs.store.js";
 import {
   json,
@@ -18,6 +19,19 @@ export type RenderClaimScope = Pick<Task, "workspaceId" | "runId" | "attemptId">
   stageId: string;
   inputChecksumSha256: string;
 };
+
+type ClaimedRender = { task: Task; scope: RenderClaimScope; fargateAdmitted: boolean };
+
+export function renderTaskIdentity(scope: RenderClaimScope): {
+  workspaceId: string;
+  runId: string;
+  stageId: string;
+  attemptId: string;
+  inputChecksum: string;
+} {
+  const { workspaceId, runId, stageId, attemptId, inputChecksumSha256: inputChecksum } = scope;
+  return { workspaceId, runId, stageId, attemptId, inputChecksum };
+}
 
 export const dispatchSchema = z.strictObject({
   region: z.string().regex(/^[a-z0-9-]+$/u),
@@ -59,9 +73,9 @@ export async function claimAssemblyRender(
   snapshot: Pick<Run, "id" | "revision">,
   stageId: string,
   inputs: TaskInputs,
-): Promise<{ task: Task; scope: RenderClaimScope }> {
+): Promise<ClaimedRender> {
   const nextAttempt = randomUUID();
-  const claimed = await store.mutate(
+  const claimed = await store.mutate<ClaimedRender | null>(
     context,
     snapshot.id,
     "render_task_claimed",
@@ -70,14 +84,13 @@ export async function claimAssemblyRender(
       const stage = await activeAssembly(db, run, stageId);
       const previous = stage.input.standaloneRender;
       if (previous?.consumed) throw new AssemblyInterrupted(null);
-      const cleanup =
-        previous?.dispatch &&
-        (await tx.runRenderTask.findFirst({
-          where: { attemptId: previous.attemptId, workspaceId: context.workspaceId, runId: run.id },
-          select: { stopRequestedAt: true, reapedAt: true, adoptAfterExpiry: true },
-        }));
-      if (cleanup && cleanup.stopRequestedAt && !cleanup.reapedAt && !cleanup.adoptAfterExpiry)
+      const cleanup = previous?.dispatch
+        ? await priorRenderCleanup(tx, context.workspaceId, run.id, previous.attemptId)
+        : null;
+      if (cleanup?.stopRequestedAt && !cleanup.reapedAt && !cleanup.adoptAfterExpiry) {
+        if (cleanup.reconciliationBlockedAt) return markRenderHold(db, run.id, stage.id);
         throw new AssemblyInterrupted(15_000);
+      }
       const task = renderTaskSchema.parse({
         ...inputs,
         workspaceId: context.workspaceId,
@@ -88,6 +101,7 @@ export async function claimAssemblyRender(
       const reuse =
         !(cleanup && cleanup.reapedAt && !cleanup.adoptAfterExpiry) &&
         previous?.inputChecksumSha256 === renderTaskChecksum(task);
+      if (!reuse && cleanup?.reconciliationBlockedAt) return markRenderHold(db, run.id, stage.id);
       if (!reuse) task.attemptId = nextAttempt;
       const scope = {
         workspaceId: task.workspaceId,
@@ -102,10 +116,37 @@ export async function claimAssemblyRender(
           inputChecksumSha256: scope.inputChecksumSha256,
           consumed: false,
         });
-      return { value: { task, scope }, payload: { replay: reuse }, stepId: stage.id };
+      return {
+        value: { task, scope, fargateAdmitted: reuse && !!previous?.dispatch },
+        payload: { replay: reuse },
+        stepId: stage.id,
+      };
     },
   );
+  if (!claimed.value) throw new AssemblyInterrupted(null);
   return claimed.value;
+}
+
+function priorRenderCleanup(
+  tx: Transaction,
+  workspaceId: string,
+  runId: string,
+  attemptId: string,
+): Promise<{
+  stopRequestedAt: Date | null;
+  reapedAt: Date | null;
+  adoptAfterExpiry: boolean;
+  reconciliationBlockedAt: Date | null;
+} | null> {
+  return tx.runRenderTask.findFirst({
+    where: { attemptId, workspaceId, runId },
+    select: {
+      stopRequestedAt: true,
+      reapedAt: true,
+      adoptAfterExpiry: true,
+      reconciliationBlockedAt: true,
+    },
+  });
 }
 
 /**
@@ -191,11 +232,7 @@ export async function attachFargateRender(
   // A pause or a newer claim can invalidate adoption but must not lose the task ARN.
   const saved = await store.db.runRenderTask.updateMany({
     where: {
-      workspaceId: scope.workspaceId,
-      runId: scope.runId,
-      stageId: scope.stageId,
-      attemptId: scope.attemptId,
-      inputChecksum: scope.inputChecksumSha256,
+      ...renderTaskIdentity(scope),
       OR: [{ taskArn: null }, { taskArn }],
     },
     data: { taskArn },
@@ -213,6 +250,96 @@ export async function attachFargateRender(
   });
 }
 
+/** Stop automatic probes while preserving adoption of the current immutable attempt. */
+export async function parkFargateRender(
+  store: Pick<RunsStore, "mutate">,
+  context: Context,
+  scope: RenderClaimScope,
+): Promise<never> {
+  if (context.workspaceId !== scope.workspaceId) throw new AssemblyInterrupted(null);
+  await store.mutate(
+    context,
+    scope.runId,
+    "render_reconciliation_required",
+    async (db, run, tx) => {
+      const { stage } = await currentClaim(db, run, scope);
+      const now = new Date();
+      const marked = await tx.runRenderTask.updateMany({
+        where: {
+          ...renderTaskIdentity(scope),
+          reapedAt: null,
+          OR: [{ stopRequestedAt: null }, { adoptAfterExpiry: true }],
+        },
+        data: { reconciliationBlockedAt: now, stopRequestedAt: now, adoptAfterExpiry: true },
+      });
+      if (!marked.count) throw new AssemblyInterrupted(120_000);
+      return markRenderHold(db, run.id, stage.id);
+    },
+  );
+  throw new AssemblyInterrupted(null);
+}
+
+async function markRenderHold(
+  db: Scoped,
+  id: string,
+  stepId: string,
+): Promise<{
+  value: null;
+  payload: { reason: string };
+  eventType: string;
+  stepId: string;
+}> {
+  await db.videoRun.updateMany({
+    where: { id },
+    data: { pauseReason: RENDER_RECONCILIATION_REQUIRED },
+  });
+  return {
+    value: null,
+    payload: { reason: RENDER_RECONCILIATION_REQUIRED },
+    eventType: "render_reconciliation_required",
+    stepId,
+  };
+}
+
+export async function hasAdmittedFargateRender(db: Scoped, runId: string): Promise<boolean> {
+  const stage = await db.videoRunStep.findFirst({
+    where: { runId, key: "ASSEMBLING", state: "RUNNING", attempt: 1 },
+    select: { input: true },
+  });
+  return !!stageInput.safeParse(stage?.input).data?.standaloneRender?.dispatch;
+}
+
+/** Only an owner checking this exact stopped automatic claim may look for its staged receipt. */
+export async function parkedRenderScope(
+  store: Pick<RunsStore, "db" | "scoped">,
+  context: Context,
+  run: Pick<Run, "id" | "pauseReason" | "state">,
+): Promise<RenderClaimScope | null> {
+  if (run.state !== "ASSEMBLING" || run.pauseReason !== RENDER_RECONCILIATION_REQUIRED) return null;
+  const stage = await store.scoped(context).videoRunStep.findFirst({
+    where: { runId: run.id, key: "ASSEMBLING", state: "RUNNING", attempt: 1 },
+    select: { id: true, input: true },
+  });
+  const claim = stageInput.safeParse(stage?.input).data?.standaloneRender;
+  if (!stage || !claim?.dispatch || claim.consumed) return null;
+  const scope = {
+    workspaceId: context.workspaceId,
+    runId: run.id,
+    stageId: stage.id,
+    attemptId: claim.attemptId,
+    inputChecksumSha256: claim.inputChecksumSha256,
+  };
+  const task = await store.db.runRenderTask.findFirst({
+    where: {
+      ...renderTaskIdentity(scope),
+      adoptAfterExpiry: true,
+      reconciliationBlockedAt: { not: null },
+    },
+    select: { attemptId: true },
+  });
+  return task ? scope : null;
+}
+
 async function assertLiveTask(
   db: Pick<Transaction, "runRenderTask">,
   scope: RenderClaimScope,
@@ -220,13 +347,9 @@ async function assertLiveTask(
 ): Promise<void> {
   const record = await db.runRenderTask.findFirst({
     where: {
-      workspaceId: scope.workspaceId,
-      runId: scope.runId,
-      stageId: scope.stageId,
-      attemptId: scope.attemptId,
-      inputChecksum: scope.inputChecksumSha256,
+      ...renderTaskIdentity(scope),
       OR: [
-        { stopRequestedAt: null, reapedAt: null },
+        { stopRequestedAt: null, reapedAt: null, reconciliationBlockedAt: null },
         ...(adoption ? [{ adoptAfterExpiry: true }] : []),
       ],
     },

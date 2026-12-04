@@ -1,30 +1,27 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
+import { textRecoveryBatchSize } from "../usage-budget/text-attempt-recovery.js";
+import { WorkspaceRepository } from "../workspace/workspace.repository.js";
+import { WorkspaceService } from "../workspace/workspace.service.js";
 import { runsFixture } from "./runs.fixture.js";
+import type { Tenant } from "./runs.fixture.js";
+import { RunsStore } from "./runs.store.js";
+import { WakeQueue } from "./wake/wake-queue.js";
 import {
   invocation,
   runtimeFixture,
   snapshot,
   socketReset,
 } from "./text-attempt-runtime.fixture.js";
-import type { Tenant } from "./runs.fixture.js";
 
 const fixture = runsFixture();
 afterEach(() => vi.unstubAllEnvs());
 
-it.skipIf(!process.env.DATABASE_URL)(
-  "bootstraps a raw late rejection from a settled retired arm once",
-  async () => {
-    const { t, accounts, step } = await runtimeFixture(fixture);
-    const transport = vi.fn(socketReset());
-    await expect(
-      accounts.dispatchTextAttempt(t.context, step, invocation(step, transport)),
-    ).rejects.toThrow();
-    await t.control.cancel(t.context, step.runId);
-    await t.control.abandonTerminalText(t.context, step.runId, step.id);
-    const before = await snapshot(t, step);
-    const nonce = before.journal.find(({ kind }) => kind === "ARMED")?.nonce;
-    expect(nonce).toBeTruthy();
+it.skipIf(!process.env.DATABASE_URL).each([false, true])(
+  "bootstraps a raw late rejection from a settled retired arm once (archived: %s)",
+  async (archived) => {
+    const { t, step, transport, before } = await lateCutoverRejection();
     expect(before.journal.map(({ kind }) => kind)).toEqual(
       expect.arrayContaining(["OWNER_CONFIRMED", "SENDER_RETIRED"]),
     );
@@ -33,24 +30,12 @@ it.skipIf(!process.env.DATABASE_URL)(
       appliedSequence: before.journal.length,
     });
 
-    await t.db.textRecoveryWork.deleteMany({ where: { attemptId: step.id } });
-    // Run the preceding storage-only writer, not writeTextSpool's new database signal.
-    await t.storage.putObject({
-      workspaceId: t.context.workspaceId,
-      objectKey: `runs/text-evidence/${step.id}/${nonce}/REJECTED.json`,
-      contentType: "application/json",
-      body: Buffer.from(
-        JSON.stringify({
-          kind: "REJECTED",
-          data: { dispatchKey: step.idempotencyKey, httpStatus: 401, code: "UNAUTHENTICATED" },
-        }),
-      ),
-    });
-    expect(await t.db.textRecoveryWork.count({ where: { attemptId: step.id } })).toBe(0);
-    await bootstrapTenant(t);
-    expect(await t.db.textRecoveryWork.findFirst({ where: { attemptId: step.id } })).toMatchObject({
-      hasSpool: true,
-    });
+    if (archived)
+      await new WorkspaceService(t.db, new WorkspaceRepository(t.db)).archive(t.context);
+    t.store.useWakeOutbox = true;
+    t.runs.queue = new WakeQueue(t.db);
+    const enqueue = vi.spyOn(t.runs.queue, "enqueue");
+    const generation = vi.spyOn(t.generation, "process");
     await t.engine.recover();
     await t.engine.recover();
     const settled = await snapshot(t, step);
@@ -63,8 +48,112 @@ it.skipIf(!process.env.DATABASE_URL)(
     expect(reads).not.toHaveBeenCalled();
     expect(await snapshot(t, step)).toEqual(settled);
     expect(transport).toHaveBeenCalledOnce();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(generation).not.toHaveBeenCalled();
+    expect(await t.db.runWake.count({ where: { workspaceId: step.workspaceId } })).toBe(0);
   },
 );
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "bounds the first tenant and rotates unresolved work so the other tenant settles immediately",
+  async () => {
+    const first = await lateCutoverRejection();
+    const peer = await lateCutoverRejection(first.t.storage);
+    const { t, accounts } = first;
+    await seedOlderUnresolvedWork(t, accounts);
+    vi.spyOn(t.store, "listRecoveryWorkspaces").mockImplementation(async () => {
+      const workspaces = await RunsStore.prototype.listRecoveryWorkspaces.call(t.store);
+      return [first, peer].map(({ t: tenant }) =>
+        workspaces.find(({ id }) => id === tenant.context.workspaceId)!,
+      );
+    });
+    const reads = vi.spyOn(t.artifacts, "readTextSpool");
+    await t.engine.recover({ settlementsOnly: true });
+    const firstTouched = new Set(
+      reads.mock.calls
+        .filter(([context]) => context.workspaceId === t.context.workspaceId)
+        .map(([, key]) => key.split("/")[2]),
+    );
+    expect(firstTouched.size).toBe(textRecoveryBatchSize);
+    expect(firstTouched.has(first.step.id)).toBe(false);
+    expect((await snapshot(t, first.step)).projection?.netMinor).toBe(7);
+    expect((await snapshot(peer.t, peer.step)).projection?.netMinor).toBe(0);
+
+    await t.engine.recover({ settlementsOnly: true });
+    expect((await snapshot(t, first.step)).projection?.netMinor).toBe(0);
+    expect(
+      (await snapshot(peer.t, peer.step)).journal.filter(({ kind }) => kind === "REJECTED"),
+    ).toHaveLength(1);
+    expect(first.transport).toHaveBeenCalledOnce();
+    expect(peer.transport).toHaveBeenCalledOnce();
+  },
+  30000,
+);
+
+async function lateCutoverRejection(storage?: Tenant["storage"]): Promise<
+  Awaited<ReturnType<typeof runtimeFixture>> & {
+    before: Awaited<ReturnType<typeof snapshot>>;
+    transport: ReturnType<typeof vi.fn<ReturnType<typeof socketReset>>>;
+  }
+> {
+  const f = await runtimeFixture(fixture);
+  const { t, accounts, step } = f;
+  const transport = vi.fn(socketReset());
+  await expect(
+    accounts.dispatchTextAttempt(t.context, step, invocation(step, transport)),
+  ).rejects.toThrow();
+  await t.control.cancel(t.context, step.runId);
+  await t.control.abandonTerminalText(t.context, step.runId, step.id);
+  const before = await snapshot(t, step);
+  const nonce = before.journal.find(({ kind }) => kind === "ARMED")?.nonce;
+  if (!nonce) throw new Error("Missing historical arm nonce");
+  await t.db.textRecoveryWork.deleteMany({ where: { attemptId: step.id } });
+  // Use the preceding storage-only writer, not writeTextSpool's new database signal.
+  await (storage ?? t.storage).putObject({
+    workspaceId: t.context.workspaceId,
+    objectKey: `runs/text-evidence/${step.id}/${nonce}/REJECTED.json`,
+    contentType: "application/json",
+    body: Buffer.from(
+      JSON.stringify({
+        kind: "REJECTED",
+        data: { dispatchKey: step.idempotencyKey, httpStatus: 401, code: "UNAUTHENTICATED" },
+      }),
+    ),
+  });
+  expect(await t.db.textRecoveryWork.count({ where: { attemptId: step.id } })).toBe(0);
+  await bootstrapTenant(t);
+  expect(await t.db.textRecoveryWork.findFirst({ where: { attemptId: step.id } })).toMatchObject({
+    hasSpool: true,
+  });
+  return { ...f, before, transport };
+}
+
+async function seedOlderUnresolvedWork(
+  t: Tenant,
+  accounts: Awaited<ReturnType<typeof runtimeFixture>>["accounts"],
+): Promise<void> {
+  for (let i = 0; i < textRecoveryBatchSize; i++) {
+    const run = await t.runs.create(t.context, t.brief.id, randomUUID());
+    await t.engine.process(t.runs.job(t.context, run.id));
+    const live = await t.store.get(t.context, run.id);
+    const step = await accounts.begin(
+      t.context,
+      live,
+      "media:text:scriptwriter",
+      {},
+      7,
+      "fixture-text",
+      true,
+    );
+    await expect(
+      accounts.dispatchTextAttempt(t.context, step, invocation(step, socketReset())),
+    ).rejects.toThrow();
+    await t.db.textRecoveryWork.updateMany({
+      where: { workspaceId: t.context.workspaceId, attemptId: step.id },
+      data: { lastProbedAt: new Date(0) },
+    });
+  }
+}
 
 async function bootstrapTenant(t: Tenant): Promise<void> {
   const migration = await readFile(

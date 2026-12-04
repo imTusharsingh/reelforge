@@ -19,8 +19,19 @@ it.skipIf(!process.env.DATABASE_URL)(
       const bootstrap = await sql("20261204020000_bootstrap_text_recovery");
       await connection.query(`CREATE SCHEMA ${schema}; SET search_path TO ${schema}`);
       const attempt = await populatedPreview(connection);
-      const schemaOnly = install.slice(install.indexOf("BEGIN;"), install.indexOf("-- Evidence"));
-      await connection.query(`${schemaOnly} COMMIT;`); // First transaction of original preview.
+      // Frozen first transaction from the interrupted preview, independent of today's installer.
+      await connection.query(`
+        ALTER TABLE run_render_tasks ADD COLUMN adopt_after_expiry boolean NOT NULL DEFAULT false;
+        CREATE TABLE text_recovery_work (
+          workspace_id uuid NOT NULL,
+          attempt_id uuid NOT NULL,
+          token uuid NOT NULL DEFAULT gen_random_uuid(),
+          has_spool boolean NOT NULL DEFAULT false,
+          PRIMARY KEY (workspace_id, attempt_id),
+          FOREIGN KEY (workspace_id, attempt_id) REFERENCES video_run_steps(workspace_id, id)
+            ON DELETE CASCADE ON UPDATE CASCADE
+        );
+      `);
       await writer.query(
         `SET search_path TO ${schema}; BEGIN; LOCK TABLE text_attempt_evidence IN ROW EXCLUSIVE MODE`,
       );

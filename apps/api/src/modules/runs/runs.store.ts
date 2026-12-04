@@ -3,6 +3,7 @@ import { foundationWorkspaceGuard } from "@reelforge/database";
 import { VIDEO_RUN_TRANSITIONS, type VideoRunState } from "@reelforge/contracts";
 import { recordRunHold } from "../notifications/run-hold-notification.js";
 import { continuationSnapshot, recordActiveRunWake } from "./wake/wake-queue.js";
+import { RENDER_RECONCILIATION_REQUIRED } from "./run-render-stage.js";
 import { scopedTransaction } from "./runs.transaction.js";
 import {
   type Context,
@@ -20,7 +21,13 @@ export class RunsStore {
   public constructor(@Inject("DATABASE") public readonly db: Database) {}
   public listRecoveryWorkspaces(): Promise<{ id: string; archivedAt: Date | null }[]> {
     return this.db.workspace.findMany({
-      where: { OR: [{ archivedAt: null }, { providerCredentialVersions: { some: {} } }] },
+      where: {
+        OR: [
+          { archivedAt: null },
+          { providerCredentialVersions: { some: {} } },
+          { videoRunStepRows: { some: { textRecoveryWork: { isNot: null } } } },
+        ],
+      },
       select: { id: true, archivedAt: true },
     });
   }
@@ -203,7 +210,9 @@ async function fenceInterruptedRender(
 ): Promise<void> {
   if (
     run.state === "ASSEMBLING" &&
-    (current.pauseReason || current.state === "CANCELED" || current.state === "FAILED")
+    ((current.pauseReason && current.pauseReason !== RENDER_RECONCILIATION_REQUIRED) ||
+      current.state === "CANCELED" ||
+      current.state === "FAILED")
   )
     await tx.runRenderTask.updateMany({
       where: {

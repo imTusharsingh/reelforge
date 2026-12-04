@@ -6,6 +6,7 @@ import {
 import { audioOwnerHold, completeAudioOwnerResume, setSubmissionHold } from "./run-audio.js";
 import { confirmTextAttempt } from "../usage-budget/text-attempt-owner.js";
 import { assertAssemblyResumable, terminalRenderFailure } from "./run-render-stage.js";
+import { resumeTarget, verifyParkedRender } from "./run-resume-target.js";
 import {
   preserveRateLimitPause,
   rateLimitReason,
@@ -37,16 +38,6 @@ import { closeReleasedMedia } from "../usage-budget/run-paid-admission.js";
 import { openCritics } from "../usage-budget/critic-admission.js";
 import { resumeSavedNarration } from "./run-narration-resume.js";
 import { recordActiveRunWake, saveResume } from "./wake/wake-queue.js";
-
-const resumableStoppedStages = [
-  "PLANNING",
-  "SCRIPTING",
-  "SHOT_PLANNING",
-  "GENERATING",
-  "ASSEMBLING",
-  "CRITIC",
-  "AWAITING_APPROVAL",
-];
 
 @Injectable()
 export class RunsControl {
@@ -255,6 +246,7 @@ export class RunsControl {
     this.runs.editor(context);
     const run = await this.runs.store.get(context, id);
     await this.boundary.check(context, run);
+    await verifyParkedRender(this.runs, context, run);
     const result = await this.runs.store.mutate(context, id, "resumed", async (db, current, tx) => {
       if (current.revision !== run.revision) throw new ConflictException("Run changed");
       if (current.pauseReason === textCancellationRequested)
@@ -379,17 +371,4 @@ export class RunsControl {
     if (current.state === "NEEDS_HUMAN" && (await generationFailure(db, current.id)))
       throw new ConflictException("Required generation input failed");
   }
-}
-
-function resumeTarget(current: Run): Run["state"] {
-  if (current.state === "PAUSED_BUDGET") return "GENERATING";
-  const clearedStop =
-    current.pauseReason === "EMERGENCY_STOP" && resumableStoppedStages.includes(current.state);
-  const abandoned = current.pauseReason === "OPERATOR_ABANDONED";
-  const resolved =
-    current.pauseReason?.startsWith("RECONCILE_REQUIRED") &&
-    ["SCRIPTING", "SHOT_PLANNING", "GENERATING", "ASSEMBLING", "CRITIC"].includes(current.state);
-  if (clearedStop || resolved || abandoned) return current.state;
-  if (current.state === "NEEDS_HUMAN") return "GENERATING";
-  throw new ConflictException("Run cannot resume");
 }

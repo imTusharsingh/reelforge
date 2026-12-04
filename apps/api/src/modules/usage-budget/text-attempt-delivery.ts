@@ -2,7 +2,6 @@ import { isDeepStrictEqual } from "node:util";
 import { ConflictException, Logger, NotFoundException } from "@nestjs/common";
 import { isDefinitiveProviderRejection } from "@reelforge/ai-providers";
 import type { RunsArtifacts } from "../runs/runs.artifacts.js";
-import { proveLocalTextSenderExit, textSenderIdentity } from "./text-sender-identity.js";
 import { z } from "zod";
 import { StorageObjectNotFoundError } from "../asset/storage/storage.port.js";
 import type { MediaAccess } from "../scene-media/media-access.js";
@@ -15,6 +14,7 @@ import {
 } from "./text-attempt-store.js";
 import { foldTextAttempt } from "./text-attempt-fold.js";
 import { maybeCompleteTextCancellation } from "./text-attempt-cancel.js";
+import { finishDirectorCollection, startDirectorCollection } from "./text-director-intent.js";
 
 const observationSchema = z.object({
   kind: z.enum([
@@ -39,22 +39,98 @@ export async function deliverTextObservation(
   step: Step,
   nonce: string,
   observation: TextObservation,
-  source: "active-sender" | "director-read" = "active-sender",
 ): Promise<boolean> {
   try {
     await ingest(access, context, step, nonce, observation);
   } catch (error) {
     if (invalidObservation(error) || error instanceof NotFoundException) throw error;
-    // Background reads are replayable by their accepted provider ID. Once the
-    // original sender is retired they must not write an object the sweep cannot
-    // discover after a crash between storage and its database signal.
-    if (source === "director-read") throw error;
     await spoolTextObservation(access, context, step, nonce, observation);
     return false;
   }
-  await apply(access, context, step).catch(() => undefined);
+  await applyTextObservation(access, context, step).catch(() => undefined);
   return true;
 }
+
+type DirectorObserver = (event: TextObservation) => Promise<boolean>;
+
+export async function withDirectorCollection<T>(
+  access: MediaAccess,
+  context: Context,
+  step: Step,
+  nonce: string,
+  collect: (observe: DirectorObserver) => Promise<T>,
+): Promise<T> {
+  const db = access.runs.store.db;
+  const collectionId = await startDirectorCollection(db, context, step, nonce);
+  let needsRecovery = false;
+  try {
+    return await collect(async (event) => {
+      needsRecovery = true;
+      const key = directorSpoolKey(step.id, nonce, collectionId);
+      // Store a complete copy before risking an interrupted database ingest.
+      // This key belongs to a committed intent, not an after-write wake.
+      const backedUp =
+        event.kind !== "DIRECTOR_UNREADABLE" &&
+        (await access.artifacts
+          .writeTextSpool(context, key, Buffer.from(JSON.stringify(event)))
+          .then(
+            () => true,
+            () => false,
+          ));
+      try {
+        await ingest(access, context, step, nonce, event);
+      } catch (error) {
+        if (invalidObservation(error) || error instanceof NotFoundException) {
+          needsRecovery = false;
+          if (backedUp)
+            await access.artifacts.quarantineTextSpool(
+              context,
+              key,
+              Buffer.from(JSON.stringify(event)),
+            );
+          throw error;
+        }
+        if (backedUp) return false;
+        // No output is at risk on an unreadable result; the accepted ID remains held.
+        if (event.kind === "DIRECTOR_UNREADABLE") needsRecovery = false;
+        throw error;
+      }
+      needsRecovery = false;
+      await applyTextObservation(access, context, step).catch(() => undefined);
+      return true;
+    });
+  } finally {
+    if (!needsRecovery)
+      await finishDirectorCollection(db, context, step, collectionId).catch((error: unknown) =>
+        reportSweepFailure(step.id, error),
+      );
+  }
+}
+
+export async function recoverDirectorCollectionSpool(
+  access: MediaAccess,
+  context: Context,
+  step: Step,
+  state: TextAttemptState,
+  collections: readonly string[],
+): Promise<boolean> {
+  if (!collections.length || !state.armNonce) return false;
+  let pending = false;
+  for (const collectionId of collections) {
+    const key = directorSpoolKey(step.id, state.armNonce, collectionId);
+    if (
+      state.phase === "SUCCEEDED" ||
+      (await importSpoolObject(access, context, step, state.armNonce, key, directorSpoolKinds))
+    ) {
+      await finishDirectorCollection(access.runs.store.db, context, step, collectionId);
+    } else pending = true;
+  }
+  return pending;
+}
+
+const directorSpoolKinds = ["SUCCEEDED", "DIRECTOR_ENDED"] as const;
+const directorSpoolKey = (stepId: string, nonce: string, collectionId: string): string =>
+  `runs/text-evidence/${stepId}/${nonce}/collections/${collectionId}.json`;
 
 export function spoolTextObservation(
   access: MediaAccess,
@@ -153,7 +229,11 @@ async function appendSurrender(
   });
 }
 
-async function apply(access: MediaAccess, context: Context, step: Step): Promise<TextAttemptState> {
+export async function applyTextObservation(
+  access: MediaAccess,
+  context: Context,
+  step: Step,
+): Promise<TextAttemptState> {
   const state = await access.runs.store.db.$transaction(async (tx) => {
     await lockTextAttempt(tx, context.workspaceId, step.id);
     return foldTextAttempt(tx, context, step.id);
@@ -162,138 +242,7 @@ async function apply(access: MediaAccess, context: Context, step: Step): Promise
   return state;
 }
 
-export async function recoverTextEvidence(access: MediaAccess, context: Context): Promise<void> {
-  const enabled = process.env.PAID_TEXT_V3_ENABLED === "1";
-  await recoverPreparations(access, context, enabled);
-  if (!enabled) {
-    const refused = await access.runs.store.db.videoRunStep.findMany({
-      where: {
-        workspaceId: context.workspaceId,
-        state: "RUNNING",
-        textEvidence: { some: { kind: "NOT_DISPATCHED" } },
-      },
-    });
-    for (const step of refused)
-      await apply(access, context, step).catch((error: unknown) =>
-        reportSweepFailure(step.id, error),
-      );
-    return;
-  }
-  const db = access.runs.store.db;
-  let cursor: string | undefined;
-  for (;;) {
-    const rows = await db.textRecoveryWork.findMany({
-      where: {
-        workspaceId: context.workspaceId,
-        ...(cursor && { attemptId: { gt: cursor } }),
-        // recoverPreparations owns unarmed senders. Folding PREPARED would advance
-        // the run revision before its live sender can authorize the original attempt.
-        attempt: { textEvidence: { some: { kind: { in: ["ARMED", "NOT_DISPATCHED"] } } } },
-      },
-      include: { attempt: true },
-      orderBy: { attemptId: "asc" },
-      take: 100,
-    });
-    if (!rows.length) return;
-    for (const row of rows) {
-      try {
-        const state = await apply(access, context, row.attempt);
-        if (
-          state.armNonce &&
-          !state.armNonce.startsWith("legacy:") &&
-          (row.hasSpool || awaitsSender(state))
-        ) {
-          await importArmSpool(access, context, row.attempt, state.armNonce);
-          if (awaitsSender(await apply(access, context, row.attempt))) continue;
-        }
-        // An append or a late spool replaces the token, including during this sweep.
-        await db.textRecoveryWork.deleteMany({
-          where: { workspaceId: context.workspaceId, attemptId: row.attemptId, token: row.token },
-        });
-      } catch (error) {
-        reportSweepFailure(row.attemptId, error);
-      }
-    }
-    cursor = rows.at(-1)!.attemptId;
-  }
-}
-
-function awaitsSender(state: TextAttemptState): boolean {
-  if (!state.armNonce || state.phase === "NOT_DISPATCHED") return false;
-  return (
-    !state.senderRetired ||
-    (!state.directorEnded && !["REJECTED", "SUCCEEDED", "OWNER_CONFIRMED"].includes(state.phase))
-  );
-}
-
-async function recoverPreparations(
-  access: MediaAccess,
-  context: Context,
-  closeOrphans: boolean,
-): Promise<void> {
-  const db = access.runs.store.db;
-  const pending = await db.videoRunStep.findMany({
-    where: {
-      workspaceId: context.workspaceId,
-      key: { startsWith: "media:text:" },
-      state: "RUNNING",
-      textEvidence: {
-        some: { kind: "PREPARED" },
-        none: { kind: "ARMED" },
-      },
-    },
-  });
-  for (const attempt of pending) {
-    const { id } = attempt;
-    await importArmSpool(access, context, attempt, "prepared", ["NOT_DISPATCHED"]).catch(
-      (error: unknown) => reportSweepFailure(id, error),
-    );
-    // The disabled sweep below applies only proven refusals, including ones just imported.
-    if (!closeOrphans) continue;
-    await db
-      .$transaction(async (tx) => {
-        const step = await lockTextAttempt(tx, context.workspaceId, id);
-        const current = await readTextAttempt(tx, step);
-        if (current?.phase === "NOT_DISPATCHED") {
-          await foldTextAttempt(tx, context, step.id);
-          return;
-        }
-        if (current?.phase !== "PREPARED") return;
-        if (!(await preparationIsOrphaned(tx, step))) return;
-        await appendTextEvidence(tx, step, {
-          kind: "NOT_DISPATCHED",
-          eventKey: "recovery-close-prepared",
-          data: { dispatchKey: step.idempotencyKey, source: "reconciler" },
-        });
-        await foldTextAttempt(tx, context, step.id);
-      })
-      .catch((error: unknown) => reportSweepFailure(id, error));
-  }
-}
-
-async function preparationIsOrphaned(tx: Transaction, step: Step): Promise<boolean> {
-  const prepared = await tx.textAttemptEvidence.findFirstOrThrow({
-    where: { workspaceId: step.workspaceId, attemptId: step.id, kind: "PREPARED" },
-  });
-  const { expectedRevision, sender } = z
-    .object({
-      expectedRevision: z.int(),
-      sender: textSenderIdentity.optional(),
-    })
-    .parse(prepared.data);
-  const run = await tx.videoRun.findUniqueOrThrow({ where: { id: step.runId } });
-  if (run.revision === expectedRevision) {
-    if (!sender) return false;
-    try {
-      proveLocalTextSenderExit(sender);
-    } catch {
-      return false;
-    }
-  }
-  return true;
-}
-
-async function importArmSpool(
+export async function importArmSpool(
   access: MediaAccess,
   context: Context,
   step: Step,
@@ -311,28 +260,39 @@ async function importArmSpool(
     );
     if (recorded) continue;
     const key = spoolKey(step.id, nonce, kind);
-    const bytes = await access.artifacts.readTextSpool(context, key).catch((error: unknown) => {
-      if (error instanceof StorageObjectNotFoundError) return null;
-      throw error;
-    });
-    if (!bytes) continue;
-    try {
-      const observation = observationSchema.parse(JSON.parse(bytes.toString("utf8")));
-      if (observation.kind !== kind)
-        throw new ConflictException("Text spool has a mismatched kind");
-      await ingest(access, context, step, nonce, observation);
-      // Leave the deterministic object intact until the journal is durably applied.
-    } catch (error) {
-      if (error instanceof SyntaxError) {
-        // An incomplete file still vetoes owner settlement. Probe the other outcome keys.
-        reportSweepFailure(step.id, error);
-        continue;
-      }
-      if (!invalidObservation(error)) throw error;
-      await access.artifacts.quarantineTextSpool(context, key, bytes);
-      logger.warn(`Quarantined invalid ${kind} evidence for attempt ${step.id}`);
-    }
+    await importSpoolObject(access, context, step, nonce, key, [kind]);
   }
+}
+
+async function importSpoolObject(
+  access: MediaAccess,
+  context: Context,
+  step: Step,
+  nonce: string,
+  key: string,
+  expected: readonly TextObservation["kind"][],
+): Promise<boolean> {
+  const bytes = await access.artifacts.readTextSpool(context, key).catch((error: unknown) => {
+    if (error instanceof StorageObjectNotFoundError) return null;
+    throw error;
+  });
+  if (!bytes) return false;
+  try {
+    const observation = observationSchema.parse(JSON.parse(bytes.toString("utf8")));
+    if (!expected.includes(observation.kind))
+      throw new ConflictException("Text spool has a mismatched kind");
+    await ingest(access, context, step, nonce, observation);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      // An incomplete file still vetoes owner settlement.
+      reportSweepFailure(step.id, error);
+      return false;
+    }
+    if (!invalidObservation(error)) throw error;
+    await access.artifacts.quarantineTextSpool(context, key, bytes);
+    logger.warn(`Quarantined invalid text evidence for attempt ${step.id}`);
+  }
+  return true;
 }
 
 const observationKey = (nonce: string, kind: TextObservation["kind"]): string =>
@@ -348,6 +308,16 @@ export async function hasPendingTextOutcome(
   nonce: string,
 ): Promise<boolean> {
   if (nonce.startsWith("legacy:")) return false;
+  if (
+    await tx.textRecoveryWork.count({
+      where: {
+        workspaceId: context.workspaceId,
+        attemptId: step.id,
+        directorCollections: { isEmpty: false },
+      },
+    })
+  )
+    return true;
   for (const kind of ["SUCCEEDED", "REJECTED", "DIRECTOR_ACCEPTED"] as const) {
     try {
       const bytes = await artifacts.readTextSpool(context, spoolKey(step.id, nonce, kind));
@@ -385,7 +355,7 @@ function invalidObservation(error: unknown): boolean {
     error instanceof SyntaxError
   );
 }
-function reportSweepFailure(attemptId: string, error: unknown): void {
+export function reportSweepFailure(attemptId: string, error: unknown): void {
   if (!(error instanceof NotFoundException))
     logger.warn(`Text evidence recovery deferred for attempt ${attemptId}`);
 }

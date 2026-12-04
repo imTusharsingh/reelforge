@@ -1,5 +1,9 @@
 import type { Database } from "../modules/runs/runs.types.js";
-import type { FargateRenderTransport } from "./fargate-render.js";
+import {
+  renderAccessDenied,
+  renderReconciliationWindowMs,
+  type FargateRenderTransport,
+} from "./fargate-render.js";
 import { dispatchSchema, type RenderDispatch } from "./run-render-claim.js";
 
 type Store = Pick<Database, "$queryRaw" | "runRenderTask">;
@@ -8,7 +12,6 @@ type Target = {
   taskArn: string | null;
   launch: unknown;
   reapAfter: Date;
-  adoptAfterExpiry: boolean;
 };
 type Transport = Pick<FargateRenderTransport, "status" | "stop" | "activeTasks">;
 
@@ -19,23 +22,44 @@ export async function reapRenderTasks(
   workspaceId: string | null = null,
 ): Promise<{ closed: number; pending: number }> {
   const candidates = await claimStopIntents(db, workspaceId);
-  const results = await Promise.all(
-    candidates.map(async (target): Promise<boolean> => {
-      try {
-        const plan = dispatchSchema.parse(target.launch);
-        if (!(await clean(target, plan, transport(plan.region)))) return false;
-        await db.runRenderTask.updateMany({
-          where: { attemptId: target.attemptId, reapedAt: null, stopRequestedAt: { not: null } },
-          data: { reapedAt: new Date() },
-        });
-        return true;
-      } catch {
-        return false;
-      }
-    }),
-  );
+  const results = await Promise.all(candidates.map((target) => reapOne(db, target, transport)));
   const closed = results.filter(Boolean).length;
   return { closed, pending: results.length - closed };
+}
+
+async function reapOne(
+  db: Store,
+  target: Target,
+  transport: (region: string) => Transport,
+): Promise<boolean> {
+  const where = {
+    attemptId: target.attemptId,
+    reapedAt: null,
+    stopRequestedAt: { not: null },
+    reconciliationBlockedAt: null,
+  };
+  let block = Date.now() >= target.reapAfter.getTime() + renderReconciliationWindowMs;
+  try {
+    const plan = dispatchSchema.parse(target.launch);
+    const stoppedArn = await clean(db, target, plan, transport(plan.region));
+    if (stoppedArn) {
+      const retired = await db.runRenderTask.updateMany({
+        where: { ...where, taskArn: stoppedArn },
+        data: { reapedAt: new Date() },
+      });
+      return retired.count === 1;
+    }
+  } catch (error) {
+    block ||= renderAccessDenied(error);
+  }
+  if (block)
+    await db.runRenderTask
+      .updateMany({
+        where: { ...where, taskArn: target.taskArn },
+        data: { reconciliationBlockedAt: new Date() },
+      })
+      .catch(() => undefined); // Revisit the claimed task after its backoff on write failure.
+  return false;
 }
 
 function claimStopIntents(db: Store, workspaceId: string | null): Promise<Target[]> {
@@ -48,7 +72,7 @@ function claimStopIntents(db: Store, workspaceId: string | null): Promise<Target
       FROM run_render_tasks task
       JOIN video_run_steps step ON step.id = task.stage_id
       JOIN video_runs run ON run.id = task.run_id
-      WHERE task.reaped_at IS NULL
+      WHERE task.reaped_at IS NULL AND task.reconciliation_blocked_at IS NULL
         AND (task.next_reap_at IS NULL OR task.next_reap_at <= statement_timestamp())
         AND (${workspaceId}::uuid IS NULL OR task.workspace_id = ${workspaceId}::uuid)
         AND (
@@ -68,24 +92,45 @@ function claimStopIntents(db: Store, workspaceId: string | null): Promise<Target
            next_reap_at = statement_timestamp() + interval '2 minutes'
       FROM candidates WHERE task.attempt_id = candidates.attempt_id
     RETURNING task.attempt_id AS "attemptId", task.task_arn AS "taskArn",
-              task.launch, task.reap_after AS "reapAfter", task.adopt_after_expiry AS "adoptAfterExpiry"
+              task.launch, task.reap_after AS "reapAfter"
   `;
 }
 
-async function clean(target: Target, plan: RenderDispatch, transport: Transport): Promise<boolean> {
-  if (target.taskArn) {
-    const status = await transport.status(plan.config, target.taskArn);
-    if (status === "stopped" || status === "failed") return true;
-    if (status === "pending") {
-      await transport.stop(plan.config, target.taskArn);
-      return false;
-    }
-  }
-  // Recover a launch accepted before an ACK was journaled (including a cancel race).
-  const active = await transport.activeTasks(plan.config, target.attemptId);
-  for (const arn of active) await transport.stop(plan.config, arn);
-  // Absence from the active list cannot prove a known task stopped writing (e.g. desired STOPPED).
-  if (target.taskArn && target.adoptAfterExpiry) return false;
-  // Allow AWS discovery to catch up after the last permitted launch.
-  return active.length === 0 && Date.now() > target.reapAfter.getTime() + 5 * 60_000;
+async function clean(
+  db: Store,
+  target: Target,
+  plan: RenderDispatch,
+  transport: Transport,
+): Promise<string | null> {
+  const taskArn = target.taskArn ?? (await discoverTask(db, target, plan, transport));
+  if (!taskArn) return null;
+  target.taskArn = taskArn;
+  const status = await transport.status(plan.config, taskArn);
+  if (status === "stopped" || status === "failed") return taskArn;
+  if (status === "pending") await transport.stop(plan.config, taskArn);
+  return null;
+}
+
+async function discoverTask(
+  db: Store,
+  { attemptId }: Target,
+  plan: RenderDispatch,
+  transport: Transport,
+): Promise<string | null> {
+  const active = await transport.activeTasks(plan.config, attemptId);
+  const arn = active[0];
+  if (active.length !== 1 || !arn) return null;
+  // An accepted StopTask may remove the ARN from the active list before shutdown.
+  // Persist the identity before stopping and leave both ambiguous/racing IDs fenced.
+  const saved = await db.runRenderTask.updateMany({
+    where: {
+      attemptId,
+      reapedAt: null,
+      reconciliationBlockedAt: null,
+      stopRequestedAt: { not: null },
+      OR: [{ taskArn: null }, { taskArn: arn }],
+    },
+    data: { taskArn: arn },
+  });
+  return saved.count === 1 ? arn : null;
 }

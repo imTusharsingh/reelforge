@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
 import { RunsQueue } from "../runs/runs.queue.js";
@@ -15,6 +16,7 @@ const image = Buffer.from(
 async function setup(
   fixture: ReturnType<typeof runsFixture>,
   approvedMaxMinor: number,
+  hasCharacter = false,
 ): Promise<{
   t: Tenant;
   native: ReturnType<typeof fakeMediaPorts>;
@@ -25,6 +27,11 @@ async function setup(
     where: { id: t.run.id },
     data: { inputSnapshot: { ...(t.run.inputSnapshot as object), approvedMaxMinor } },
   });
+  const native = plannerPorts(t, hasCharacter);
+  return { t, native, media: bindMedia(t, native) };
+}
+
+function plannerPorts(t: Tenant, hasCharacter = false): ReturnType<typeof fakeMediaPorts> {
   const shots = shotsFixture({ ...planningFixture(), runId: t.run.id, brief: t.brief }).map(
     (shot, ordinal) => ({
       ...shot,
@@ -32,17 +39,22 @@ async function setup(
       durationSeconds: ordinal % 2 ? 8 : 7,
     }),
   );
-  const native = fakeMediaPorts(
+  return fakeMediaPorts(
     t.context.workspaceId,
     t.storage,
     { image, audio: Buffer.alloc(0), clip: Buffer.alloc(0) },
     [
       scriptFixture(),
       shots,
-      { character: null, styleFrame: "Leaves", keyframePrompts: shots.map(() => "Leaf") },
+      {
+        character: hasCharacter
+          ? { front: "Front of leaf", side: "Side of leaf", fullBody: "Full leaf" }
+          : null,
+        styleFrame: "Leaves",
+        keyframePrompts: shots.map(() => "Leaf"),
+      },
     ],
   );
-  return { t, native, media: bindMedia(t, native) };
 }
 
 describe.skipIf(!process.env.DATABASE_URL)("first-run art spend and narration budget floor", () => {
@@ -52,10 +64,12 @@ describe.skipIf(!process.env.DATABASE_URL)("first-run art spend and narration bu
   // Six shortest supported (35s total) requests cost 307¢ with their receipt buffers.
   // Writer, director and art are 51¢, keyframes 24¢, music 8¢, critic 17¢.
   // The voice call is for the original 45s (2¢), not the possible 35s cut (1¢).
+  // A fresh channel also needs one style image (4¢), so its floor is 413¢.
   it.each([
     { approvedMaxMinor: 300, admitsArt: false },
-    { approvedMaxMinor: 408, admitsArt: false },
-    { approvedMaxMinor: 409, admitsArt: true },
+    { approvedMaxMinor: 409, admitsArt: false },
+    { approvedMaxMinor: 412, admitsArt: false },
+    { approvedMaxMinor: 413, admitsArt: true },
   ])(
     "checks a $approvedMaxMinor¢ cap between the director and art",
     async ({ approvedMaxMinor, admitsArt }) => {
@@ -63,6 +77,7 @@ describe.skipIf(!process.env.DATABASE_URL)("first-run art spend and narration bu
       const text = vi.spyOn(native.text, "complete");
       const reference = vi.spyOn(native.image, "submit");
       const speak = vi.spyOn(native.tts, "submit");
+      vi.spyOn(native.tts, "poll").mockResolvedValue("running");
       const job = t.runs.job(t.context, t.run.id);
       await t.engine.process(job);
       await t.engine.process(job);
@@ -84,10 +99,10 @@ describe.skipIf(!process.env.DATABASE_URL)("first-run art spend and narration bu
         expect(
           await t.db.runEvent.findFirst({
             where: { runId: t.run.id, type: "narration_budget_checked" },
+            orderBy: { sequence: "asc" },
           }),
-        ).toMatchObject({ payload: { minimumMinor: 409, hardCapMinor: 409 } });
+        ).toMatchObject({ payload: { minimumMinor: 413, hardCapMinor: 413 } });
       } else {
-        await t.engine.process(job);
         expect(text).toHaveBeenCalledTimes(2);
         expect(reference).not.toHaveBeenCalled();
         expect(
@@ -99,10 +114,67 @@ describe.skipIf(!process.env.DATABASE_URL)("first-run art spend and narration bu
           await t.db.runEvent.count({ where: { runId: t.run.id, type: "budget_paused" } }),
         ).toBe(1);
       }
-      expect(speak).not.toHaveBeenCalled();
+      // Drive the real next wake, not only the return from the art gate.
+      await t.engine.process(job);
+      expect(await t.store.get(t.context, t.run.id)).toMatchObject(
+        admitsArt
+          ? { state: "SHOT_PLANNING", pauseReason: null }
+          : { state: "SCRIPTING", pauseReason: "BUDGET_CAP" },
+      );
+      expect(speak).toHaveBeenCalledTimes(Number(admitsArt));
       expect(native.submitted).toHaveLength(0);
     },
   );
+  it("prices all character views plus style before the first reference submission", async () => {
+    const { t, native } = await setup(fixture, 413, true);
+    const text = vi.spyOn(native.text, "complete");
+    const reference = vi.spyOn(native.image, "submit");
+    const job = t.runs.job(t.context, t.run.id);
+    for (let tick = 0; tick < 3; tick++) await t.engine.process(job);
+    expect(text).toHaveBeenCalledTimes(3);
+    expect(reference).not.toHaveBeenCalled();
+    expect(await t.store.get(t.context, t.run.id)).toMatchObject({
+      state: "SCRIPTING",
+      pauseReason: "BUDGET_CAP",
+    });
+    expect(
+      await t.db.videoRunStep.count({
+        where: { runId: t.run.id, key: { startsWith: "media:reference:" } },
+      }),
+    ).toBe(0);
+  });
+
+  it("admits narration at 409¢ when the channel can reuse the saved style", async () => {
+    const { t } = await setup(fixture, 413);
+    const seed = t.runs.job(t.context, t.run.id);
+    await t.engine.process(seed);
+    await t.engine.process(seed);
+    const first = await t.store.get(t.context, t.run.id);
+    expect(first.state).toBe("SHOT_PLANNING");
+    const run = await t.runs.create(t.context, t.brief.id, randomUUID(), 409);
+    const native = plannerPorts({ ...t, run }, true);
+    bindMedia(t, native);
+    const text = vi.spyOn(native.text, "complete");
+    const reference = vi.spyOn(native.image, "submit");
+    const speak = vi.spyOn(native.tts, "submit");
+    vi.spyOn(native.tts, "poll").mockResolvedValue("running");
+    const job = t.runs.job(t.context, run.id);
+    for (let tick = 0; tick < 3; tick++) await t.engine.process(job);
+    expect(text).toHaveBeenCalledTimes(3);
+    expect(reference).not.toHaveBeenCalled();
+    expect(speak).toHaveBeenCalledOnce();
+    expect(await t.store.get(t.context, run.id)).toMatchObject({
+      state: "SHOT_PLANNING",
+      pauseReason: null,
+    });
+    expect(
+      await t.db.runEvent.findFirst({
+        where: { runId: run.id, type: "narration_budget_checked" },
+        orderBy: { sequence: "asc" },
+      }),
+    ).toMatchObject({ payload: { minimumMinor: 409, hardCapMinor: 409 } });
+  });
+
   it("drains an already admitted reference without starting art while scripting is paused", async () => {
     const { t, native, media } = await setup(fixture, 300);
     const job = t.runs.job(t.context, t.run.id);

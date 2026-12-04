@@ -4,7 +4,10 @@ import { ProviderFailure, InvalidCompletedText } from "@reelforge/ai-providers";
 import { directorShotSchema } from "../script/director-shots.js";
 import { submissionHold } from "../runs/run-outcomes.js";
 import { json, type Context, type Step } from "../runs/runs.types.js";
-import { deliverTextObservation } from "../usage-budget/text-attempt-delivery.js";
+import {
+  withDirectorCollection,
+  type TextObservation,
+} from "../usage-budget/text-attempt-delivery.js";
 import {
   completedObservation,
   textFailureObservation,
@@ -50,8 +53,19 @@ export async function collectDirectorBackground(
     (evidence.directorEnded && !(manual && evidence.directorEnded === "unavailable"))
   )
     throw new Error(submissionHold(step.id));
-  const observe = (event: Parameters<typeof deliverTextObservation>[4]): Promise<boolean> =>
-    deliverTextObservation(access, context, step, evidence.armNonce!, event, "director-read");
+  return withDirectorCollection(access, context, step, evidence.armNonce, (observe) =>
+    readDirectorBackground(access, ports, context, step, providerJobId, observe),
+  );
+}
+
+async function readDirectorBackground(
+  access: MediaAccess,
+  ports: Pick<MediaPorts, "forAdmittedStep">,
+  context: Context,
+  step: Step,
+  providerJobId: string,
+  observe: (event: TextObservation) => Promise<boolean>,
+): Promise<PaidTextResult | null> {
   const schema = directorShotSchema(savedPlanningSpec(step).promptVersion.version);
   const hold = (status: string, usage?: Record<string, unknown>): Promise<never> =>
     holdDirector(observe, step, providerJobId, status, usage);
@@ -91,7 +105,7 @@ export async function collectDirectorBackground(
 }
 
 async function holdDirector(
-  observe: (event: Parameters<typeof deliverTextObservation>[4]) => Promise<boolean>,
+  observe: (event: TextObservation) => Promise<boolean>,
   step: Step,
   googleId: string,
   providerStatus: string,

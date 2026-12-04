@@ -2765,6 +2765,7 @@ model RunRenderTask {
   stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz(6)
   adoptAfterExpiry Boolean @default(false) @map("adopt_after_expiry")
   nextReapAt     DateTime? @map("next_reap_at") @db.Timestamptz(6)
+  reconciliationBlockedAt DateTime? @map("reconciliation_blocked_at") @db.Timestamptz(6)
   reapedAt       DateTime? @map("reaped_at") @db.Timestamptz(6)
   stage          VideoRunStep @relation(fields: [workspaceId, runId, stageId], references: [workspaceId, runId, id], onDelete: Cascade, map: "run_render_tasks_stage_fk")
 
@@ -2777,8 +2778,11 @@ model TextRecoveryWork {
   attemptId String @map("attempt_id") @db.Uuid
   token String @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   hasSpool Boolean @default(false) @map("has_spool")
+  directorCollections String[] @default([]) @map("director_collections") @db.Uuid
+  lastProbedAt DateTime @default(now()) @map("last_probed_at") @db.Timestamptz(6)
   attempt VideoRunStep @relation(fields: [workspaceId, attemptId], references: [workspaceId, id], onDelete: Cascade)
   @@id([workspaceId, attemptId])
+  @@index([workspaceId, lastProbedAt, attemptId], map: "text_recovery_work_oldest")
   @@map("text_recovery_work")
 }
 

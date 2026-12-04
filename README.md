@@ -163,13 +163,16 @@ The API and worker use only the current workspace’s saved AI provider keys, in
 
 ### PR #182 migration and credential rollout
 
-Apply all ten PR migrations in name order before starting the API, workers, relay or reaper. The original seven add provider key versions, workspace model settings, the run wake outbox, consumer leases, the render task journal, render reap backoff (`next_reap_at`) and bounded wake repair (`repair_attempts`). The last three are:
+Apply all thirteen PR migrations in name order before starting the API, workers, relay or reaper. The original seven add provider key versions, workspace model settings, the run wake outbox, consumer leases, the render task journal, render reap backoff (`next_reap_at`) and bounded wake repair (`repair_attempts`). The remaining six are:
 
 1. `20261204000000_validate_workspace_provider_models` validates the model CHECK in a separate transaction.
 2. `20261204010000_render_and_text_recovery` atomically installs render adoption state, the recovery work table and its evidence trigger.
 3. `20261204020000_bootstrap_text_recovery` queues one spool check for older journaled attempts (including owner-confirmed attempts), queues unapplied evidence and updates the two starter credits.
+4. `20261204030000_bound_render_task_reconciliation` records when automatic ECS reconciliation has stopped without confirmed shutdown.
+5. `20261204040000_director_collection_intents` records attempt-scoped collection intents so a director result saved during a database outage can be recovered.
+6. `20261204050000_bound_text_recovery_work` bounds workspace recovery batches and lets later scans advance past unresolved entries.
 
-Drain old workers and journal writers before migrating. If either recovery migration times out, leave workers stopped, clear the lock contention and inspect `prisma migrate status`. Each migration is transactional; mark only the failed migration rolled back with `prisma migrate resolve --rolled-back <failed_migration_name>` and run deploy again. Do not mark a partial preview migration applied. Verify that the recovery trigger exists and that the bootstrap migration completed before starting workers. Monitor the recovery queue as it drains the one-time backlog.
+Drain old workers and journal writers before migrating. If a transactional recovery migration times out, leave workers stopped, clear the lock contention and inspect `prisma migrate status`. Each migration is transactional; mark only the failed migration rolled back with `prisma migrate resolve --rolled-back <failed_migration_name>` and run deploy again. Do not mark a partial preview migration applied. Verify that the recovery trigger exists and that the bootstrap migration completed before starting workers. Monitor the recovery queue as its bounded passes drain the one-time backlog, including settlement for archived workspaces. Verify staged director results can be read by the recovery worker; keep existing text evidence out of temporary-object lifecycle rules.
 
 If upgrading a prerelease ECS deployment, drain its render consumer and reaper and reconcile outstanding staged completions before switching versions. Earlier reaper rows did not record whether an expiry or an authorization change stopped the task.
 

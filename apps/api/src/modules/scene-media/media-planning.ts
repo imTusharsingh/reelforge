@@ -21,7 +21,6 @@ import { textReceiptReference } from "../usage-budget/text-evidence.js";
 import { checkPlanningFailures, rejectSavedOutput } from "./planning-failure.js";
 import { ConflictException, Injectable } from "@nestjs/common";
 import { z } from "zod";
-import { reservationCents } from "@reelforge/ai-providers";
 import {
   StoredPlanningScriptSchema,
   ShotSpecSchema,
@@ -42,7 +41,7 @@ import { MediaAccess } from "./media-access.js";
 import { MediaAccounts } from "./media-accounts.js";
 import { MediaJobs } from "./media-jobs.js";
 import { MediaPorts } from "./media-ports.js";
-import { MEDIA_OVERHEAD, textCallCents } from "./media-prices.js";
+import { imageCallCents, textCallCents } from "./media-prices.js";
 const textIntent = z.object({
   modelId: z.string().min(1),
   spec: z.object({ promptVersion: planningPromptReceiptSchema }),
@@ -93,13 +92,14 @@ export class MediaPlanning {
     return service.plan(
       context,
       { runId: run.id, brief, idea: brief.topic, format: brief.formatKey as "explainer" },
-      (shots) =>
+      (shots, phase) =>
         narrationBudgetFloor(
           this.access.runs,
           context,
           run,
           shots,
           brief.formatKey === "explainer",
+          phase,
         ),
     );
   }
@@ -120,7 +120,7 @@ export class MediaPlanning {
           key,
           ports.image,
           { prompt: input.prompt, references },
-          reservationCents({ currency: "USD", microUsd: MEDIA_OVERHEAD.imageMicroUsd }),
+          imageCallCents(),
           runProviderModels(run.inputSnapshot).image,
           "art-director:v2",
           0,

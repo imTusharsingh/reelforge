@@ -55,6 +55,11 @@ export function replaceManifest(output: AssemblyOutput, descriptor: Artifact | n
 class InvalidArchivedManifest extends Error {}
 class ArchiveStorageUnavailable extends Error {}
 
+export function assemblyArchiveProblem(error: unknown): "invalid" | "retry" | undefined {
+  if (error instanceof InvalidArchivedManifest) return "invalid";
+  if (error instanceof ArchiveStorageUnavailable) return "retry";
+}
+
 export async function readManifestSource(
   storage: StoragePort,
   context: Context,
@@ -218,8 +223,8 @@ async function attemptRebuild(
   try {
     return { descriptor: await rebuild(source, delta) };
   } catch (error) {
-    if (error instanceof InvalidArchivedManifest) return { descriptor: null, problem: "invalid" };
-    if (error instanceof ArchiveStorageUnavailable) return { descriptor: null, problem: "retry" };
+    const problem = assemblyArchiveProblem(error);
+    if (problem) return { descriptor: null, problem };
     throw error;
   }
 }

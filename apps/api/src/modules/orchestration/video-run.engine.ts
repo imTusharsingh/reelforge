@@ -322,13 +322,13 @@ export class VideoRunEngine {
     const workspaces = await this.runs.store.listRecoveryWorkspaces();
     for (const workspace of workspaces) {
       await reclaimProviderKeys(this.runs.store.db, workspace.id);
-      if (workspace.archivedAt) continue;
       const context: Context = {
         workspaceId: workspace.id,
         userId: RECOVERY_PRINCIPAL,
         role: "OWNER",
       };
-      await this.planning.recoverText(context);
+      await this.planning.recoverText(context, workspace.archivedAt !== null);
+      if (workspace.archivedAt) continue;
       await this.artifacts.sweep(context);
       const db = this.runs.store.scoped(context);
       await this.enqueuePendingCorrections(context, db);

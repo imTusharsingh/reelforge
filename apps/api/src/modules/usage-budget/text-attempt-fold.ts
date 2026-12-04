@@ -345,7 +345,7 @@ async function postEvent(
     },
   });
   if (pollingPause === null && !failStage && process.env.RUN_QUEUE_BACKEND === "outbox")
-    await recordActiveRunWake(tx, { ...run, pauseReason: null }, run.revision + 1);
+    await wakeRecoveredDirector(tx, run);
   if (shouldHold)
     await recordRunHold(tx, run, { state: run.state, pauseReason: ownHold }, run.revision + 1);
   await publishFoldEvent(tx, step, run, {
@@ -360,6 +360,11 @@ async function postEvent(
       !!failedScriptValidation(step),
     ),
   });
+}
+
+async function wakeRecoveredDirector(tx: Transaction, run: Run): Promise<void> {
+  if (await tx.workspace.count({ where: { id: run.workspaceId, archivedAt: null } }))
+    await recordActiveRunWake(tx, { ...run, pauseReason: null }, run.revision + 1);
 }
 
 /** Requires the run and attempt lock in tx. No I/O besides accounting writes in this tx. */

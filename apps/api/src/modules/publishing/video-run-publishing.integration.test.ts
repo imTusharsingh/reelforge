@@ -251,7 +251,7 @@ it.skipIf(!process.env.DATABASE_URL)(
 
 it
   .skipIf(!process.env.DATABASE_URL)
-  .each(["restored", "no prior slot", "missing MP4", "stale slot"] as const)(
+  .each(["restored", "no prior slot", "missing MP4", "stale slot", "old cover"] as const)(
   "rechecks an existing publishing block in dry-run mode: %s",
   async (scenario) => {
     const { t, service, slots, final, publishNow, createScheduledPost } = await savedRun();
@@ -266,6 +266,9 @@ it
     });
     if (scenario === "missing MP4")
       await storage.deleteObject({ workspaceId: context.workspaceId, objectKey: final.objectKey });
+    if (scenario === "old cover" && reserved)
+      await db.$executeRaw`UPDATE v9_publish_slots SET package = jsonb_set(package, '{coverFrameTimestampMs}', '31000')
+        WHERE id = ${reserved.id}::uuid`;
     if (scenario === "stale slot") {
       const reserve = slots.reserve.bind(slots);
       vi.spyOn(slots, "reserve").mockImplementationOnce(async (...args) => {

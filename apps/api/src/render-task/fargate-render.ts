@@ -32,6 +32,14 @@ const launchSchema = z.strictObject({
   admittedAt: z.iso.datetime(),
 });
 export const renderLaunchWindowMs = 45 * 60_000;
+export const renderReconciliationWindowMs = 20 * 60_000;
+
+export function renderAccessDenied(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    ["AccessDenied", "AccessDeniedException", "UnauthorizedOperation"].includes(error.name)
+  );
+}
 
 type State = "pending" | "stopped" | "failed" | "unknown";
 

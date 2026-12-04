@@ -1,9 +1,11 @@
 import { ConflictException } from "@nestjs/common";
+import type { ArtBudgetPhase } from "../character/art-director.service.js";
+import { referenceMediaPrefix } from "../runs/run-outcomes.js";
 import type { ShotSpec } from "@reelforge/contracts";
 import { reservationCents, type ProviderModels } from "@reelforge/ai-providers";
 import { shortestExplainerCut } from "../composition/narration-timing.js";
 import { maxProviderSeconds, minProviderSeconds } from "../composition/shot-narration-plan.js";
-import { clipMoney, textCallCents } from "../scene-media/media-prices.js";
+import { clipMoney, imageCallCents, textCallCents } from "../scene-media/media-prices.js";
 import { runProviderModels } from "../openai/run-provider-models.js";
 import type { RunsService } from "../runs/runs.service.js";
 import { json, type Context, type Run, type Scoped, type Transaction } from "../runs/runs.types.js";
@@ -17,6 +19,7 @@ export async function narrationBudgetFloor(
   run: Run,
   shots: readonly ShotSpec[],
   canShorten: boolean,
+  art?: ArtBudgetPhase,
 ): Promise<void> {
   const db = runs.store.scoped(context);
   if (run.state === "SHOT_PLANNING" && (await hasNarrationOrEnvelope(db, run.id))) return;
@@ -33,7 +36,7 @@ export async function narrationBudgetFloor(
         throw new AssemblyInterrupted(null);
       if (current.state === "SHOT_PLANNING" && (await hasNarrationOrEnvelope(scoped, current.id)))
         return { value: null, payload: { replay: true } };
-      return checkFloor(scoped, current, tx, shots, canShorten);
+      return checkFloor(scoped, current, tx, shots, canShorten, art);
     },
   );
   await runs.events?.publish(result.event);
@@ -92,12 +95,13 @@ async function checkFloor(
   tx: Transaction,
   shots: readonly ShotSpec[],
   canShorten: boolean,
+  art?: ArtBudgetPhase,
 ): Promise<{ value: null; payload: ReturnType<typeof json>; eventType?: string }> {
   const { hardCapMinor } = pinnedBudget(run);
   const spentMinor = await settledMediaSpend(db, run.id, true, false);
   const reservedMinor = await heldTextCost(tx, run);
   const models = runProviderModels(run.inputSnapshot);
-  const artAllowance = await unstartedArtAllowance(db, run);
+  const artAllowance = art ? await unstartedArtAllowance(db, run, art) : 0;
   // TTS submits the original storyboard; only the clip requests can be shortened at this point.
   const narrationSeconds = shots.reduce((total, shot) => total + shot.durationSeconds, 0);
   const minimum = canShorten ? cheapestMinimumRequests(shots, models) : shots;
@@ -124,13 +128,38 @@ async function checkFloor(
   }
 }
 
-async function unstartedArtAllowance(db: Scoped, run: Run): Promise<number> {
-  if (run.state !== "SCRIPTING") return 0;
-  const art = await db.videoRunStep.findFirst({
-    where: { runId: run.id, key: "media:text:art-director" },
-    select: { id: true },
-  });
-  return art ? 0 : textCallCents();
+async function unstartedArtAllowance(db: Scoped, run: Run, art: ArtBudgetPhase): Promise<number> {
+  if (art.phase === "before-references") {
+    // A committed receipt is already in planning spend. An in-flight image still needs
+    // coverage here because pre-envelope media holds are not part of heldTextCost.
+    const settled = await db.videoRunStep.findMany({
+      where: {
+        runId: run.id,
+        key: { in: art.idempotencyKeys.map((key) => referenceMediaPrefix + key) },
+        state: "SUCCEEDED",
+      },
+      distinct: ["key"],
+      select: { key: true },
+    });
+    return (art.idempotencyKeys.length - settled.length) * imageCallCents();
+  }
+  const [text, style] = await Promise.all([
+    db.videoRunStep.findFirst({
+      where: { runId: run.id, key: "media:text:art-director" },
+      select: { id: true },
+    }),
+    art.needsStyle
+      ? db.videoRunStep.findFirst({
+          where: {
+            runId: run.id,
+            key: { startsWith: `${referenceMediaPrefix}${run.channelId}:STYLE:` },
+            state: "SUCCEEDED",
+          },
+          select: { id: true },
+        })
+      : null,
+  ]);
+  return (text ? 0 : textCallCents()) + (art.needsStyle && !style ? imageCallCents() : 0);
 }
 
 export async function pausePlannedBudget(

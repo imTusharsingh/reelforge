@@ -40,17 +40,23 @@ export async function stagedAssembly(request: Request): Promise<{
   const assertInputs = (db: Scoped): Promise<void> =>
     assertSavedInputs(db, run.id, ordinals, inputs);
   await assertInputs(db);
-  const { scope, task } = await claimAssemblyRender(store, context, snapshot, stage.id, {
-    clips: inputs.clips.map((clip) => ({ ...clip, receipt: pinned(clip.receipt) })),
-    narration: pinned(inputs.narration),
-    music: pinned(inputs.music),
-    transcript: inputs.transcript,
-    language: inputs.language,
-    pace: inputs.pace,
-  });
+  const { scope, task, fargateAdmitted } = await claimAssemblyRender(
+    store,
+    context,
+    snapshot,
+    stage.id,
+    {
+      clips: inputs.clips.map((clip) => ({ ...clip, receipt: pinned(clip.receipt) })),
+      narration: pinned(inputs.narration),
+      music: pinned(inputs.music),
+      transcript: inputs.transcript,
+      language: inputs.language,
+      pace: inputs.pace,
+    },
+  );
   try {
     const result =
-      process.env.RENDER_EXECUTOR === "fargate"
+      fargateAdmitted || process.env.RENDER_EXECUTOR === "fargate"
         ? await fargateAssembly({ store, context, scope, task, storage })
         : await runRenderTask(task, renderer, storage).catch((error: unknown) => {
             throw localRenderFailure(error);

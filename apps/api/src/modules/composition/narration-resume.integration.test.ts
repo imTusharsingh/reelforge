@@ -21,9 +21,11 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it.skipIf(!database || !ffmpeg).each([false, true])(
-  "rechecks saved paid narration only when no shot has been started (prior work = %s)",
-  async (started) => {
+it
+  .skipIf(!database || !ffmpeg)
+  .each(["eligible", "started-shot", "missing-pin", "expired-source"] as const)(
+  "rechecks saved paid narration only when no shot has been started (saved state = %s)",
+  async (scenario) => {
     const { t, run, job, native, bindings } = await atShotPlanning(fixture, 40, "L2", 45);
     const keys = new ProviderKeys(t.db, new TokenVault(randomBytes(32).toString("base64url")));
     const originalKey = "AIza" + "aK1".repeat(12);
@@ -69,13 +71,50 @@ it.skipIf(!database || !ffmpeg).each([false, true])(
     await expect(t.control.resume({ ...t.context, role: "EDITOR" }, run.id, true)).rejects.toThrow(
       "owner",
     );
-    if (started) {
+    if (scenario === "started-shot") {
       await t.db.videoRunStep.update({
         where: { id: original[0]!.id },
         data: { startedAt: new Date() },
       });
       await expect(t.control.resume(t.context, run.id, true)).rejects.toThrow("safely reuse");
       expect(await t.store.get(t.context, run.id)).toMatchObject({ state: "FAILED" });
+      return;
+    }
+    if (scenario === "missing-pin" || scenario === "expired-source") {
+      if (scenario === "missing-pin") {
+        await t.db.providerKeyVersion.delete({
+          where: {
+            workspaceId_providerId_id: {
+              workspaceId: t.context.workspaceId,
+              providerId: "gemini",
+              id: pins.gemini,
+            },
+          },
+        });
+      } else {
+        const narration = await t.db.videoRunStep.findFirstOrThrow({
+          where: { runId: run.id, key: "media:narration", state: "SUCCEEDED" },
+        });
+        const output = narration.output as { result: { artifact: { expiresAt: string } } };
+        const [clock] = await t.db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+        output.result.artifact.expiresAt = new Date(clock!.now.getTime() - 60000).toISOString();
+        await t.db.videoRunStep.update({
+          where: { id: narration.id },
+          data: { output: json(output) },
+        });
+        vi.spyOn(Date, "now").mockReturnValue(clock!.now.getTime() - 120000);
+      }
+      const before = await t.store.get(t.context, run.id);
+      const envelope = await t.db.budgetEnvelope.findFirstOrThrow({ where: { runId: run.id } });
+      await expect(t.control.resume(t.context, run.id, true)).rejects.toThrow("safely reuse");
+      expect(await t.store.get(t.context, run.id)).toMatchObject({
+        state: "FAILED",
+        pauseReason: "NARRATION_TOO_SHORT",
+        revision: before.revision,
+      });
+      expect(await t.db.budgetEnvelope.findFirst({ where: { runId: run.id } })).toEqual(envelope);
+      expect(speak).toHaveBeenCalledOnce();
+      expect(native.submitted).toHaveLength(0);
       return;
     }
     await t.control.resume(t.context, run.id, true);

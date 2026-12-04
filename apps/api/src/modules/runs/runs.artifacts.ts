@@ -1,3 +1,5 @@
+import type { RenderClaimScope } from "../../render-task/run-render-claim.js";
+import { readRenderCompletion } from "../../render-task/stored-render-task.js";
 import { refreshAssemblyManifests } from "../composition/assembly-manifest-refresh.js";
 import {
   deliveryChunkHashes,
@@ -36,6 +38,9 @@ export class RunsArtifacts {
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     private readonly store: RunsStore,
   ) {}
+  public async hasRenderCompletion(scope: RenderClaimScope): Promise<boolean> {
+    return !!(await readRenderCompletion(this.storage, scope));
+  }
   public async put(
     context: Context,
     kind: Artifact["kind"],

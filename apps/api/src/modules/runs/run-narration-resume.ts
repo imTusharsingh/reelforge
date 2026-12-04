@@ -6,7 +6,11 @@ import {
   readAdmission,
   readAdmissions,
 } from "../usage-budget/run-admission-state.js";
-import { lockKeyPins } from "../openai/provider-key-version.js";
+import {
+  lockKeyPins,
+  runProviderKeyPins,
+  type ProviderKeyPins,
+} from "../openai/provider-key-version.js";
 import { pinnedBudget } from "../usage-budget/run-envelope.js";
 import type { RunsBoundary } from "./runs.boundary.js";
 import { activeSubmissionHold, PLANNING_MANIFEST_KEY } from "./run-outcomes.js";
@@ -56,6 +60,7 @@ export async function resumeSavedNarration(
     )
       return notReusable();
     await lockKeyPins(tx, context.workspaceId);
+    await requireRetainedPins(tx, current);
     const { narration, envelope } = await verifySavedNarration(db, tx, context, current);
     await boundary.assertNotStopped(context, current);
     // This is only the estimate for never-started clips. The settled provider and usage ledgers
@@ -80,6 +85,24 @@ export async function resumeSavedNarration(
   });
   await runs.events?.publish(result.event);
   await runs.enqueue(context, await runs.store.get(context, id));
+}
+
+async function requireRetainedPins(tx: Transaction, run: Run): Promise<void> {
+  let pins: ProviderKeyPins | undefined;
+  try {
+    pins = runProviderKeyPins(run.inputSnapshot);
+  } catch {
+    return notReusable();
+  }
+  if (!pins) return; // Pre-upgrade runs have no version pins.
+  const expected = [
+    { providerId: "gemini", id: pins.gemini },
+    ...(pins.xai ? [{ providerId: "xai", id: pins.xai }] : []),
+  ];
+  const retained = await tx.providerKeyVersion.count({
+    where: { workspaceId: run.workspaceId, OR: expected },
+  });
+  if (retained !== expected.length) return notReusable();
 }
 
 async function verifySavedNarration(
@@ -149,11 +172,16 @@ async function requireSettledAudio(
     saved.receipt.checksumSha256 !== saved.artifact.checksumSha256 ||
     saved.receipt.objectKey !== saved.artifact.objectKey ||
     saved.artifact.kind !== "narration" ||
-    (saved.artifact.expiresAt && Date.parse(saved.artifact.expiresAt) <= Date.now()) ||
     !hasSettledCharge(await readAdmission(tx, context, narration))
   )
     return notReusable();
+  const expiry = saved.artifact.expiresAt;
+  if (expiry) {
+    const [clock] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+    if (!clock || Date.parse(expiry) <= clock.now.getTime()) return notReusable();
+  }
 }
+
 export async function narrationResumeAuthorized(db: Scoped, runId: string): Promise<boolean> {
   return !!(await db.runEvent.findFirst({
     where: {

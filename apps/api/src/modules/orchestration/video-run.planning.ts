@@ -41,14 +41,14 @@ export class RunPlanning {
   public collectAdmittedReference?: (context: Context, step: Step) => Promise<number | null>;
   public admitNarration?: (context: Context, run: Run, brief: ChannelBrief) => Promise<void>;
   public collectAdmittedAudio?: (context: Context, run: Run) => Promise<number | null>;
-  public recoverTextJournal?: (context: Context) => Promise<void>;
+  public recoverTextJournal?: (context: Context, archived: boolean) => Promise<void>;
   public handlers: Readonly<Record<string, StepHandler>> = stepHandlers;
   public constructor(
     private readonly runs: RunsService,
     private readonly outputs: RunOutputs,
   ) {}
-  public async recoverText(context: Context): Promise<void> {
-    await this.recoverTextJournal?.(context);
+  public async recoverText(context: Context, archived = false): Promise<void> {
+    await this.recoverTextJournal?.(context, archived);
   }
   public brief(run: Run): ChannelBrief {
     const snapshot = json(run.inputSnapshot) as Record<string, unknown>;

@@ -62,7 +62,14 @@ Browser -> static Studio -> same-origin HTTPS API
   it starts. That cap does not apply to Gemini/Grok, video duration, or queue
   time, and is not a substitute for triggering the cleanup handler.
   The reaper defers each picked row for two minutes so a batch of failing
-  ECS calls cannot monopolize subsequent scans.
+  ECS calls cannot monopolize subsequent scans. The reaper journals a discovered
+  task ARN before asking ECS to stop it; an empty active list is not proof of
+  shutdown. If automatic reconciliation parks an attempt because task status
+  cannot be verified, inspect the pinned task in ECS and stop it there if
+  needed, including for canceled or superseded runs. A workspace owner can
+  check a still-current run for its verified original staging result before
+  that result expires. This check never launches another render or restores
+  canceled or superseded work.
 - **Large initial assets.** Optionally use a separate, private S3 scratch
   bucket for a short, size/type-scoped POST form. Completion checks the
   uploader/workspace, content type, declared size, checksum and rights.

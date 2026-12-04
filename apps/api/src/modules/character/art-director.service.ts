@@ -30,11 +30,34 @@ import {
   planningReferencePins,
 } from "../reference-library/reference-selection.js";
 
+type ReferenceKind = "CHARACTER" | "STYLE";
+type DraftReference = { kind: ReferenceKind; prompt: string; idempotencyKey: string };
+export type ArtBudgetPhase =
+  | { phase: "before-art"; needsStyle: boolean }
+  | { phase: "before-references"; idempotencyKeys: readonly string[] };
+export type ArtBudgetCheck = (phase: ArtBudgetPhase) => Promise<void>;
+type Design = { plan: ArtPlan; prompt: PlanningPromptReceipt; references: ReferenceAsset[] };
+
+function referenceDrafts(channelId: string, plan: ArtPlan): DraftReference[] {
+  const specs = [
+    ...Object.entries(plan.character ?? {}).map(([view, description]) => ({
+      kind: "CHARACTER" as const,
+      prompt: `${view}: ${description}`,
+    })),
+    { kind: "STYLE" as const, prompt: plan.styleFrame },
+  ];
+  return specs.map((spec, ordinal) => ({
+    ...spec,
+    idempotencyKey: `${channelId}:${spec.kind}:${ordinal}`,
+  }));
+}
+
 export interface ArtDirector {
   design(
     context: WorkspaceContext,
     request: PlanningRequest,
     shots: readonly ShotSpec[],
+    checkBudget?: ArtBudgetCheck,
   ): Promise<{
     references: ReferenceAsset[];
     shots: ShotSpec[];
@@ -56,6 +79,7 @@ export class ArtDirectorService implements ArtDirector {
     context: WorkspaceContext,
     value: PlanningRequest,
     valueShots: readonly ShotSpec[],
+    checkBudget?: ArtBudgetCheck,
   ): Promise<{
     references: ReferenceAsset[];
     shots: ShotSpec[];
@@ -71,6 +95,26 @@ export class ArtDirectorService implements ArtDirector {
       throw new Error("Foreign shot");
     const voice = request.brief.narratorVoice;
     if (!voice) throw new Error("Channel narrator voice required");
+    const design = await this.designWithReferences(context, request, shots, checkBudget);
+    const { plan } = design;
+    const references = selectReferences(design.references);
+    return {
+      references,
+      voiceId: voice.voiceId,
+      prompt: design.prompt,
+      shots: shots.map((shot, ordinal) => ({
+        ...shot,
+        keyframePrompt: plan.keyframePrompts[ordinal]!,
+        motionPrompt: `${shot.motionPrompt}. Single continuous shot. No dialogue or on-screen speech; all speech is TTS.`,
+        references: referencePins(references),
+      })),
+    };
+  }
+  private async textPlan(
+    context: WorkspaceContext,
+    request: PlanningRequest,
+    shots: readonly ShotSpec[],
+  ): Promise<Omit<Design, "references">> {
     const prompt = await this.prompts.capture(context, request.brief.channelId, "art-director");
     let usedPrompt = prompt.receipt;
     const validate = (value: unknown): ArtPlan => {
@@ -95,36 +139,39 @@ export class ArtDirectorService implements ArtDirector {
         prompt: `${prompt.prompt}\n${JSON.stringify({ request, shots })}`,
       }),
     );
-    let references = await this.resolveOrGenerate(context, request, plan);
-    references = selectReferences(references);
-    return {
-      references,
-      voiceId: voice.voiceId,
-      prompt: usedPrompt,
-      shots: shots.map((shot, ordinal) => ({
-        ...shot,
-        keyframePrompt: plan.keyframePrompts[ordinal]!,
-        motionPrompt: `${shot.motionPrompt}. Single continuous shot. No dialogue or on-screen speech; all speech is TTS.`,
-        references: referencePins(references),
-      })),
-    };
+    return { plan, prompt: usedPrompt };
   }
-  private async resolveOrGenerate(
+  private async designWithReferences(
     context: WorkspaceContext,
     request: PlanningRequest,
-    plan: ArtPlan,
-  ): Promise<ReferenceAsset[]> {
+    shots: readonly ShotSpec[],
+    checkBudget?: ArtBudgetCheck,
+  ): Promise<Design> {
     const channelId = request.brief.channelId;
     const defaults = await this.library.defaults(context, channelId);
     const pins = planningReferencePins(defaults, request.brief);
-    if (pins.length) return this.library.resolve(context, pins);
+    if (pins.length) {
+      await checkBudget?.({ phase: "before-art", needsStyle: false });
+      const design = await this.textPlan(context, request, shots);
+      return { ...design, references: await this.library.resolve(context, pins) };
+    }
 
     return this.library.withInitializationLock(context, channelId, async (assertLocked) => {
+      await assertLocked();
       const observed = await this.library.defaults(context, channelId);
       const currentPins = planningReferencePins(observed, request.brief);
-      if (currentPins.length) return this.library.resolve(context, currentPins);
+      await checkBudget?.({ phase: "before-art", needsStyle: !currentPins.length });
+      const design = await this.textPlan(context, request, shots);
+      if (currentPins.length)
+        return { ...design, references: await this.library.resolve(context, currentPins) };
 
-      const references = await this.generateReferences(context, request, plan, assertLocked);
+      const drafts = referenceDrafts(channelId, design.plan);
+      await assertLocked();
+      await checkBudget?.({
+        phase: "before-references",
+        idempotencyKeys: drafts.map(({ idempotencyKey }) => idempotencyKey),
+      });
+      const references = await this.generateReferences(context, request, drafts, assertLocked);
       await assertLocked();
       const initialized = await this.library.initializeDefaults(
         context,
@@ -140,41 +187,26 @@ export class ArtDirectorService implements ArtDirector {
         },
         observed,
       );
-      if (initialized) return references;
+      if (initialized) return { ...design, references };
 
       const latest = await this.library.defaults(context, channelId);
       const latestPins = planningReferencePins(latest, request.brief);
       if (!latestPins.length)
         throw new Error("Channel reference defaults changed during initialization");
-      return this.library.resolve(context, latestPins);
+      return { ...design, references: await this.library.resolve(context, latestPins) };
     });
   }
   private async generateReferences(
     context: WorkspaceContext,
     request: PlanningRequest,
-    plan: ArtPlan,
+    drafts: readonly DraftReference[],
     assertLocked: () => Promise<void>,
   ): Promise<ReferenceAsset[]> {
     const references: ReferenceAsset[] = [];
-    if (plan.character) {
-      for (const [view, description] of Object.entries(plan.character)) {
-        await assertLocked();
-        references.push(
-          await this.generate(
-            context,
-            request,
-            "CHARACTER",
-            `${view}: ${description}`,
-            references,
-            assertLocked,
-          ),
-        );
-      }
+    for (const draft of drafts) {
+      await assertLocked();
+      references.push(await this.generate(context, request, draft, references, assertLocked));
     }
-    await assertLocked();
-    references.push(
-      await this.generate(context, request, "STYLE", plan.styleFrame, references, assertLocked),
-    );
     const characterRefs = references.filter((ref) => ref.kind === "CHARACTER");
     if (characterRefs.length) {
       const characterVersionId = await this.characters.publish(
@@ -191,8 +223,7 @@ export class ArtDirectorService implements ArtDirector {
   private async generate(
     context: WorkspaceContext,
     request: PlanningRequest,
-    kind: "CHARACTER" | "STYLE",
-    prompt: string,
+    { kind, prompt, idempotencyKey }: DraftReference,
     references: ReferenceAsset[],
     assertLocked: () => Promise<void>,
   ): Promise<ReferenceAsset> {
@@ -200,7 +231,7 @@ export class ArtDirectorService implements ArtDirector {
     const image = await this.images.generate({
       workspaceId: context.workspaceId,
       runId: request.runId,
-      idempotencyKey: `${request.brief.channelId}:${kind}:${references.length}`,
+      idempotencyKey,
       modelId: planningModels.image,
       prompt,
       references,

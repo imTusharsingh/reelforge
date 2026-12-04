@@ -2,11 +2,15 @@ import { ECSClient } from "@aws-sdk/client-ecs";
 import {
   FargateRenderTransport,
   fargateConfig,
+  renderAccessDenied,
+  renderReconciliationWindowMs,
   renderLaunchWindowMs,
 } from "../../render-task/fargate-render.js";
 import {
   admitFargateRender,
   attachFargateRender,
+  parkFargateRender,
+  renderTaskIdentity,
   type RenderClaimScope,
 } from "../../render-task/run-render-claim.js";
 import {
@@ -53,35 +57,58 @@ export async function fargateAssembly({
   context,
   task,
 }: Request): Promise<StoragePutResult> {
-  const settings = fargateSettings();
   const reference = taskReference.parse(scope);
-  const ready = await readRenderCompletion(storage, reference);
-  if (ready) return ready;
-  const expiring = await store.db.runRenderTask.findFirst({
-    where: {
-      workspaceId: scope.workspaceId,
-      runId: scope.runId,
-      stageId: scope.stageId,
-      attemptId: scope.attemptId,
-      inputChecksum: scope.inputChecksumSha256,
-      adoptAfterExpiry: true,
-      stopRequestedAt: { not: null },
-    },
-    select: { reapedAt: true },
+  const ready = await readRenderCompletion(storage, reference).catch(async (error: unknown) => {
+    // An unavailable storage service must not keep waking a task already parked by the reaper.
+    const cleanup = await expiredRenderJournal(store, scope);
+    if (cleanup?.reconciliationBlockedAt) return parkFargateRender(store, context, scope);
+    throw error;
   });
+  if (ready) return ready;
+  const expiring = await expiredRenderJournal(store, scope);
   if (expiring) {
-    if (!expiring.reapedAt) throw new AssemblyInterrupted(reconcileEveryMs);
+    if (expiring.reconciliationBlockedAt) return parkFargateRender(store, context, scope);
+    if (!expiring.reapedAt) {
+      if (expiredReconciliation(expiring.reapAfter.getTime()))
+        return parkFargateRender(store, context, scope);
+      throw new AssemblyInterrupted(reconcileEveryMs);
+    }
     return completionAfterStop(
       storage,
       reference,
       "The expired render has no saved completion. Reconcile the original task before starting another render.",
     );
   }
-  const dispatch = await admitFargateRender(store, context, scope, settings);
+  return inspectRender({ store, storage, scope, context, task }, reference);
+}
+
+function expiredRenderJournal(
+  store: RunsStore,
+  scope: RenderClaimScope,
+): Promise<{
+  reapedAt: Date | null;
+  reconciliationBlockedAt: Date | null;
+  reapAfter: Date;
+} | null> {
+  return store.db.runRenderTask.findFirst({
+    where: { ...renderTaskIdentity(scope), adoptAfterExpiry: true, stopRequestedAt: { not: null } },
+    select: { reapedAt: true, reconciliationBlockedAt: true, reapAfter: true },
+  });
+}
+
+async function inspectRender(
+  { store, storage, scope, context, task }: Request,
+  reference: ReturnType<typeof taskReference.parse>,
+): Promise<StoragePutResult> {
+  const dispatch = await admitFargateRender(store, context, scope, fargateSettings());
   // Expiry ends permission to launch, not permission to adopt an existing task.
   // Without an ARN, let the reaper resolve a possibly accepted launch before failing.
-  const expired = Date.now() - Date.parse(dispatch.admittedAt) >= renderLaunchWindowMs;
-  if (!dispatch.taskArn && expired) throw new AssemblyInterrupted(reconcileEveryMs);
+  const reapAfter = Date.parse(dispatch.admittedAt) + renderLaunchWindowMs;
+  const expired = Date.now() >= reapAfter;
+  if (!dispatch.taskArn && expired) {
+    if (expiredReconciliation(reapAfter)) return parkFargateRender(store, context, scope);
+    throw new AssemblyInterrupted(reconcileEveryMs);
+  }
   const client = new ECSClient({ region: dispatch.region, maxAttempts: 2 });
   const transport = new FargateRenderTransport(client);
   try {
@@ -98,14 +125,26 @@ export async function fargateAssembly({
       throw new AssemblyInterrupted(inspectEveryMs);
     }
     const delay = expired ? reconcileEveryMs : inspectEveryMs;
-    const status = await transport.status(dispatch.config, dispatch.taskArn).catch(() => {
+    let status: Awaited<ReturnType<FargateRenderTransport["status"]>>;
+    try {
+      status = await transport.status(dispatch.config, dispatch.taskArn);
+    } catch (error) {
+      if (renderAccessDenied(error) || expiredReconciliation(reapAfter))
+        return parkFargateRender(store, context, scope);
       throw new AssemblyInterrupted(delay);
-    });
-    if (status === "unknown" || status === "pending") throw new AssemblyInterrupted(delay);
+    }
+    if (status === "unknown" || status === "pending") {
+      if (expiredReconciliation(reapAfter)) return parkFargateRender(store, context, scope);
+      throw new AssemblyInterrupted(delay);
+    }
     return completionAfterStop(storage, reference, "The render task stopped without an output.");
   } finally {
     client.destroy();
   }
+}
+
+function expiredReconciliation(reapAfter: number): boolean {
+  return Date.now() >= reapAfter + renderReconciliationWindowMs;
 }
 
 async function completionAfterStop(

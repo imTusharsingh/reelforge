@@ -1,3 +1,4 @@
+import { hasAdmittedFargateRender } from "../../render-task/run-render-claim.js";
 import { runProviderModels } from "../openai/run-provider-models.js";
 import { assemblyOutput } from "./assembly-archive.js";
 import {
@@ -98,7 +99,9 @@ export class MediaAssembly {
     const { run, context, plan } = publication;
     const staged =
       run.state === "ASSEMBLING" &&
-      (process.env.LOCAL_STAGED_RENDER === "1" || process.env.RENDER_EXECUTOR === "fargate")
+      (process.env.LOCAL_STAGED_RENDER === "1" ||
+        process.env.RENDER_EXECUTOR === "fargate" ||
+        (await hasAdmittedFargateRender(this.access.runs.store.scoped(context), run.id)))
         ? await stagedAssembly({
             store: this.access.runs.store,
             context,

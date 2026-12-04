@@ -98,7 +98,6 @@ function nativeFor(t: Tenant, loseId = false): DirectorFixture {
 describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () => {
   const fixture = runsFixture();
   afterEach(() => vi.unstubAllEnvs());
-
   it("settles a valid full-length director plan before pricing the measured cut", async () => {
     const t = await fixture.tenant("L2", 45, narrator, false);
     const provider = nativeFor(t);
@@ -148,7 +147,6 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
     });
     expect(ledger).toMatchObject({ reservedMinor: 0, grossMinor: 17, netMinor: 17 });
   });
-
   it("keeps a paid hold without another POST when the ID never arrives", async () => {
     const t = await fixture.tenant("L2", 30, narrator, false);
     const provider = nativeFor(t, true);
@@ -166,7 +164,6 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
       await t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: attempt.id } }),
     ).toMatchObject({ reservedMinor: 17, grossMinor: 0, netMinor: 0 });
   });
-
   it.each(["pending", "transient read failure"] as const)(
     "collects and settles the same job after a late %s",
     async (status) => {
@@ -204,7 +201,6 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
       ).toMatchObject({ reservedMinor: 0, grossMinor: 17, netMinor: 17 });
     },
   );
-
   it.each(["deadline", "permanent"] as const)(
     "stops automated GETs on %s and allows one owner read of the original interaction",
     async (reason) => {
@@ -246,7 +242,7 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
       ).toBe(0);
     },
   );
-  it("keeps the parked ID retryable if the owner read cannot journal its result", async () => {
+  it("settles a spooled completion even after the original provider ID expires", async () => {
     const t = await fixture.tenant("L2", 30, narrator, false);
     const provider = nativeFor(t);
     bindMedia(t, provider.native);
@@ -257,39 +253,36 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
     provider.read.mockRejectedValueOnce(new ProviderFailure("INVALID", true, 0, { status: 404 }));
     await t.engine.process(job).catch(() => undefined);
     await t.planning.recoverText(t.context);
-
     provider.finish();
+    const work = (): ReturnType<typeof t.db.textRecoveryWork.findFirst> =>
+      t.db.textRecoveryWork.findFirst({ where: { attemptId: step.id } });
     const write = vi.spyOn(t.artifacts, "writeTextSpool");
-    const transact = t.db.$transaction.bind(t.db);
-    const probe = async (stage: "ingest" | "fold"): Promise<void> => {
-      const transaction = vi.spyOn(t.db, "$transaction");
-      provider.read.mockImplementationOnce(async (providerJobId, dispatchKey, parse) => {
-        const result = await provider.readResult(providerJobId, dispatchKey, parse);
-        if (stage === "fold") transaction.mockImplementationOnce(transact);
-        transaction.mockRejectedValueOnce(
-          new Error(stage === "ingest" ? "database unavailable" : "fold interrupted"),
-        );
-        return result;
-      });
-      try {
-        await t.runs.probeHeldDirector!(t.context, t.run.id, step.id);
-      } finally {
-        transaction.mockRestore();
-      }
-    };
-    await expect(probe("ingest")).rejects.toThrow("database unavailable");
-    expect(write).not.toHaveBeenCalled();
-    expect(
-      (await t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: step.id } }))
-        .reservedMinor,
-    ).toBeGreaterThan(0);
-    await probe("fold");
-    expect(await t.db.textRecoveryWork.count({ where: { attemptId: step.id } })).toBe(1);
+    const journal = vi.spyOn(t.db, "$transaction");
+    provider.read.mockImplementationOnce(async (id, dispatchKey, parse) => {
+      expect((await work())?.directorCollections).toHaveLength(1);
+      const result = await provider.readResult(id, dispatchKey, parse);
+      journal.mockRejectedValueOnce(new Error("database unavailable after completed output"));
+      return result;
+    });
+    try {
+      await t.runs.probeHeldDirector!(t.context, t.run.id, step.id);
+    } finally {
+      journal.mockRestore();
+    }
+    expect(write).toHaveBeenCalledOnce();
+    expect((await work())?.directorCollections).toHaveLength(1);
+    const ledger = (): ReturnType<typeof t.db.textAttemptProjection.findFirstOrThrow> =>
+      t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: step.id } });
+    expect(await ledger()).toMatchObject({ reservedMinor: 17, netMinor: 0 });
+    provider.read.mockRejectedValueOnce(new ProviderFailure("INVALID", true, 0, { status: 410 }));
+    await t.runs.probeHeldDirector!(t.context, t.run.id, step.id);
     await t.planning.recoverText(t.context);
-    expect(
-      (await t.db.textAttemptProjection.findFirstOrThrow({ where: { attemptId: step.id } }))
-        .reservedMinor,
-    ).toBe(0);
+    await t.planning.recoverText(t.context);
+    expect(await ledger()).toMatchObject({ reservedMinor: 0, netMinor: 17 });
+    expect(await work()).toBeNull();
+    const reads = vi.spyOn(t.artifacts, "readTextSpool");
+    await t.planning.recoverText(t.context);
+    expect(reads).not.toHaveBeenCalled();
     expect(provider.read.mock.calls.map(([id]) => id)).toEqual([googleId, googleId, googleId]);
     expect(provider.post).toHaveBeenCalledOnce();
   });
@@ -354,7 +347,6 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
     ).toMatchObject({ reservedMinor: 17, grossMinor: 0, netMinor: 0 });
     expect(provider.post).toHaveBeenCalledOnce();
   });
-
   it("polls past the first batch of pending canceled jobs without resubmitting", async () => {
     const t = await fixture.tenant("L2", 30, narrator, false);
     const jobIds = Array.from({ length: 5 }, (_, i) => `background-batch-${i}`);
@@ -383,7 +375,6 @@ describe.skipIf(!process.env.DATABASE_URL)("director background recovery", () =>
     expect(collector.post).not.toHaveBeenCalled();
     for (const provider of providers) expect(provider.post).toHaveBeenCalledOnce();
   });
-
   it("collects already-accepted work after cancellation without reopening the run", async () => {
     const t = await fixture.tenant("L2", 30, narrator, false);
     const provider = nativeFor(t);

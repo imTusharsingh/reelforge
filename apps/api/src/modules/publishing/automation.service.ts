@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   ConflictException,
   ForbiddenException,
@@ -7,7 +8,7 @@ import {
 } from "@nestjs/common";
 import {
   PublishingPackageSchema,
-  VideoRunPublishingPackageSchema,
+  type VideoRunPublishingPackageSchema,
   type PublishingPackage,
 } from "@reelforge/contracts";
 import type { PrismaClient } from "@reelforge/database";
@@ -92,17 +93,17 @@ export class PublishingAutomation {
   ): Promise<{ slot: AutoSlot; native: VerifiedNativeSlot }> {
     const packaged = await source.package(context, run);
     const slot = await this.slots.reserve(context, run, packaged, now);
-    const pinned = VideoRunPublishingPackageSchema.safeParse(slot.package);
     if (
-      !pinned.success ||
       slot.channelId !== run.channelId ||
       slot.scheduledPostId !== null ||
-      pinned.data.videoChecksumSha256 !== packaged.videoChecksumSha256
+      !isDeepStrictEqual(slot.package, packaged)
     )
-      throw new InvalidNativePublishingPackage("The approved video differs from its reserved slot");
+      throw new InvalidNativePublishingPackage(
+        "The approved package differs from its reserved slot",
+      );
     return {
       slot,
-      native: { revision: run.revision, pauseReason: run.pauseReason, package: pinned.data },
+      native: { revision: run.revision, pauseReason: run.pauseReason, package: packaged },
     };
   }
   private postInput(run: Run, slot: AutoSlot, packaged: PublishingPackage): unknown {

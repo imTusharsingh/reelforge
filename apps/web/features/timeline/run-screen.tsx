@@ -209,6 +209,7 @@ function RunOperatorControls({
   controls,
 }: Pick<RunContentProps, "detail" | "controls">): JSX.Element {
   const { action, busy } = controls;
+  const owner = useActiveWorkspace().role === "OWNER";
   const cancelable = !["PUBLISHED", "LEARNING", "FAILED", "CANCELED"].includes(detail.run.state);
   return (
     <div className="rf-actions">
@@ -223,6 +224,11 @@ function RunOperatorControls({
         </Button>
       )}
       <AbandonControls detail={detail} controls={controls} />
+      {owner && detail.run.pauseReason === "RENDER_RECONCILIATION_REQUIRED" && (
+        <Button disabled={busy} onClick={() => void action("resume")}>
+          Check original render
+        </Button>
+      )}
       {(detail.run.pauseReason === "OPERATOR_ABANDONED" ||
         detail.run.pauseReason === "EMERGENCY_STOP") && (
         <Button disabled={busy} onClick={() => void action("resume")}>

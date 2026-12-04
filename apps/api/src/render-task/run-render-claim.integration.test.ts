@@ -183,7 +183,7 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
     await attachFargateRender(t.store, t.context, original.scope, arn);
     await t.db.runRenderTask.update({
       where: { attemptId: original.scope.attemptId },
-      data: { reapAfter: new Date(0) },
+      data: { reapAfter: new Date(Date.now() - 1_000) },
     });
     const status = vi.fn<FargateRenderTransport["status"]>().mockResolvedValue("unknown");
     const transport = (): Pick<FargateRenderTransport, "stop" | "status" | "activeTasks"> => ({
@@ -265,6 +265,46 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
     });
   });
 
+  it("does not retire a late attached ARN from a stale empty active list", async () => {
+    const t = await tenant();
+    const { run, stageId } = await preparing(t);
+    const { scope } = await claimAssemblyRender(t.store, t.context, run, stageId, inputs);
+    await admitFargateRender(t.store, t.context, scope, aws);
+    await t.db.runRenderTask.update({
+      where: { attemptId: scope.attemptId },
+      data: { reapAfter: new Date(0) },
+    });
+    const status = vi.fn<FargateRenderTransport["status"]>().mockResolvedValue("stopped");
+    const activeTasks = vi
+      .fn<FargateRenderTransport["activeTasks"]>()
+      .mockImplementation(async () => {
+        // The simulated launch ACK knows its ARN even though discovery's result was empty.
+        await expect(attachFargateRender(t.store, t.context, scope, arn)).rejects.toMatchObject({
+          delay: 15_000,
+        });
+        return [];
+      });
+    const transport = (): Pick<FargateRenderTransport, "stop" | "status" | "activeTasks"> => ({
+      status,
+      stop: vi.fn(),
+      activeTasks,
+    });
+    await expect(reapRenderTasks(t.db, transport, t.context.workspaceId)).resolves.toEqual({
+      closed: 0,
+      pending: 1,
+    });
+    expect(
+      await t.db.runRenderTask.findUnique({ where: { attemptId: scope.attemptId } }),
+    ).toMatchObject({ taskArn: arn, reapedAt: null, reconciliationBlockedAt: null });
+    await t.db
+      .$executeRaw`UPDATE run_render_tasks SET next_reap_at = clock_timestamp() WHERE attempt_id = ${scope.attemptId}::uuid`;
+    await expect(reapRenderTasks(t.db, transport, t.context.workspaceId)).resolves.toEqual({
+      closed: 1,
+      pending: 0,
+    });
+    expect(status).toHaveBeenCalledExactlyOnceWith(aws.config, arn);
+  });
+
   it("finds an unacknowledged cancelled task only by its admitted attempt token", async () => {
     const t = await tenant();
     const { run, stageId } = await preparing(t);
@@ -281,7 +321,7 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
         () => ({
           activeTasks,
           stop,
-          status: vi.fn(),
+          status: vi.fn().mockResolvedValue("pending"),
         }),
         t.context.workspaceId,
       ),
