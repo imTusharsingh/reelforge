@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent, type JSX } from "react";
 import { Alert, Badge, Button, Field, Panel, StateMessage } from "./ui/primitives";
 import { ApiError, api } from "../lib/api";
 import { useStudioAccount } from "./studio-resources";
+import { useResource } from "./ui/use-resource";
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -201,6 +202,11 @@ function PasswordPanel(): JSX.Element {
 }
 
 export function AccountScreen(): JSX.Element {
+  // Password settings stay visible unless the API positively reports that this account has
+  // no password (Google-only). While loading, or against an API without the endpoint, the
+  // existing password-account behaviour is unchanged.
+  const { data: methods } = useResource(api.signInMethods);
+  const passwordSettings = methods?.password !== false;
   return (
     <section className="rf-account-page" aria-labelledby="account-heading">
       <p className="rf-eyebrow">Account</p>
@@ -208,11 +214,25 @@ export function AccountScreen(): JSX.Element {
       <p className="rf-lede">Manage your profile and keep your account secure.</p>
       <div className="rf-account-grid">
         <ProfilePanel />
-        <PasswordPanel />
-        <Panel>
-          <h2>Change email address</h2>
-          <AccountEmailForm mode="change" />
-        </Panel>
+        {methods?.google && (
+          <Panel>
+            <h2>Sign-in method</h2>
+            <p>
+              {methods.password
+                ? "Google or your password"
+                : "Sign in with Google to access this account."}
+            </p>
+          </Panel>
+        )}
+        {passwordSettings && (
+          <>
+            <PasswordPanel />
+            <Panel>
+              <h2>Change email address</h2>
+              <AccountEmailForm mode="change" />
+            </Panel>
+          </>
+        )}
       </div>
     </section>
   );

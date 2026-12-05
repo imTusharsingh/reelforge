@@ -57,3 +57,77 @@ Minu approved M01 at `519b3ab2bd6a81a516c66d21036051edb9c54894` (written COMMENT
 
 ## Reviewer decision
 - APPROVED by Minu (written COMMENT approval / review 5789945311) at `519b3ab2bd6a81a516c66d21036051edb9c54894`; merged by owner via PR #4 at `4944f5d74200c65cbcca99405cf680245946201a`.
+
+## Google sign-in feature handoff (2026-12-05)
+
+Feature branch `feat/google-signin`, based on `7e5bb06`. Implementation pending review. The API verifies GIS ID tokens and links subjects transactionally. The Studio button and One Tap enter the existing password-session and workspace onboarding flow. Password registration and `GET /auth/me` are unchanged from `main`. This assignment adds API runtime configuration, shared signup and suspension checks, and the additive `20261205060000_google_signin` migration. The historical M01 review above applies to the earlier work.
+
+Changed files across the feature branch and review fixes:
+
+- `./` — `.env.example`, `README.md`, `compose.yaml`, `pnpm-lock.yaml`
+- `apps/api/` — `package.json`
+- `apps/api/src/modules/admin/` — `admin.http.integration.test.ts`
+- `apps/api/src/modules/identity/` — `auth.guard.ts`, `csrf.middleware.ts`, `google-account.ts`, `google-verifier.test.ts`, `google-verifier.ts`, `google.http.integration.test.ts`, `identity.controller.ts`, `identity.http.integration.test.ts`, `identity.module.ts`, `identity.postgres.integration.test.ts`, `identity.service.test.ts`, `identity.service.ts`, `signin-deployment.test.ts`, `signin-policy.ts`
+- `apps/api/src/modules/release-gate/` — `release-gate.http.integration.test.ts`
+- `apps/api/src/modules/runs/` — `runs.controller.ts`, `runs.events.postgres.integration.test.ts`, `runs.events.test.ts`, `runs.events.ts`, `runs.fixture.ts`, `runs.transport.integration.test.ts`
+- `apps/web/components/` — `account-screen.tsx`, `auth-form.tsx`, `auth-mounted.test.ts`, `auth-session.ts`, `auth-workspace.tsx`, `google-sign-in.test.ts`, `google-sign-in.tsx`
+- `apps/web/features/account/verification/` — `fixtures.ts`
+- `apps/web/lib/` — `api.ts`, `csrf.ts`, `session-policy.ts`
+- `docs/` — `DECISION_LOG.md`, `GOOGLE_SIGN_IN.md`, `WORK_LOG.md`
+- `packages/contracts/src/` — `identity.ts`
+- `packages/database/prisma/migrations/20261205060000_google_signin/` — `migration.sql`
+- `packages/database/prisma/` — `schema.prisma`
+- `work-packages/M01-identity-and-workspace/` — `STATUS.md`
+
+The operator owns Google Cloud setup, a real-browser deployment smoke test, and the commit and review.
+
+### Scoped verification
+
+Implementation estimate 100%, pending review and a configured browser smoke. Checks used `PGTZ=UTC` and only the operator-designated `reelforge_google_test` database on port 55434.
+
+- `createdb -w -h 127.0.0.1 -p 55434 -U postgres reelforge_google_test` and `pnpm db:migrate:deploy` succeeded. The database was initially absent.
+- `MIGRATION_BASE_REF=origin/main-fixes pnpm db:check-migrations` passed with 71 ordered migrations.
+- `pnpm --filter @reelforge/database typecheck`, `pnpm --filter @reelforge/api typecheck`, and `pnpm --filter @reelforge/web typecheck` each exited 0.
+- `pnpm vitest run apps/api/src/modules/identity/google-verifier.test.ts apps/api/src/modules/identity/google.http.integration.test.ts apps/web/components/google-sign-in.test.ts` passed, 28 tests in three files. RSA keys and Google responses were local fixtures.
+- `pnpm exec oxfmt --write` and `pnpm exec oxfmt --check` on the changed TypeScript, TSX, JSON, YAML and Markdown paths succeeded. The check reported 20 matched files under the repository's ignore rules.
+- `pnpm exec oxlint --deny-warnings` on the changed TypeScript and TSX files reported four missing explicit return types, in the two effect cleanup callbacks and the test router and pathname mocks. All four annotations were added. Lint was run once as requested.
+
+
+### Round 1 review, 2026-12-05
+
+The owner authorized Google sign-in and its schema and configuration scope in project chat. See [ADR-030](../../docs/DECISION_LOG.md#adr-030--google-sign-in-alongside-first-party-passwords). Core review of the implementation and the existing migration remains pending.
+
+Round 1 verification used the designated PostgreSQL database and Redis DB 2 with `PGTZ=UTC`. Regression cases were written before their fixes. Checks ran once at the end, so there is no observed pre-fix test run. The deployment and ADR tests check the recorded settings and cross-references. The product owner's approval comes from project chat and requires human review.
+
+- `pnpm exec oxlint --deny-warnings` on the changed TypeScript and TSX paths exited 0.
+- `pnpm exec oxfmt --check` on the changed paths exited 0, with 37 matched files.
+- `pnpm --filter @reelforge/contracts typecheck`, `pnpm --filter @reelforge/web typecheck`, and `pnpm --filter @reelforge/api typecheck` each exited 0.
+- The following command exited 0, with 109 tests passing across 14 files in 7.43 seconds.
+
+```sh
+pnpm vitest run \
+  apps/api/src/modules/admin/admin.http.integration.test.ts \
+  apps/api/src/modules/identity/google-verifier.test.ts \
+  apps/api/src/modules/identity/google.http.integration.test.ts \
+  apps/api/src/modules/identity/identity.http.integration.test.ts \
+  apps/api/src/modules/identity/identity.postgres.integration.test.ts \
+  apps/api/src/modules/identity/identity.service.test.ts \
+  apps/api/src/modules/identity/signin-deployment.test.ts \
+  apps/api/src/modules/runs/runs.events.postgres.integration.test.ts \
+  apps/api/src/modules/runs/runs.events.test.ts \
+  apps/api/src/modules/runs/runs.transport.integration.test.ts \
+  apps/api/src/modules/workspace/workspace.membership-role.test.ts \
+  apps/web/components/auth-mounted.test.ts \
+  apps/web/components/google-sign-in.test.ts \
+  apps/api/src/modules/release-gate/release-gate.http.integration.test.ts
+```
+
+The existing additive migration suffices. Next review should include the operator's real-browser smoke through the deployed ingress.
+
+
+### Round 2 review, 2026-12-06
+
+Scope was narrowed to keep `main` behaviour. Changes: no workspace on password or Google signup (existing onboarding creates it, so there is no setup flag or wizard change); `/auth/me` keeps the v1 profile shape and `GET /auth/me/sign-in-methods` is a new authenticated route (admin and release-gate route inventories updated); event streams re-check session, suspension, membership in the stream's workspace and archival before each batch; sign-in and sign-out are announced to other tabs, which drop identity-scoped views and re-establish identity; a failed Google config request is distinguished from a disabled provider, with a retry guarded by the session generation; JWKS rotation joins an in-flight refresh before the cooldown; a credential-free logout is a side-effect-free success and cookie-authenticated logout keeps CSRF.
+
+Checks ran once on the touched files against a fresh disposable PostgreSQL (port 55440, database `reelforge_google_test`) and Redis DB 2 (port 56412), with `PGTZ=UTC`. The earlier 55434 instance was not reachable.
+

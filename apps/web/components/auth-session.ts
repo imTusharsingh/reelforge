@@ -9,9 +9,18 @@ type SessionState = {
   workspaces: Workspace[];
   selected: Workspace | null;
   booting: boolean;
+  google: { clientId: string | null; failed: boolean };
   sessionError: string;
   logoutError: string;
 };
+/** Tells other tabs (via a storage event) that the signed-in identity changed. */
+function announce(key: "reelforge.signIn" | "reelforge.signOut"): void {
+  try {
+    window.localStorage.setItem(key, crypto.randomUUID());
+  } catch {
+    /* Storage may be blocked; other tabs then notice on their next request. */
+  }
+}
 /** Per-mounted-boundary session controller. Generation fences discard stale workspace responses. */
 export class AuthSession {
   private state: SessionState = {
@@ -19,6 +28,7 @@ export class AuthSession {
     workspaces: [],
     selected: null,
     booting: true,
+    google: { clientId: null, failed: false },
     sessionError: "",
     logoutError: "",
   };
@@ -35,11 +45,34 @@ export class AuthSession {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
   }
-  private clear(): void {
-    this.generation++;
+  private clear(signedOut = false): void {
+    const expected = ++this.generation;
     window.localStorage.removeItem("reelforge.activeWorkspace");
-    this.update({ workspaces: [], selected: null, view: "auth", booting: false });
+    this.update({
+      workspaces: [],
+      selected: null,
+      view: "auth",
+      booting: false,
+      google: { clientId: null, failed: false },
+    });
+    // Only a signed-out visitor is offered Google sign-in; the form never waits for it.
+    if (signedOut) void this.loadGoogleConfig(expected);
   }
+  /** Publishes the config only if this signed-out view is still the current one. */
+  private async loadGoogleConfig(expected: number): Promise<void> {
+    let google: SessionState["google"];
+    try {
+      google = { clientId: (await api.googleConfig()).clientId, failed: false };
+    } catch {
+      google = { clientId: null, failed: true };
+    }
+    if (expected === this.generation && this.state.view === "auth") this.update({ google });
+  }
+  public readonly retryGoogleConfig = async (): Promise<void> => {
+    if (this.state.view !== "auth") return;
+    this.update({ google: { clientId: null, failed: false } });
+    await this.loadGoogleConfig(this.generation);
+  };
   private async refresh(expected: number): Promise<Workspace[] | null> {
     try {
       const items = await resolveCurrentRequest(
@@ -56,7 +89,7 @@ export class AuthSession {
       ) {
         const fresh =
           this.state.booting && !window.localStorage.getItem("reelforge.activeWorkspace");
-        this.clear();
+        this.clear(isAlreadyInvalidSession(error));
         this.update({
           sessionError:
             error instanceof ApiError && error.status === 403
@@ -92,7 +125,8 @@ export class AuthSession {
     }
   };
   public readonly authenticated = async (): Promise<void> => {
-    this.update({ sessionError: "" });
+    announce("reelforge.signIn");
+    this.update({ sessionError: "", google: { clientId: null, failed: false } });
     const expected = ++this.generation;
     try {
       const items = await this.refresh(expected);
@@ -120,9 +154,22 @@ export class AuthSession {
     this.generation++;
     this.update({ selected: null, view: "onboarding" });
   };
+  /**
+   * Another tab changed the signed-in account. Drop identity-scoped views immediately and
+   * re-establish the current identity (its workspaces) before Studio is enabled again.
+   */
+  public readonly identityChanged = async (): Promise<void> => {
+    if (this.state.view === "auth") return this.retry();
+    this.generation++;
+    this.update({ selected: null, workspaces: [], booting: true });
+    await this.load();
+  };
+  public readonly signedOutElsewhere = (): void => {
+    if (this.state.view !== "auth") this.clear(true);
+  };
   public readonly retry = async (): Promise<void> => {
-    const expected = this.generation;
-    this.update({ sessionError: "", booting: true });
+    const expected = ++this.generation;
+    this.update({ sessionError: "", google: { clientId: null, failed: false }, booting: true });
     try {
       const items = await this.refresh(expected);
       if (items && expected === this.generation) {
@@ -143,10 +190,13 @@ export class AuthSession {
     this.update({ logoutError: "" });
     try {
       await api.logout();
-      this.clear();
+      announce("reelforge.signOut");
+      this.clear(true);
     } catch (error) {
-      if (isAlreadyInvalidSession(error)) this.clear();
-      else this.update({ logoutError: sessionFailureMessage(error) });
+      if (isAlreadyInvalidSession(error)) {
+        announce("reelforge.signOut");
+        this.clear(true);
+      } else this.update({ logoutError: sessionFailureMessage(error) });
     }
   };
 }

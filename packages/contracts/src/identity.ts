@@ -14,6 +14,12 @@ export const AuthMeResponseSchema = z
   .strict();
 export type AuthMeResponse = z.infer<typeof AuthMeResponseSchema>;
 
+/** Separate from `AuthMeResponse` so the published v1 profile contract stays unchanged. */
+export const AuthSignInMethodsResponseSchema = z
+  .object({ password: z.boolean(), google: z.boolean() })
+  .strict();
+export type AuthSignInMethodsResponse = z.infer<typeof AuthSignInMethodsResponseSchema>;
+
 export const UpdateAuthMeRequestSchema = z
   .object({
     displayName: z
