@@ -53,6 +53,7 @@ const attackerChannelId = randomUUID();
 /** Routes intentionally outside a workspace scope, including account-level identity flows. */
 const REVIEWED_UNSCOPED_ROUTES: readonly string[] = [
   "GET /auth/csrf",
+  "GET /auth/google/config",
   "GET /auth/me",
   "GET /health",
   "GET /ops/metrics",
@@ -73,6 +74,7 @@ const REVIEWED_UNSCOPED_ROUTES: readonly string[] = [
   "GET /workspaces",
   "PATCH /auth/me",
   "POST /auth/email-change/confirm",
+  "POST /auth/google",
   "POST /auth/login",
   "POST /auth/logout",
   "POST /auth/me/email-change",

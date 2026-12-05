@@ -494,6 +494,8 @@ const PUBLIC_ROUTES: string[] = [
   "AccountEmailController.requestReset",
   "HealthController.getHealth",
   "IdentityController.csrf",
+  "IdentityController.google",
+  "IdentityController.googleConfig",
   "IdentityController.login",
   "IdentityController.register",
   "OpsMetricsController.metrics",
