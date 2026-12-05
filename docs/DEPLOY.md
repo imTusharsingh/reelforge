@@ -1,6 +1,6 @@
 # Deploying to node404
 
-node404 is the Oracle Cloud arm64 VM behind https://130-210-25-53.sslip.io. The full server runbook (bastion, Oracle console, troubleshooting) lives outside the repo.
+node404 is the Oracle Cloud arm64 VM behind https://130-210-25-53.sslip.io. The site is public (no Caddy basic auth since 6 Dec 2026); Caddy only terminates TLS and proxies to web. The Caddyfile lives on the VM at `/opt/reelforge-deploy/Caddyfile`, not in this repo. The full server runbook (bastion, Oracle console, troubleshooting) lives outside the repo.
 
 ## How it deploys
 
@@ -12,7 +12,7 @@ node404 is the Oracle Cloud arm64 VM behind https://130-210-25-53.sslip.io. The 
    - Copies the env file to `backups/env/` (dated, newest 30 kept).
    - Pulls the image, then `pg_dump`s the database to `backups/db/` (dated, newest 7 kept).
    - Runs migrations once: `docker compose run --rm migrate`.
-   - `docker compose up -d --wait` with the new image, then smoke checks: api `/api/v1/health`, web `/` (2xx/3xx), the web proxy to the API, and Caddy over HTTPS on the VM (401 without the site login, or 200 if `.smoke-netrc` exists).
+   - `docker compose up -d --wait` with the new image, then smoke checks: api `/api/v1/health`, web `/` (2xx/3xx), the web proxy to the API, and Caddy over HTTPS on the VM (`/` 2xx/3xx and `/api/v1/health` 200; the site is public, no login).
    - On any failure after the pull it restores the previous release (image and compose file) and the job fails.
 5. The deployed SHA is recorded in `/opt/reelforge-deploy/state/current-sha` (previous one in `previous-sha`).
 
