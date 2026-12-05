@@ -1,0 +1,131 @@
+name: Deploy node404
+
+# Continuous deployment of main to the node404 VM (Oracle Cloud, arm64).
+# Runs after CI passes on a push to main, or by hand (workflow_dispatch) with a commit to
+# redeploy or roll back to. Never runs for pull requests. See docs/DEPLOY.md.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA on main to deploy (empty = current main)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/imtusharsingh/reelforge-app
+
+jobs:
+  build:
+    name: Build arm64 image
+    if: >-
+      github.repository == 'imTusharsingh/reelforge' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - name: Resolve commit
+        id: sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          sha="${RUN_SHA:-${INPUT_SHA:-$GITHUB_SHA}}"
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::sha must be a full 40-character commit SHA"
+            exit 1
+          fi
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq .status)
+          if [ "$status" != "ahead" ] && [ "$status" != "identical" ]; then
+            echo "::error::$sha is not on main (compare status: $status)"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.sha.outputs.sha }}
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Check for an existing image
+        id: existing
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$SHA" >/dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE:$SHA already exists; skipping the build"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.existing.outputs.found != 'true'
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.existing.outputs.found != 'true'
+        with:
+          context: .
+          file: deploy/node404/Dockerfile
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          build-args: REELFORGE_GIT_SHA=${{ steps.sha.outputs.sha }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.sha.outputs.sha }}
+            ${{ github.event_name == 'workflow_run' && format('{0}:main', env.IMAGE) || '' }}
+          cache-from: type=gha,scope=node404-arm64
+          cache-to: type=gha,scope=node404-arm64,mode=max
+
+  deploy:
+    name: Deploy to node404
+    needs: build
+    if: >-
+      github.repository == 'imTusharsingh/reelforge' &&
+      github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, node404]
+    timeout-minutes: 45
+    environment:
+      name: production
+      url: https://130-210-25-53.sslip.io
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          persist-credentials: false
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+      - name: Deploy
+        env:
+          SHA: ${{ needs.build.outputs.sha }}
+        run: deploy/node404/deploy.sh "$SHA"
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io

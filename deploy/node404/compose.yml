@@ -1,0 +1,98 @@
+# node404 production stack. deploy.sh copies this file to /opt/reelforge-deploy/compose.yml.
+# Images come from GHCR; nothing is built on the VM. Secrets stay in /opt/reelforge-deploy/.env.
+# REELFORGE_IMAGE_TAG is the git SHA being deployed. Without it, the locally tagged "current" image is used.
+name: reelforge
+x-app: &app
+  image: ghcr.io/imtusharsingh/reelforge-app:${REELFORGE_IMAGE_TAG:-current}
+  pull_policy: missing
+  restart: unless-stopped
+  env_file: .env
+  volumes:
+    - assets:/var/lib/reelforge/assets
+  logging: { driver: local, options: { max-size: 20m, max-file: "5" } }
+services:
+  postgres:
+    image: postgres:18.6-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "timezone=UTC", "-c", "log_timezone=UTC"]
+    environment:
+      POSTGRES_USER: reelforge
+      POSTGRES_DB: reelforge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      TZ: UTC
+    volumes: [pgdata:/var/lib/postgresql]
+    healthcheck:
+      {
+        test: ["CMD-SHELL", "pg_isready -U reelforge -d reelforge"],
+        interval: 10s,
+        timeout: 5s,
+        retries: 10,
+      }
+    logging: { driver: local }
+  redis:
+    image: redis:8.2.3-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 10s, timeout: 5s, retries: 10 }
+    logging: { driver: local }
+  # One-shot. deploy.sh runs it with `docker compose run --rm migrate` after a database backup.
+  migrate:
+    <<: *app
+    profiles: ["migrate"]
+    restart: "no"
+    command: ["pnpm", "db:migrate:deploy"]
+    depends_on: { postgres: { condition: service_healthy } }
+  api:
+    <<: *app
+    command: ["pnpm", "--filter", "@reelforge/api", "start"]
+    ports: ["127.0.0.1:3001:3001"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/api/v1/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+  worker:
+    <<: *app
+    command: ["pnpm", "--filter", "@reelforge/worker", "start"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+  web:
+    <<: *app
+    command: ["pnpm", "--filter", "@reelforge/web", "start", "-p", "3000"]
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: { api: { condition: service_healthy } }
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on: { web: { condition: service_healthy } }
+    logging: { driver: local, options: { max-size: 20m, max-file: "5" } }
+volumes: { pgdata: {}, redisdata: {}, assets: {}, caddydata: {}, caddyconfig: {} }
