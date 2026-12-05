@@ -13,12 +13,17 @@ import {
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { ChangePasswordRequestSchema, UpdateAuthMeRequestSchema } from "@reelforge/contracts";
-import { AuthGuard, type AuthenticatedRequest } from "./auth.guard.js";
+import { AuthGuard, requestToken, type AuthenticatedRequest } from "./auth.guard.js";
 import { IdentityService } from "./identity.service.js";
 import { z } from "zod";
 import { GoogleVerifier } from "./google-verifier.js";
-import { googleClientId, requireGoogleClientId } from "./signin-policy.js";
-import { createCsrfToken, CSRF_COOKIE, validateDoubleSubmit } from "./csrf.middleware.js";
+
+import {
+  createCsrfToken,
+  CSRF_COOKIE,
+  validateCsrf,
+  validateDoubleSubmit,
+} from "./csrf.middleware.js";
 
 type Credentials = { email: string; password: string; displayName?: string };
 function parseCredentials(body: unknown): Credentials {
@@ -79,7 +84,7 @@ export class IdentityController {
   @Get("google/config")
   @Header("Cache-Control", "no-store")
   public googleConfig(): { clientId: string | null } {
-    return { clientId: googleClientId() };
+    return { clientId: this.identity.policy.clientId };
   }
 
   @Get("csrf")
@@ -89,7 +94,7 @@ export class IdentityController {
     setCsrfCookie(response, token);
     // GIS's JavaScript callback supplies only the credential. Seed the cookie
     // for the callback's same-origin double submit alongside the app token.
-    if (googleClientId()) setCsrfCookie(response, createCsrfToken(), "g_csrf_token");
+    if (this.identity.policy.clientId) setCsrfCookie(response, createCsrfToken(), "g_csrf_token");
     return { token };
   }
 
@@ -121,7 +126,8 @@ export class IdentityController {
     @Body() body: unknown,
     @Res({ passthrough: true }) response: Response,
   ): Promise<{ userId: string }> {
-    const clientId = requireGoogleClientId();
+    const clientId = this.identity.policy.requireGoogleClientId();
+    validateCsrf(request);
     const input = parseStrict(googleRequest, body);
     validateDoubleSubmit(request, "g_csrf_token", input.g_csrf_token);
     await this.identity.admitLogin(request.ip ?? "unknown");
@@ -135,17 +141,22 @@ export class IdentityController {
   }
 
   @Post("logout")
-  @UseGuards(AuthGuard)
   public async logout(
-    @Req() request: AuthenticatedRequest,
+    @Req() request: Request & Partial<Pick<AuthenticatedRequest, "principal">>,
     @Res({ passthrough: true }) response: Response,
   ): Promise<{ ok: true }> {
-    await this.identity.revoke(request.principal);
+    const principal = await this.identity.revokeToken(requestToken(request));
+    if (principal) request.principal = principal;
     response.clearCookie("reelforge_session", {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "strict",
       path: "/",
+    });
+    response.clearCookie("g_csrf_token", {
+      path: "/",
+      sameSite: "strict",
+      secure: process.env.NODE_ENV === "production",
     });
     response.clearCookie(CSRF_COOKIE, {
       httpOnly: false,
@@ -158,9 +169,7 @@ export class IdentityController {
 
   @Get("me")
   @UseGuards(AuthGuard)
-  public async me(
-    @Req() request: AuthenticatedRequest,
-  ): Promise<{ userId: string; email: string; displayName: string | null }> {
+  public async me(@Req() request: AuthenticatedRequest): ReturnType<IdentityService["me"]> {
     return this.identity.me(request.principal.userId);
   }
 
@@ -169,7 +178,7 @@ export class IdentityController {
   public async updateMe(
     @Req() request: AuthenticatedRequest,
     @Body() body: unknown,
-  ): Promise<{ userId: string; email: string; displayName: string | null }> {
+  ): ReturnType<IdentityService["me"]> {
     const input = parseStrict(UpdateAuthMeRequestSchema, body);
     return this.identity.updateProfile(request.principal.userId, input.displayName);
   }

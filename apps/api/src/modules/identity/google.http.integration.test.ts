@@ -4,9 +4,12 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { createDatabaseClient } from "@reelforge/database";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { IdentityModule } from "./identity.module.js";
 import { csrfMiddleware } from "./csrf.middleware.js";
+import { GoogleVerifier } from "./google-verifier.js";
+import { ACCOUNT_EMAIL, type AccountEmailPort } from "./account-email.port.js";
+import { AccountEmailService } from "./account-email.service.js";
 import { hashSessionToken } from "./auth.crypto.js";
 import { WorkspaceModule } from "../workspace/workspace.module.js";
 
@@ -19,8 +22,12 @@ const keys = await generateKeyPair("RS256");
 const jwk = { ...(await exportJWK(keys.publicKey)), kid: "test" };
 const fetchKeys = vi.fn(async (): Promise<Response> => Response.json({ keys: [jwk] }));
 const address = (name: string): string => `${prefix}-${name}@example.test`;
-function credential(sub: string, email: string): Promise<string> {
-  return new SignJWT({ sub, email, email_verified: true })
+function credential(
+  sub: string,
+  email: string,
+  hd: string | null = "example.test",
+): Promise<string> {
+  return new SignJWT({ sub, email, email_verified: true, ...(hd === null ? {} : { hd }) })
     .setProtectedHeader({ kid: "test", alg: "RS256" })
     .setAudience(clientId)
     .setIssuer("https://accounts.google.com")
@@ -38,7 +45,7 @@ function sessionCookies(response: request.Response): string[] {
 
 describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () => {
   const db = createDatabaseClient(databaseUrl ?? "postgresql://unused");
-  const sourceIp = `fd00::${prefix.slice(0, 4)}:${prefix.slice(4, 8)}`;
+  let sourceIp = `fd00::${prefix.slice(0, 4)}:${prefix.slice(4, 8)}`;
   // Force at least two transactions past the initial lookup before the first
   // insert. One must roll back its unique violation and resolve the winner.
   const arrivals = Promise.withResolvers<void>();
@@ -57,7 +64,8 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
     },
   });
   let app: NestExpressApplication;
-  let workspaceId: string | undefined;
+  const send = vi.fn<AccountEmailPort["send"]>().mockResolvedValue(undefined);
+  const verify = vi.spyOn(GoogleVerifier.prototype, "verify");
   const api = (): ReturnType<typeof request> => request(app.getHttpServer());
   function post(path: string, cookies = "reelforge_csrf=app; g_csrf_token=gis"): request.Test {
     return api()
@@ -69,26 +77,35 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
   }
   const google = (token: string): request.Test =>
     post("auth/google").send({ credential: token, g_csrf_token: "gis" });
-  beforeAll(async () => {
+  async function boot(): Promise<void> {
+    await app?.close();
     vi.stubGlobal("fetch", fetchKeys);
     vi.stubEnv("WEB_APP_ORIGIN", origin);
     const module = await Test.createTestingModule({ imports: [IdentityModule, WorkspaceModule] })
       .overrideProvider("DATABASE")
       .useValue(racingDb)
+      .overrideProvider(ACCOUNT_EMAIL)
+      .useValue({ send })
       .compile();
     app = module.createNestApplication<NestExpressApplication>();
     app.setGlobalPrefix("api/v1");
     app.set("trust proxy", "loopback");
     app.use(csrfMiddleware);
     await app.init();
-  });
-  beforeEach(() => {
+  }
+  beforeEach(async () => {
+    verify.mockClear();
+    fetchKeys.mockClear();
+    sourceIp = "fd00::" + randomUUID().slice(0, 4) + ":" + randomUUID().slice(0, 4);
     vi.stubEnv("GOOGLE_OAUTH_WEB_CLIENT_ID", clientId);
     vi.stubEnv("AUTH_SIGNUP_ENABLED", "true");
+    await boot();
   });
   afterAll(async () => {
     await app?.close();
-    if (workspaceId) await db.workspace.delete({ where: { id: workspaceId } });
+    await db.workspace.deleteMany({
+      where: { defaultForUsers: { some: { email: { startsWith: prefix } } } },
+    });
     const users = await db.user.findMany({
       where: { email: { startsWith: prefix } },
       select: { id: true },
@@ -96,17 +113,20 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
     await db.authEvent.deleteMany({ where: { userId: { in: users.map((user) => user.id) } } });
     await db.user.deleteMany({ where: { email: { startsWith: prefix } } });
     await db.$disconnect();
+    verify.mockRestore();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
   it("disables verification and public configuration without any Google request", async () => {
     vi.stubEnv("GOOGLE_OAUTH_WEB_CLIENT_ID", "");
+    await boot();
     await api().get("/api/v1/auth/google/config").expect(200, { clientId: null });
     await api()
       .post("/api/v1/auth/google")
       .send({})
       .expect(503)
       .expect(({ body }) => expect(body.code).toBe("GOOGLE_SIGNIN_DISABLED"));
+    expect(verify).not.toHaveBeenCalled();
     expect(fetchKeys).not.toHaveBeenCalled();
   });
   it("requires both double submits and the configured browser origin before verification", async () => {
@@ -125,6 +145,7 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
       .expect(403)
       .expect(({ body }) => expect(body.code).toBe("CSRF_ORIGIN_INVALID"));
     await google("unused").set("X-CSRF-Token", "wrong").expect(403);
+    expect(verify).not.toHaveBeenCalled();
     expect(fetchKeys).not.toHaveBeenCalled();
   });
   it("shares the source limit with password login before fetching keys", async () => {
@@ -141,6 +162,7 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
         .set("X-Forwarded-For", ip)
         .send({ email: address("limit"), password })
         .expect(429);
+      expect(verify).not.toHaveBeenCalled();
       expect(fetchKeys).not.toHaveBeenCalled();
     } finally {
       await db.$executeRaw`DELETE FROM "AccountEmailLimit" WHERE "key" = ${key}`;
@@ -149,11 +171,46 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
   it("links a verified normalized email, preserves password access and session cookie policy", async () => {
     const email = address("link");
     const account = await post("auth/register").send({ email, password }).expect(201);
+    const assertion = await credential(prefix + "link", email);
+    const originalSession = sessionCookies(account)[0]!.split(";")[0]!;
+    await google(assertion)
+      .expect(403)
+      .expect(({ body }) => expect(body.code).toBe("LOCAL_EMAIL_UNVERIFIED"));
+    const original = await db.user.findUniqueOrThrow({
+      where: { email },
+      include: { googleIdentity: true },
+    });
+    expect(original.emailVerifiedAt).toBeNull();
+    expect(original.googleIdentity).toBeNull();
+    await post("auth/password-reset").send({ email }).expect(202);
+    await app.get(AccountEmailService).processResetDelivery();
+    await vi.waitFor(() => expect(send).toHaveBeenCalled());
+    const code = send.mock.calls.find(([item]) => item.to === email)![0].code;
+    const recovered = "recovered-password-123";
+    await post("auth/password-reset/confirm").send({ code, password: recovered }).expect(204);
+    await api().get("/api/v1/auth/me").set("Cookie", originalSession).expect(401);
+    await post("auth/login").send({ email, password }).expect(401);
+    expect(await db.emailChallenge.count({ where: { userId: original.id } })).toBe(0);
     vi.stubEnv("AUTH_SIGNUP_ENABLED", "false");
+    await boot();
+    const passwordLogin = await post("auth/login").send({ email, password: recovered }).expect(201);
+    const passwordSession = sessionCookies(passwordLogin)[0]!.split(";")[0]!;
+    await post("auth/me/email-change", passwordSession + "; reelforge_csrf=app")
+      .send({ email: address("new-mailbox"), password: recovered })
+      .expect(202);
+    const where = { userId: original.id };
+    const challenge = await db.emailChallenge.findFirstOrThrow({ where });
+    const passwordCredential = await db.passwordCredential.findUniqueOrThrow({ where });
     const googleLogin = await google(await credential(prefix + "link", email.toUpperCase())).expect(
       201,
     );
-    const passwordLogin = await post("auth/login").send({ email, password }).expect(201);
+    await api()
+      .get("/api/v1/auth/me")
+      .set("Cookie", passwordSession)
+      .expect(200)
+      .expect(({ body }) => expect(body.signInMethods).toEqual({ password: true, google: true }));
+    expect(await db.emailChallenge.findFirstOrThrow({ where })).toEqual(challenge);
+    expect(await db.passwordCredential.findUniqueOrThrow({ where })).toEqual(passwordCredential);
     expect(googleLogin.body).toEqual(account.body);
     const flags = (response: request.Response): string[] =>
       sessionCookies(response).map((v) => v.replace(/=[^;]*/, "=value"));
@@ -170,11 +227,56 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
     await google(await credential(prefix + "another", email)).expect(409);
     await db.user.update({ where: { email }, data: { suspendedAt: new Date() } });
     await google(await credential(prefix + "link", email)).expect(401);
-    await post("auth/login").send({ email, password }).expect(401);
+    await post("auth/login").send({ email, password: recovered }).expect(401);
     await api().get("/api/v1/auth/me").set("Cookie", session).expect(401);
+    await post("auth/logout", session + "; reelforge_csrf=other").expect(403);
+    const logout = await post("auth/logout", session + "; reelforge_csrf=app").expect(201);
+    expect(sessionCookies(logout)).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^reelforge_session=;/),
+        expect.stringMatching(/^reelforge_csrf=;/),
+      ]),
+    );
+    await post("auth/logout", session + "; reelforge_csrf=app").expect(201);
+    await db.user.update({ where: { email }, data: { suspendedAt: null } });
+    await api().get("/api/v1/auth/me").set("Cookie", session).expect(401);
+  });
+  it.each([null, "", "other.example", "example.test.attacker.invalid"])(
+    "refuses new and locally verified third-party addresses for hd=%s",
+    async (hd) => {
+      const email = address(randomUUID());
+      const token = await credential(randomUUID(), email, hd);
+      await google(token)
+        .expect(403)
+        .expect(({ body }) => expect(body.code).toBe("GOOGLE_EMAIL_NOT_AUTHORITATIVE"));
+      expect(await db.user.count({ where: { email } })).toBe(0);
+      await db.user.create({ data: { email, emailVerifiedAt: new Date() } });
+      await google(token)
+        .expect(403)
+        .expect(({ body }) => expect(body.code).toBe("GOOGLE_EMAIL_NOT_AUTHORITATIVE"));
+    },
+  );
+  it.each(["gmail.com", "googlemail.com"])(
+    "accepts %s without hosted-domain metadata",
+    async (domain) => {
+      const email = prefix + "@" + domain;
+      await google(await credential(randomUUID(), email, null)).expect(201);
+      expect(
+        (await db.user.findUniqueOrThrow({ where: { email } })).emailVerifiedAt,
+      ).toBeInstanceOf(Date);
+    },
+  );
+  it("reads sign-in configuration at startup and keeps password CSRF independent of later env changes", async () => {
+    vi.stubEnv("AUTH_SIGNUP_ENABLED", "invalid");
+    await api().get("/api/v1/auth/csrf").expect(200);
+    await expect(boot()).rejects.toThrow("AUTH_SIGNUP_ENABLED");
+    vi.stubEnv("AUTH_SIGNUP_ENABLED", "true");
+    vi.stubEnv("GOOGLE_OAUTH_WEB_CLIENT_ID", "not-a-web-client-id");
+    await expect(boot()).rejects.toThrow("GOOGLE_OAUTH_WEB_CLIENT_ID");
   });
   it("rejects unknown emails when signup is closed", async () => {
     vi.stubEnv("AUTH_SIGNUP_ENABLED", "false");
+    await boot();
     const email = address("closed");
     await google(await credential(prefix + "closed", email))
       .expect(403)
@@ -199,24 +301,36 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
     const cookies = sessionCookies(first!)
       .map((c) => c.split(";")[0]!)
       .join("; ");
-    await api().get("/api/v1/workspaces").set("Cookie", cookies).expect(200, []);
-    const csrf = /reelforge_csrf=([^;]+)/.exec(cookies)![1]!;
-    const workspace = await post("workspaces", cookies)
-      .set("X-CSRF-Token", csrf)
-      .send({ name: "Studio" })
-      .expect(201);
-    workspaceId = workspace.body.id;
+    const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(user.defaultWorkspaceId).toBeTruthy();
+    expect(await db.workspaceMembership.count({ where: { userId } })).toBe(1);
+    expect(
+      await db.workspaceFoundationDefaults.count({
+        where: { workspaceId: user.defaultWorkspaceId! },
+      }),
+    ).toBe(1);
     await api()
       .get("/api/v1/workspaces")
       .set("Cookie", cookies)
       .expect(200)
       .expect(({ body }) =>
-        expect(body).toEqual([expect.objectContaining({ id: workspaceId, role: "OWNER" })]),
+        expect(body).toEqual([
+          expect.objectContaining({
+            id: user.defaultWorkspaceId,
+            role: "OWNER",
+            needsChannelSetup: true,
+          }),
+        ]),
       );
+    await api()
+      .get("/api/v1/auth/me")
+      .set("Cookie", cookies)
+      .expect(200)
+      .expect(({ body }) => expect(body.signInMethods).toEqual({ password: false, google: true }));
     const otherEmail = address("unrelated");
     const other = await post("auth/register").send({ email: otherEmail, password }).expect(201);
     expect(other.body.userId).not.toBe(userId);
-    const changed = await google(await credential(sub, otherEmail)).expect(201);
+    const changed = await google(await credential(sub, otherEmail, null)).expect(201);
     expect(changed.body.userId).toBe(userId);
     expect((await db.user.findUniqueOrThrow({ where: { id: userId } })).email).toBe(email);
   });

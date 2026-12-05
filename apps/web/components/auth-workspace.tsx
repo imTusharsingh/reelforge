@@ -63,7 +63,13 @@ export function AuthWorkspace({ children }: { children: ReactNode }): JSX.Elemen
       />
     );
   if (state.view === "onboarding" || !state.selected)
-    return <WorkspaceSetup workspaces={state.workspaces} onSelected={session.choose} />;
+    return (
+      <WorkspaceSetup
+        workspaces={state.workspaces}
+        onboardingWorkspace={state.selected?.needsChannelSetup ? state.selected : undefined}
+        onSelected={session.choose}
+      />
+    );
   return (
     <Studio
       workspace={state.selected}

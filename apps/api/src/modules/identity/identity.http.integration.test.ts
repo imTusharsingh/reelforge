@@ -100,7 +100,12 @@ describe.skipIf(databaseUrl === undefined)("C5 authenticated account HTTP routes
       .get("/api/v1/auth/me")
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    expect(Object.keys(result.body).sort()).toEqual(["displayName", "email", "userId"]);
+    expect(Object.keys(result.body).sort()).toEqual([
+      "displayName",
+      "email",
+      "signInMethods",
+      "userId",
+    ]);
     for (const body of [
       { displayName: "   " },
       { displayName: "Name", email: "changed@example.com" },

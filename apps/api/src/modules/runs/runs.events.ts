@@ -100,7 +100,26 @@ export class RunsEvents {
       ?.publish(`runs:${event.workspaceId}:${event.runId}`, JSON.stringify(this.contract(event)))
       .catch(() => undefined);
   }
-  public stream(context: Context, runId: string, after: number): Observable<MessageEvent> {
+  private async active(context: Context & { sessionId: string }): Promise<boolean> {
+    if (!context.sessionId) return false;
+    const session = await this.store.db.session.findFirst({
+      where: {
+        id: context.sessionId,
+        userId: context.userId,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+        user: { suspendedAt: null },
+      },
+      select: { id: true },
+    });
+    return !!session;
+  }
+
+  public stream(
+    context: Context & { sessionId: string },
+    runId: string,
+    after: number,
+  ): Observable<MessageEvent> {
     return new Observable((subscriber) => {
       let pending = false;
       let cursor = after,
@@ -117,7 +136,10 @@ export class RunsEvents {
           let batch: Event[];
           do {
             pending = false;
+            if (!(await this.active(context))) return subscriber.complete();
             batch = await this.store.events(context, runId, cursor);
+            // A suspension or logout may commit while the batch is being read.
+            if (batch.length && !(await this.active(context))) return subscriber.complete();
             for (const event of batch) {
               if (closed) return;
               subscriber.next({

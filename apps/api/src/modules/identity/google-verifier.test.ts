@@ -13,6 +13,7 @@ function sign(
   overrides: Record<string, unknown> = {},
   kid = "first",
   key = first.privateKey,
+  alg = "RS256",
 ): Promise<string> {
   return new SignJWT({
     aud: clientId,
@@ -24,7 +25,7 @@ function sign(
     email_verified: true,
     ...overrides,
   })
-    .setProtectedHeader({ alg: "RS256", kid })
+    .setProtectedHeader({ alg, kid })
     .sign(key);
 }
 const reply = (key = firstKey): Response =>
@@ -70,13 +71,60 @@ describe("Google ID tokens", () => {
     });
   });
   it("rejects an unknown kid, a mismatched signature and a different algorithm", async () => {
-    for (const token of [
-      await sign({}, "unknown"),
-      await sign({}, "first", second.privateKey),
-      await new SignJWT({}).setProtectedHeader({ alg: "HS256" }).sign(new Uint8Array(32)),
-    ])
+    for (const token of [await sign({}, "unknown"), await sign({}, "first", second.privateKey)])
       await expect(verifier.verify(token, clientId)).rejects.toMatchObject({ status: 401 });
     expect(fetchKeys).toHaveBeenCalledTimes(1);
+  });
+  it("pins RS256 even for an otherwise valid RS384 Google assertion", async () => {
+    const pair = await generateKeyPair("RS384");
+    const jwk = { ...(await exportJWK(pair.publicKey)), kid: "alternate", alg: "RS384" };
+    fetchKeys.mockImplementation(async () => Response.json({ keys: [jwk] }));
+    const token = await sign({}, jwk.kid, pair.privateKey, jwk.alg);
+    await expect(verifier.verify(token, clientId)).rejects.toMatchObject({ status: 401 });
+  });
+  it("returns the signed hosted domain for account resolution", async () => {
+    expect(await verifier.verify(await sign({ hd: "Example.org" }), clientId)).toMatchObject({
+      hd: "example.org",
+    });
+  });
+  it.each([
+    ["max-age=60", "invalid"],
+    ["max-age=" + "9".repeat(400), "0"],
+    ["max-age=10oops", "0"],
+    ["max-age=120", "-30"],
+  ])("revalidates malformed cache metadata %s / %s", async (control, age) => {
+    fetchKeys.mockImplementation(async () =>
+      Response.json({ keys: [firstKey] }, { headers: { "cache-control": control, age } }),
+    );
+    const token = await sign();
+    await verifier.verify(token, clientId);
+    await verifier.verify(token, clientId);
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
+  });
+  it("caps a valid long cache lifetime at one day", async () => {
+    fetchKeys.mockImplementation(async () =>
+      Response.json({ keys: [firstKey] }, { headers: { "Cache-Control": "max-age=604800" } }),
+    );
+    await verifier.verify(await sign(), clientId);
+    const later = now + 86401;
+    vi.setSystemTime(later * 1000);
+    await verifier.verify(await sign({ iat: later, exp: later + 3600 }), clientId);
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
+  });
+  it.each(["expired", "cold"])("backs off after %s JWKS failure and recovers", async (mode) => {
+    const token = await sign();
+    if (mode === "expired") await verifier.verify(token, clientId);
+    vi.setSystemTime((now + 30) * 1000);
+    fetchKeys.mockClear();
+    if (mode === "cold")
+      fetchKeys.mockRejectedValueOnce(new DOMException("Timed out", "TimeoutError"));
+    else fetchKeys.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(verifier.verify(token, clientId)).rejects.toMatchObject({ status: 401 });
+    await expect(verifier.verify(token, clientId)).rejects.toMatchObject({ status: 401 });
+    expect(fetchKeys).toHaveBeenCalledOnce();
+    vi.setSystemTime((now + 36) * 1000);
+    await verifier.verify(token, clientId);
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
   });
   it("shares concurrent key fetches, honors remaining max-age, and refreshes after rotation", async () => {
     const token = await sign({ iss: "https://accounts.google.com" });

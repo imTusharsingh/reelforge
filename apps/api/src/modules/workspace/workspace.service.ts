@@ -1,5 +1,5 @@
 import { ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
-import { seedWorkspaceFoundations } from "@reelforge/database";
+import { type Prisma, seedWorkspaceFoundations } from "@reelforge/database";
 import type { Database, WorkspaceContext } from "../identity/identity.types.js";
 import { WorkspaceRepository } from "./workspace.repository.js";
 
@@ -8,7 +8,22 @@ type WorkspaceListItem = Readonly<{
   name: string;
   archivedAt: Date | null;
   role: WorkspaceContext["role"];
+  needsChannelSetup?: true;
 }>;
+
+export async function createOwnedWorkspace(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  name: string,
+): Promise<{ id: string; name: string }> {
+  const workspace = await tx.workspace.create({
+    data: { name: name.trim(), memberships: { create: { userId, role: "OWNER" } } },
+    select: { id: true, name: true },
+  });
+  await seedWorkspaceFoundations(tx, workspace.id);
+  await tx.user.update({ where: { id: userId }, data: { defaultWorkspaceId: workspace.id } });
+  return workspace;
+}
 
 @Injectable()
 export class WorkspaceService {
@@ -56,15 +71,7 @@ export class WorkspaceService {
   }
 
   public async create(userId: string, name: string): Promise<{ id: string; name: string }> {
-    return this.db.$transaction(async (tx) => {
-      const workspace = await tx.workspace.create({
-        data: { name: name.trim(), memberships: { create: { userId, role: "OWNER" } } },
-        select: { id: true, name: true },
-      });
-      await seedWorkspaceFoundations(tx, workspace.id);
-      await tx.user.update({ where: { id: userId }, data: { defaultWorkspaceId: workspace.id } });
-      return workspace;
-    });
+    return this.db.$transaction((tx) => createOwnedWorkspace(tx, userId, name));
   }
 
   /**
@@ -79,6 +86,8 @@ export class WorkspaceService {
         id: true,
         name: true,
         archivedAt: true,
+        channels: { select: { id: true }, take: 1 },
+        defaultForUsers: { where: { id: userId }, select: { id: true }, take: 1 },
         memberships: {
           where: { userId },
           select: { role: true },
@@ -89,9 +98,19 @@ export class WorkspaceService {
     });
     // The membership must be present in the same query result; never
     // fabricate an OWNER role for a missing or concurrently revoked member.
-    return workspaces.flatMap(({ memberships, ...workspace }) => {
+    return workspaces.flatMap(({ memberships, channels, defaultForUsers, ...workspace }) => {
       const role = memberships[0]?.role;
-      return role ? [{ ...workspace, role }] : [];
+      return role
+        ? [
+            {
+              ...workspace,
+              role,
+              ...(role === "OWNER" && !channels.length && defaultForUsers.length
+                ? { needsChannelSetup: true as const }
+                : {}),
+            },
+          ]
+        : [];
     });
   }
 

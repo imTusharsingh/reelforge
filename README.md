@@ -220,7 +220,7 @@ Scheduled discovery is opt-in. Set `DISCOVERY_ENABLED=true` and configure a posi
 
 ## Google sign-in
 
-Set `GOOGLE_OAUTH_WEB_CLIENT_ID` on the API to enable the Google button and One Tap. Studio reads the public client ID at runtime. Set `AUTH_SIGNUP_ENABLED=false` to limit sign-in to existing accounts. [Google Cloud setup and deployment](docs/GOOGLE_SIGN_IN.md)
+Set `GOOGLE_OAUTH_WEB_CLIENT_ID` on the API to enable the Google button and One Tap. Studio reads the public client ID at runtime. Set `AUTH_SIGNUP_ENABLED=false` to limit sign-in to existing accounts. [Google Cloud setup and deployment](docs/GOOGLE_SIGN_IN.md) · [ADR-030](docs/DECISION_LOG.md#adr-030--google-sign-in-alongside-first-party-passwords)
 
 ## YouTube publishing
 

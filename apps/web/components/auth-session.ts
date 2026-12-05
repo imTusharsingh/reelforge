@@ -42,7 +42,7 @@ export class AuthSession {
     window.localStorage.removeItem("reelforge.activeWorkspace");
     this.update({ selected: null, view: "auth", booting: true, googleClientId: null });
     const config = signedOut ? await api.googleConfig().catch(() => null) : null;
-    if (expected === this.generation)
+    if (expected === this.generation && this.state.view === "auth")
       this.update({
         workspaces: [],
         selected: null,
@@ -81,6 +81,14 @@ export class AuthSession {
       throw error;
     }
   }
+  private selectRestored(workspace?: Workspace, workspaces = this.state.workspaces): void {
+    this.update({
+      workspaces,
+      selected: workspace ?? null,
+      view: !workspace || workspace.needsChannelSetup ? "onboarding" : "studio",
+    });
+  }
+
   public readonly load = async (): Promise<void> => {
     const expected = this.generation;
     try {
@@ -90,7 +98,7 @@ export class AuthSession {
         (item) => item.id === window.localStorage.getItem("reelforge.activeWorkspace"),
       );
       const only = selected ?? (items.length === 1 ? items[0] : undefined);
-      this.update(only ? { selected: only, view: "studio" } : { view: "onboarding" });
+      this.selectRestored(only);
     } catch (error) {
       if (expected !== this.generation) return;
       this.update({
@@ -114,8 +122,7 @@ export class AuthSession {
     try {
       const items = await this.refresh(expected);
       if (items && expected === this.generation) {
-        if (items.length === 1) this.update({ selected: items[0]!, view: "studio" });
-        else this.update({ view: "onboarding" });
+        this.selectRestored(items.length === 1 ? items[0] : undefined);
       }
     } catch (error) {
       if (expected === this.generation)
@@ -131,20 +138,19 @@ export class AuthSession {
     const workspaces = this.state.workspaces.some((item) => item.id === workspace.id)
       ? this.state.workspaces.map((item) => (item.id === workspace.id ? workspace : item))
       : [...this.state.workspaces, workspace];
-    this.update({ workspaces, selected: workspace, view: "studio" });
+    this.selectRestored(workspace, workspaces);
   };
   public readonly switchWorkspace = (): void => {
     this.generation++;
     this.update({ selected: null, view: "onboarding" });
   };
   public readonly retry = async (): Promise<void> => {
-    const expected = this.generation;
+    const expected = ++this.generation;
     this.update({ sessionError: "", googleClientId: null, booting: true });
     try {
       const items = await this.refresh(expected);
       if (items && expected === this.generation) {
-        if (items.length === 1) this.update({ selected: items[0]!, view: "studio" });
-        else this.update({ view: "onboarding" });
+        this.selectRestored(items.length === 1 ? items[0] : undefined);
       }
     } catch (error) {
       if (expected === this.generation)

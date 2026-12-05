@@ -11,12 +11,17 @@ export class AuthGuard implements CanActivate {
   public constructor(private readonly identity: IdentityService) {}
   public async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    const header = request.headers.authorization;
-    const token = header?.startsWith("Bearer ") ? header.slice(7) : sessionCookie(request);
+    const token = requestToken(request);
     if (!token) throw new UnauthorizedException("Authentication required");
     request.principal = await this.identity.principalForToken(token);
     return true;
   }
+}
+
+export function requestToken(request: Pick<Request, "headers">): string | undefined {
+  const header = request.headers.authorization;
+  if (header?.startsWith("Bearer ")) return header.slice(7);
+  return sessionCookie(request);
 }
 
 function sessionCookie(request: Pick<Request, "headers">): string | undefined {

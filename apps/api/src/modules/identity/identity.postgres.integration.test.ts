@@ -56,6 +56,9 @@ suite("C5 identity account (PostgreSQL)", () => {
       expect(await db.user.findUnique({ where: { email: newEmail } })).toBeNull();
       const service = new IdentityService(db);
       const { userId: newUser, token } = await service.register(newEmail, newPassword);
+      expect(
+        (await db.user.findUniqueOrThrow({ where: { id: newUser } })).defaultWorkspaceId,
+      ).toBeTruthy();
       await expect(service.principalForToken(token)).resolves.toMatchObject({ userId: newUser });
       expect(
         await db.authEvent.count({ where: { userId: newUser, eventType: "auth.registered" } }),
@@ -63,6 +66,8 @@ suite("C5 identity account (PostgreSQL)", () => {
     } finally {
       const user = await db.user.findUnique({ where: { email: newEmail } });
       if (user) {
+        if (user.defaultWorkspaceId)
+          await db.workspace.delete({ where: { id: user.defaultWorkspaceId } });
         await db.authEvent.deleteMany({ where: { userId: user.id } });
         await db.user.delete({ where: { id: user.id } });
       }
@@ -73,7 +78,12 @@ suite("C5 identity account (PostgreSQL)", () => {
     if (!db) return;
     const service = new IdentityService(db as never);
     const me = await service.me(userId);
-    expect(me).toEqual({ userId, email, displayName: "Original" });
+    expect(me).toEqual({
+      userId,
+      email,
+      displayName: "Original",
+      signInMethods: { password: true, google: false },
+    });
     expect("passwordHash" in me).toBe(false);
     expect(JSON.stringify(me)).not.toContain("tokenHash");
   });

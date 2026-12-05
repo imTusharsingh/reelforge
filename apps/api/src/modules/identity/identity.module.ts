@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { createDatabaseClient, seedAllWorkspaceFoundations } from "@reelforge/database";
+import { SignInPolicy } from "./signin-policy.js";
 import { GoogleVerifier } from "./google-verifier.js";
 import { AuthGuard } from "./auth.guard.js";
 import { IdentityService } from "./identity.service.js";
@@ -31,6 +32,7 @@ const databaseProvider = {
   providers: [
     databaseProvider,
     GoogleVerifier,
+    SignInPolicy,
     IdentityService,
     AuthGuard,
     AccountEmailService,

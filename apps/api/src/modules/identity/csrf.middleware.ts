@@ -2,8 +2,6 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { ForbiddenException } from "@nestjs/common";
 
-import { requireGoogleClientId } from "./signin-policy.js";
-
 export const CSRF_COOKIE = "reelforge_csrf";
 const SESSION_COOKIE = "reelforge_session";
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -74,15 +72,22 @@ export function csrfMiddleware(request: Request, _response: Response, next: Next
   const session = cookieValue(request, SESSION_COOKIE);
   const preAuth = [
     "/auth/login",
-    "/auth/google",
+    "/auth/logout",
     "/auth/register",
     "/auth/password-reset",
     "/auth/password-reset/confirm",
     "/auth/email-change/confirm",
   ].includes(path);
+  // The Google handler checks configuration before applying validateCsrf.
+  if (path === "/auth/google") return next();
+  if (
+    path === "/auth/logout" &&
+    session === undefined &&
+    request.headers.authorization?.startsWith("Bearer ")
+  )
+    return next();
   if (session === undefined && !preAuth) return next();
   try {
-    if (path === "/auth/google") requireGoogleClientId();
     validateCsrf(request);
   } catch (error) {
     return next(error);

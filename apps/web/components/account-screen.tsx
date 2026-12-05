@@ -26,9 +26,9 @@ function errorMessage(error: unknown): string {
   return "Something went wrong. Try again.";
 }
 
-function ProfilePanel(): JSX.Element {
+function ProfilePanel({ account }: { account: ReturnType<typeof useStudioAccount> }): JSX.Element {
   const notify = useNotify();
-  const { data: me, loading, error: loadError, retry } = useStudioAccount();
+  const { data: me, loading, error: loadError, retry } = account;
   const [displayName, setDisplayName] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -201,18 +201,34 @@ function PasswordPanel(): JSX.Element {
 }
 
 export function AccountScreen(): JSX.Element {
+  const account = useStudioAccount();
+  const methods = account.data?.signInMethods;
   return (
     <section className="rf-account-page" aria-labelledby="account-heading">
       <p className="rf-eyebrow">Account</p>
       <h2 id="account-heading">Profile and security</h2>
       <p className="rf-lede">Manage your profile and keep your account secure.</p>
       <div className="rf-account-grid">
-        <ProfilePanel />
-        <PasswordPanel />
-        <Panel>
-          <h2>Change email address</h2>
-          <AccountEmailForm mode="change" />
-        </Panel>
+        <ProfilePanel account={account} />
+        {methods?.google && (
+          <Panel>
+            <h2>Sign-in method</h2>
+            <p>
+              {methods.password
+                ? "Google or your password"
+                : "Sign in with Google to access this account."}
+            </p>
+          </Panel>
+        )}
+        {methods?.password && (
+          <>
+            <PasswordPanel />
+            <Panel>
+              <h2>Change email address</h2>
+              <AccountEmailForm mode="change" />
+            </Panel>
+          </>
+        )}
       </div>
     </section>
   );

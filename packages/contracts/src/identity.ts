@@ -10,6 +10,7 @@ export const AuthMeResponseSchema = z
     userId: z.uuid(),
     email: z.email(),
     displayName: z.string().nullable(),
+    signInMethods: z.strictObject({ password: z.boolean(), google: z.boolean() }),
   })
   .strict();
 export type AuthMeResponse = z.infer<typeof AuthMeResponseSchema>;

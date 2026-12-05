@@ -497,6 +497,7 @@ const PUBLIC_ROUTES: string[] = [
   "IdentityController.google",
   "IdentityController.googleConfig",
   "IdentityController.login",
+  "IdentityController.logout",
   "IdentityController.register",
   "OpsMetricsController.metrics",
   "SocialOAuthCallbackController.callback",

@@ -36,10 +36,10 @@ function loadGoogle(): Promise<GoogleId> {
       window.clearTimeout(timeout);
       script.onload = script.onerror = null;
       const api = googleId();
+      loading = undefined;
       if (api) resolve(api);
       else {
         script.remove();
-        loading = undefined;
         reject(new Error("Google sign-in could not load."));
       }
     };
@@ -50,21 +50,24 @@ function loadGoogle(): Promise<GoogleId> {
   return loading;
 }
 
-export function GoogleSignIn({
-  clientId,
-  busy,
-  onCredential,
-}: {
+type GoogleSignInProps = {
   clientId: string | null;
-  busy: boolean;
   onCredential: (credential: string) => Promise<void>;
-}): JSX.Element | null {
+};
+
+function useGoogleButton({ clientId, onCredential }: GoogleSignInProps): {
+  button: React.RefObject<HTMLDivElement | null>;
+  error: string;
+  retry: () => void;
+} {
   const button = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
+  const [attempt, retry] = useState(0);
   const submit = useEffectEvent(onCredential);
   useEffect(() => {
     const element = button.current;
-    if (!clientId || busy || !element) return;
+    if (!clientId || !element) return;
+    setError("");
     let active = true;
     let api: GoogleId | undefined;
     void loadGoogle()
@@ -79,7 +82,7 @@ export function GoogleSignIn({
           callback: ({ credential }) => {
             if (!active) return;
             if (typeof credential === "string" && credential) void submit(credential);
-            else setError("Google sign-in was interrupted. Try again or use your email.");
+            else setError("Google sign-in was interrupted. Please try again.");
           },
         });
         id.renderButton(element, { type: "standard", size: "large", text: "signin_with" });
@@ -92,20 +95,31 @@ export function GoogleSignIn({
         }
       })
       .catch(() => {
-        if (active)
-          setError("Google sign-in is unavailable. You can still use your email and password.");
+        if (active) setError("Google sign-in could not load. Check your connection and try again.");
       });
     return (): void => {
       active = false;
       api?.cancel();
       element.replaceChildren();
     };
-  }, [clientId, busy]);
-  if (!clientId) return null;
+  }, [clientId, attempt]);
+  return { button, error, retry: () => retry((value) => value + 1) };
+}
+
+export function GoogleSignIn(props: GoogleSignInProps): JSX.Element | null {
+  const { button, error, retry } = useGoogleButton(props);
+  if (!props.clientId) return null;
   return (
     <div style={{ minHeight: 40 }}>
       <div ref={button} />
-      {error && <p role="status">{error}</p>}
+      {error && (
+        <>
+          <p role="status">{error}</p>
+          <button type="button" onClick={retry}>
+            Retry Google sign-in
+          </button>
+        </>
+      )}
     </div>
   );
 }

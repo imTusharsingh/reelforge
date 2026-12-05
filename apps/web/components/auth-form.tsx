@@ -151,11 +151,7 @@ function AuthFormView(
             )}
             <AuthFields {...state} />
             {state.googleClientId && (
-              <GoogleSignIn
-                clientId={state.googleClientId}
-                busy={state.busy}
-                onCredential={state.google}
-              />
+              <GoogleSignIn clientId={state.googleClientId} onCredential={state.google} />
             )}
             <AuthLinks
               mode={mode}

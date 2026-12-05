@@ -37,7 +37,7 @@ export function studioDestination(search: string): string {
     url.origin !== window.location.origin ||
     url.pathname.startsWith("//") ||
     /%2f|%5c/i.test(url.pathname) ||
-    ["/sign-in", "/create-account"].includes(url.pathname)
+    ["/sign-in", "/create-account"].includes(url.pathname.replace(/\/+$/, ""))
   )
     return "/";
   return url.pathname + url.search + url.hash;

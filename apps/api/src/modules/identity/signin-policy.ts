@@ -2,28 +2,33 @@ import { ForbiddenException, ServiceUnavailableException } from "@nestjs/common"
 import { z } from "zod";
 
 const config = z.object({
-  GOOGLE_OAUTH_WEB_CLIENT_ID: z.string().trim().max(256).optional(),
+  GOOGLE_OAUTH_WEB_CLIENT_ID: z
+    .string()
+    .trim()
+    .max(256)
+    .regex(/^(?:[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com)?$/)
+    .optional(),
   AUTH_SIGNUP_ENABLED: z.enum(["true", "false"]).default("true"),
 });
 
-export function googleClientId(): string | null {
-  return config.parse(process.env).GOOGLE_OAUTH_WEB_CLIENT_ID || null;
-}
+export class SignInPolicy {
+  private readonly settings = config.parse(process.env);
+  public readonly clientId = this.settings.GOOGLE_OAUTH_WEB_CLIENT_ID || null;
 
-export function requireGoogleClientId(): string {
-  const id = googleClientId();
-  if (!id)
-    throw new ServiceUnavailableException({
-      code: "GOOGLE_SIGNIN_DISABLED",
-      message: "Google sign-in is not configured.",
-    });
-  return id;
-}
+  public requireGoogleClientId(): string {
+    if (!this.clientId)
+      throw new ServiceUnavailableException({
+        code: "GOOGLE_SIGNIN_DISABLED",
+        message: "Google sign-in is not configured.",
+      });
+    return this.clientId;
+  }
 
-export function requireOpenSignup(): void {
-  if (config.parse(process.env).AUTH_SIGNUP_ENABLED === "false")
-    throw new ForbiddenException({
-      code: "SIGNUP_CLOSED",
-      message: "New account registration is closed.",
-    });
+  public requireOpenSignup(): void {
+    if (this.settings.AUTH_SIGNUP_ENABLED === "false")
+      throw new ForbiddenException({
+        code: "SIGNUP_CLOSED",
+        message: "New account registration is closed.",
+      });
+  }
 }

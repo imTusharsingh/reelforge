@@ -1,6 +1,8 @@
 import { claimEmailQuota } from "./account-email-admission.js";
 import { resolveGoogleAccount } from "./google-account.js";
-import { requireOpenSignup } from "./signin-policy.js";
+import type { AuthMeResponse } from "@reelforge/contracts";
+import { createOwnedWorkspace } from "../workspace/workspace.service.js";
+import { SignInPolicy } from "./signin-policy.js";
 import { lockIdentityUser } from "./identity-lock.js";
 import {
   BadRequestException,
@@ -41,6 +43,22 @@ function emailConflict(error: unknown): boolean {
   return adapter?.cause?.constraint?.index === "users_email_key";
 }
 
+const profileFields = {
+  id: true,
+  email: true,
+  displayName: true,
+  credential: { select: { userId: true } },
+  googleIdentity: { select: { userId: true } },
+} as const;
+function profile(user: Prisma.UserGetPayload<{ select: typeof profileFields }>): AuthMeResponse {
+  return {
+    userId: user.id,
+    email: user.email,
+    displayName: user.displayName,
+    signInMethods: { password: !!user.credential, google: !!user.googleIdentity },
+  };
+}
+
 type IssuedSession = { userId: string; token: string };
 
 async function issueSession(
@@ -62,14 +80,17 @@ async function issueSession(
 
 @Injectable()
 export class IdentityService {
-  public constructor(@Inject("DATABASE") private readonly db: Database) {}
+  public constructor(
+    @Inject("DATABASE") private readonly db: Database,
+    @Inject(SignInPolicy) public readonly policy = new SignInPolicy(),
+  ) {}
 
   public async register(
     email: string,
     password: string,
     displayName?: string,
   ): Promise<{ userId: string; token: string }> {
-    requireOpenSignup();
+    this.policy.requireOpenSignup();
     const normalizedEmail = email.trim().toLowerCase();
     const passwordHash = await hashPassword(password);
     const data = {
@@ -80,6 +101,7 @@ export class IdentityService {
     return this.db
       .$transaction(async (tx) => {
         const created = await tx.user.create({ data, select: { id: true } });
+        await createOwnedWorkspace(tx, created.id, "My workspace");
         return issueSession(tx, created.id, "auth.registered");
       })
       .catch((error: unknown) => {
@@ -131,10 +153,14 @@ export class IdentityService {
       );
   }
 
-  public async googleLogin(account: { sub: string; email: string }): Promise<IssuedSession> {
+  public async googleLogin(account: {
+    sub: string;
+    email: string;
+    hd?: string;
+  }): Promise<IssuedSession> {
     const resolve = (): Promise<IssuedSession> =>
       this.db.$transaction(async (tx) => {
-        const userId = await resolveGoogleAccount(tx, account);
+        const userId = await resolveGoogleAccount(tx, account, this.policy);
         return issueSession(tx, userId, "auth.login");
       });
     try {
@@ -167,46 +193,42 @@ export class IdentityService {
     return { userId: session.userId, sessionId: session.id };
   }
 
-  public async revoke(principal: Principal): Promise<void> {
-    await this.db.session.update({
-      where: { id: principal.sessionId },
-      data: { revokedAt: new Date() },
-    });
-    await this.db.authEvent.create({
-      data: { userId: principal.userId, eventType: "auth.logout", outcome: "success" },
+  public async revokeToken(token: string | undefined): Promise<Principal | undefined> {
+    if (!token) return;
+    return this.db.$transaction(async (tx) => {
+      const [session] = await tx.session.updateManyAndReturn({
+        where: { tokenHash: hashSessionToken(token), revokedAt: null },
+        data: { revokedAt: new Date() },
+        select: { id: true, userId: true },
+      });
+      if (!session) return;
+      await tx.authEvent.create({
+        data: { userId: session.userId, eventType: "auth.logout", outcome: "success" },
+      });
+      return { userId: session.userId, sessionId: session.id };
     });
   }
 
-  public async me(userId: string): Promise<{
-    userId: string;
-    email: string;
-    displayName: string | null;
-  }> {
-    const user = await this.db.user.findUnique({
-      where: { id: userId },
-      select: { id: true, email: true, displayName: true },
-    });
+  public async me(userId: string): Promise<AuthMeResponse> {
+    const user = await this.db.user.findUnique({ where: { id: userId }, select: profileFields });
     if (!user) throw new UnauthorizedException("Unauthenticated");
-    return { userId: user.id, email: user.email, displayName: user.displayName };
+    return profile(user);
   }
 
-  public async updateProfile(
-    userId: string,
-    displayName: string,
-  ): Promise<{ userId: string; email: string; displayName: string | null }> {
+  public async updateProfile(userId: string, displayName: string): Promise<AuthMeResponse> {
     const normalized = normalizeDisplayName(displayName);
     const user = await this.db.$transaction(async (tx) => {
       const updated = await tx.user.update({
         where: { id: userId },
         data: { displayName: normalized },
-        select: { id: true, email: true, displayName: true },
+        select: profileFields,
       });
       await tx.authEvent.create({
         data: { userId, eventType: "auth.profile_updated", outcome: "success" },
       });
       return updated;
     });
-    return { userId: user.id, email: user.email, displayName: user.displayName };
+    return profile(user);
   }
 
   public async changePassword(

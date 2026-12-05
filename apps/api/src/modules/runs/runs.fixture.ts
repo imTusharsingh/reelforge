@@ -225,3 +225,14 @@ export async function generateClips(t: Tenant): Promise<Run> {
   for (const step of steps) await t.engine.process(t.runs.job(t.context, t.run.id, step.id));
   return t.store.get(t.context, t.run.id);
 }
+
+export async function viewerContext(t: Tenant): Promise<Context & { sessionId: string }> {
+  const session = await t.db.session.create({
+    data: {
+      userId: t.context.userId,
+      tokenHash: randomUUID(),
+      expiresAt: new Date(Date.now() + 600000),
+    },
+  });
+  return { ...t.context, sessionId: session.id };
+}

@@ -89,6 +89,7 @@ describe("IdentityService C5 account", () => {
       userId: principal.userId,
       email: "user@example.com",
       displayName: "User",
+      signInMethods: { password: true, google: false },
     });
     expect(JSON.stringify(result)).not.toContain("passwordHash");
     expect(JSON.stringify(result)).not.toContain("token");

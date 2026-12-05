@@ -45,6 +45,75 @@ afterEach(async () => {
   window.localStorage.clear();
 });
 describe("Google on Studio auth forms", () => {
+  it("retries a failed GIS script load", async () => {
+    await form("client");
+    await act(async () => {
+      document.querySelector(scriptSelector)!.dispatchEvent(new Event("error"));
+    });
+    const retry = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "Retry Google sign-in",
+    );
+    expect(retry).toBeDefined();
+    await act(async () => retry!.click());
+    const script = document.querySelector(scriptSelector)!;
+    installGoogle();
+    await act(async () => {
+      script.dispatchEvent(new Event("load"));
+    });
+    expect(id.renderButton).toHaveBeenCalledOnce();
+    script.remove();
+  });
+  it("keeps the rendered button and prompt lifetime across a rejected password submission", async () => {
+    installGoogle();
+    const pending = Promise.withResolvers<{ userId: string }>();
+    vi.spyOn(api, "login").mockReturnValue(pending.promise);
+    const google = vi.spyOn(api, "googleLogin");
+    id.renderButton.mockImplementationOnce((el: HTMLElement) =>
+      el.append(document.createElement("iframe")),
+    );
+    await form("client");
+    for (const [name, value] of [
+      ["email", "creator@example.com"],
+      ["password", "long-password-example"],
+    ] as const) {
+      const field = host.querySelector<HTMLInputElement>("#" + name)!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          field,
+          value,
+        );
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await act(async () => {
+      host
+        .querySelector("form")!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await act(async () => callback()({ credential: "ignored" }));
+    expect(google).not.toHaveBeenCalled();
+    await act(async () => pending.reject(new ApiError(401, "Invalid credentials")));
+    expect(host.textContent).toContain("Invalid credentials");
+    expect(host.querySelector("iframe")).toBeTruthy();
+    expect(initialize).toHaveBeenCalledOnce();
+    expect(id.prompt).toHaveBeenCalledOnce();
+  });
+  it("ignores deferred config after another tab restores a workspace", async () => {
+    installGoogle();
+    const config = Promise.withResolvers<{ clientId: string }>();
+    vi.spyOn(api, "googleConfig").mockReturnValue(config.promise);
+    vi.spyOn(api, "listWorkspaces")
+      .mockRejectedValueOnce(new ApiError(401, "signed out"))
+      .mockResolvedValue([{ id: "w", name: "Studio", role: "OWNER" }]);
+    await act(async () => root.render(createElement(AuthWorkspace, { children: "studio" })));
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "reelforge.signIn" }));
+    });
+    expect(nav.replace).toHaveBeenCalled();
+    await act(async () => config.resolve({ clientId: "client" }));
+    expect(initialize).not.toHaveBeenCalled();
+    expect(host.querySelector("#password")).toBeNull();
+  });
   it("waits for configuration, shares a pending script across mounts and cancels stale callbacks", async () => {
     await form(null);
     expect(document.querySelector(scriptSelector)).toBeNull();
@@ -67,10 +136,12 @@ describe("Google on Studio auth forms", () => {
     );
     expect(id.renderButton).toHaveBeenCalledOnce();
     expect(id.prompt).toHaveBeenCalledOnce();
+    const login = vi.spyOn(api, "googleLogin");
     const expired = callback();
     await form(null);
     expect(id.cancel).toHaveBeenCalledOnce();
     expired({ credential: "ignored" });
+    expect(login).not.toHaveBeenCalled();
     expect(done).not.toHaveBeenCalled();
     script.remove();
   });
@@ -153,6 +224,8 @@ describe("Google on Studio auth forms", () => {
     expect(nav.replace).toHaveBeenCalledWith("/runs?tab=recent");
     window.history.replaceState(null, "", "/");
     for (const value of [
+      "/sign-in/?next=%2Fruns",
+      "/create-account///?next=%2Fruns",
       "//external.test",
       "https://external.test",
       "/a/..//external.test",
@@ -162,4 +235,20 @@ describe("Google on Studio auth forms", () => {
     ])
       expect(studioDestination("?next=" + encodeURIComponent(value))).toBe("/");
   });
+});
+
+it("offers Google account guidance without password-dependent settings", async () => {
+  const { AccountScreen } = await import("./account-screen");
+  const me = {
+    userId: "u",
+    email: "user@gmail.com",
+    displayName: null,
+    signInMethods: { password: false, google: true },
+  };
+  vi.spyOn(api, "me").mockResolvedValue(me);
+  await act(async () => root.render(createElement(AccountScreen)));
+  expect(host.textContent).toContain("Sign-in method");
+  expect(host.textContent).toContain("Google");
+  expect(host.querySelector("#current-password")).toBeNull();
+  expect(host.textContent).not.toContain("Change email address");
 });

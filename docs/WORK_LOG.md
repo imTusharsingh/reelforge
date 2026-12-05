@@ -1283,3 +1283,8 @@ Sync Gemini completions use the original dispatch reference when the response om
 ## 2026-12-05 — Google sign-in
 
 Implemented the GIS button and One Tap on Studio auth forms, local session issuance after verified Google identity linking, and runtime client ID discovery for prebuilt deployments. Added offline RSA/JWKS, browser component, and PostgreSQL lifecycle tests. [M01 handoff and verification](../work-packages/M01-identity-and-workspace/STATUS.md) · [Operator setup](GOOGLE_SIGN_IN.md)
+
+
+## 2026-12-05 — Google sign-in review round 1
+
+Restricted first links to authoritative Google addresses and locally verified accounts. Added transactional default workspace creation, session checks on streamed event batches, suspended-session logout, and Studio lifecycle fixes. The owner decision and deployment requirements are recorded in [ADR-030](DECISION_LOG.md#adr-030--google-sign-in-alongside-first-party-passwords). [Verification and file inventory](../work-packages/M01-identity-and-workspace/STATUS.md#round-1-review-2026-12-05)

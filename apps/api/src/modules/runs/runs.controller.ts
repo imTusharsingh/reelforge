@@ -108,7 +108,11 @@ export class RunsController {
     if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
       throw new BadRequestException("Invalid event sequence");
     if (!this.runs.events) throw new NotFoundException("Event transport not configured");
-    return this.runs.events.stream(context, id, Number(value));
+    return this.runs.events.stream(
+      { ...context, sessionId: request.principal.sessionId },
+      id,
+      Number(value),
+    );
   }
   @Post(":id/approve")
   public async approve(

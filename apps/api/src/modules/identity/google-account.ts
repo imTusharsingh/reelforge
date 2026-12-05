@@ -1,13 +1,24 @@
-import { ConflictException, UnauthorizedException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import type { Prisma } from "@reelforge/database";
 import { lockIdentityUser } from "./identity-lock.js";
-import { requireOpenSignup } from "./signin-policy.js";
+import { createOwnedWorkspace } from "../workspace/workspace.service.js";
+import type { SignInPolicy } from "./signin-policy.js";
 
-type GoogleAccount = { sub: string; email: string };
+type GoogleAccount = { sub: string; email: string; hd?: string };
+
+function requireAuthoritativeEmail(email: string, hd?: string): void {
+  const domain = email.slice(email.lastIndexOf("@") + 1);
+  if (domain !== "gmail.com" && domain !== "googlemail.com" && domain !== hd)
+    throw new ForbiddenException({
+      code: "GOOGLE_EMAIL_NOT_AUTHORITATIVE",
+      message: "Use a Gmail or Google Workspace address, or sign in with your email and password.",
+    });
+}
 
 export async function resolveGoogleAccount(
   tx: Prisma.TransactionClient,
-  { sub, email }: GoogleAccount,
+  { sub, email, hd }: GoogleAccount,
+  policy: SignInPolicy,
 ): Promise<string> {
   const identity = await tx.googleIdentity.findUnique({ where: { sub } });
   let userId =
@@ -27,12 +38,18 @@ export async function resolveGoogleAccount(
         code: "GOOGLE_LINK_CONFLICT",
         message: "Use your existing sign-in method.",
       });
+    requireAuthoritativeEmail(email, hd);
     if (!current.emailVerifiedAt)
-      await tx.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
+      throw new ForbiddenException({
+        code: "LOCAL_EMAIL_UNVERIFIED",
+        message: "Verify your email or reset your password first, then sign in with Google again.",
+      });
   } else {
-    requireOpenSignup();
+    policy.requireOpenSignup();
+    requireAuthoritativeEmail(email, hd);
     const created = await tx.user.create({ data: { email, emailVerifiedAt: new Date() } });
     userId = created.id;
+    await createOwnedWorkspace(tx, userId, "My workspace");
     await tx.authEvent.create({
       data: { userId, eventType: "auth.registered", outcome: "success" },
     });

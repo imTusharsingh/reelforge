@@ -7,18 +7,21 @@ import { Onboarding } from "../features/brief/onboarding";
 export function WorkspaceSetup({
   workspaces,
   onSelected,
+  onboardingWorkspace,
 }: {
   workspaces: Workspace[];
+  onboardingWorkspace?: Workspace | undefined;
   onSelected: (workspace: Workspace) => void;
 }): JSX.Element {
   const [creating, setCreating] = useState(false);
-  if (!workspaces.length || creating)
+  if (!workspaces.length || creating || onboardingWorkspace)
     return (
       <main className="rf-onboarding">
         <Onboarding
+          workspace={onboardingWorkspace}
           onComplete={(workspace) => {
             offerJourney(workspace.id);
-            onSelected(workspace);
+            onSelected({ ...workspace, needsChannelSetup: false });
           }}
         />
       </main>
