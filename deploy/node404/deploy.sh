@@ -35,7 +35,7 @@ ls -1t "$D"/backups/env/env-* 2>/dev/null | tail -n +31 | xargs -r rm -f
 # 2. Pull the image (all app services share it) before touching anything that is running.
 say "pulling $IMAGE:$SHA"
 docker pull -q "$IMAGE:$SHA"
-install -m 640 "$REPO_DIR/deploy/node404/compose.yml" "$RELEASES/$SHA.compose.yml"
+install -m 644 "$REPO_DIR/deploy/node404/compose.yml" "$RELEASES/$SHA.compose.yml"
 NEW_COMPOSE=$RELEASES/$SHA.compose.yml
 export REELFORGE_IMAGE_TAG=$SHA
 compose "$NEW_COMPOSE" config -q
@@ -80,7 +80,7 @@ rollback() {
   fi
   export REELFORGE_IMAGE_TAG=$PREV
   compose "$RELEASES/$PREV.compose.yml" up -d --no-build --wait --wait-timeout 420
-  install -m 640 "$RELEASES/$PREV.compose.yml" "$D/compose.yml"
+  install -m 644 "$RELEASES/$PREV.compose.yml" "$D/compose.yml"
   if smoke; then say "rolled back to ${PREV:0:12}"; else say "rollback to ${PREV:0:12} is NOT healthy"; fi
   say "database backup from this attempt: $DUMP"
   exit 1
@@ -103,7 +103,7 @@ compose "$NEW_COMPOSE" run --rm migrate
 
 # 5. Start the new release and wait for health checks.
 say "up"
-install -m 640 "$NEW_COMPOSE" "$D/compose.yml"
+install -m 644 "$NEW_COMPOSE" "$D/compose.yml"
 compose "$NEW_COMPOSE" up -d --no-build --remove-orphans --wait --wait-timeout 420
 
 # 6. Smoke through localhost and through Caddy.
