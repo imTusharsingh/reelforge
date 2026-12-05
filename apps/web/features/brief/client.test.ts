@@ -58,24 +58,21 @@ describe("V7 HTTP ports", () => {
     });
   });
   it("returns only key status and never reads a key-write response", async () => {
-    const log = vi.spyOn(console, "log");
-    const error = vi.spyOn(console, "error");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const json = vi.fn(() => {
       throw new Error("must not read key response");
     });
     const fetcher = vi.fn().mockResolvedValue({ ok: true, json });
     const client = new BriefClient(workspaceId, fetcher);
-    await client.saveKey("gemini", " fixture-secret ");
-    expect(fetcher).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        body: JSON.stringify({ key: " fixture-secret " }),
-      }),
-    );
-    expect(json).not.toHaveBeenCalled();
+    const entered = " fixture-secret ";
+    await client.saveKey("gemini", entered);
+    expect(fetcher.mock.calls.length).toBe(1);
+    expect(fetcher.mock.calls[0]?.[1]?.body === JSON.stringify({ key: entered })).toBe(true);
+    expect(json.mock.calls.length).toBe(0);
     await expect(client.saveKey("xai", " ")).rejects.toThrow("Enter");
-    expect(log).not.toHaveBeenCalled();
-    expect(error).not.toHaveBeenCalled();
+    expect(log.mock.calls.length).toBe(0);
+    expect(error.mock.calls.length).toBe(0);
     log.mockRestore();
     error.mockRestore();
     const stub = setupStub();
@@ -83,12 +80,35 @@ describe("V7 HTTP ports", () => {
     expect(await safe.keys()).toEqual({ gemini: false, xai: false });
     await safe.saveKey("xai", "fixture-secret");
     expect(await safe.keys()).toEqual({ gemini: false, xai: true, keyLast4: { xai: "cret" } });
+    expect(stub.calls.at(-1)?.path).toBe(
+      `/api/v1/workspaces/${workspaceId}/providers/keys?hints=1`,
+    );
+  });
+  it("clears only the deleted vendor's hint on a bodyless DELETE", async () => {
+    const stub = setupStub();
+    stub.keys.gemini = stub.keys.xai = true;
+    stub.keys.keyLast4 = { gemini: "a1b2", xai: "c3d4" };
+    const client = new BriefClient(workspaceId, stub.fetch);
+    const remove = (vendor: string): Promise<Response> =>
+      stub.fetch(`/api/v1/workspaces/${workspaceId}/providers/${vendor}/key`, { method: "DELETE" });
+
+    expect((await remove("gemini")).status).toBe(204);
+    expect(await client.keys()).toEqual({ gemini: false, xai: true, keyLast4: { xai: "c3d4" } });
+    expect((await remove("xai")).status).toBe(204);
+    expect(await client.keys()).toEqual({ gemini: false, xai: false });
+    stub.keys.unreadable = ["xai"];
+    expect((await remove("xai")).status).toBe(204);
+    expect(await client.keys()).toEqual({ gemini: false, xai: false });
   });
   it.each([403, 500])("does not propagate secret-bearing error bodies (%s)", async (status) => {
+    const entered = "fixture-secret";
     const client = new BriefClient(workspaceId, async () =>
-      Response.json({ message: "fixture-secret" }, { status }),
+      Response.json({ message: entered }, { status }),
     );
-    await expect(client.saveKey("gemini", "fixture-secret")).rejects.not.toThrow("fixture-secret");
+    const failure: unknown = await client
+      .saveKey("gemini", entered)
+      .catch((cause: unknown) => cause);
+    expect(failure instanceof Error && !failure.message.includes(entered)).toBe(true);
   });
   it("surfaces a safe INVALID_KEY message without reading a secret-bearing body text", async () => {
     const client = new BriefClient(workspaceId, async () =>
@@ -145,6 +165,7 @@ describe("V7 HTTP ports", () => {
       { gemini: true, xai: false, key: "fixture-secret" },
       { gemini: "secret", xai: false },
       { gemini: true, xai: false, unreadable: ["gemini"] },
+      { gemini: true, xai: false, keyLast4: {} },
       { gemini: true, xai: false, keyLast4: { gemini: "abc" } },
       { gemini: true, xai: false, keyLast4: { gemini: "abcde" } },
       { gemini: true, xai: false, keyLast4: { unknown: "a1b2" } },

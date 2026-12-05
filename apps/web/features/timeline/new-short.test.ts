@@ -64,7 +64,7 @@ function transport(
         reads++;
         return Response.json([latest]);
       }
-      if (url.endsWith("/providers/keys")) return Response.json({ gemini, xai: false });
+      if (url.endsWith("/providers/keys?hints=1")) return Response.json({ gemini, xai: false });
       if (url.endsWith("/auth/csrf")) return new Response(null, { status: 204 });
       if (url.endsWith("/runs") && init?.method === "POST") {
         attempts.push(JSON.parse(String(init.body)) as Attempt);

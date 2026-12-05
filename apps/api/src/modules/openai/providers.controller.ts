@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Put, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Param, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { capabilityCatalog, videoHealth } from "@reelforge/ai-providers";
 import {
   ProviderKeyStatusSchema,
@@ -46,9 +46,10 @@ export class ProvidersController {
   public async status(
     @Req() request: AuthenticatedRequest,
     @Param("workspaceId") workspaceId: string,
+    @Query("hints") hints?: unknown,
   ): Promise<ProviderKeyStatus> {
     const context = await this.workspaces.context(request.principal.userId, workspaceId);
-    return ProviderKeyStatusSchema.parse(await this.keys.configured(context));
+    return ProviderKeyStatusSchema.parse(await this.keys.configured(context, hints === "1"));
   }
   @Get("health")
   public async health(

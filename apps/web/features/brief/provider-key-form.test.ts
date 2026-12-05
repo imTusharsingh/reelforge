@@ -24,7 +24,9 @@ it("shares one readiness lookup and refreshes all consumers after a save", async
   ]);
   expect(container.querySelector("output")?.textContent).toBe("Generation blocked");
   const reads = (): typeof stub.calls =>
-    stub.calls.filter(({ method, path }) => method === "GET" && path.endsWith("/providers/keys"));
+    stub.calls.filter(
+      ({ method, path }) => method === "GET" && path.endsWith("/providers/keys?hints=1"),
+    );
   expect(reads()).toHaveLength(1);
   await change("#key-gemini", "fixture-new-key");
   await submit('section[aria-labelledby="provider-gemini"] form');
@@ -46,9 +48,15 @@ it("keeps a saved key masked and writes only after themed replacement confirmati
   const nativeConfirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const writes = (): typeof stub.calls => stub.calls.filter(({ method }) => method === "PUT");
 
-  expect(card.querySelector('[role="status"]')?.textContent).toContain("Configured ••••a1b2");
+  const badge = card.querySelector('[role="status"]')!;
+  expect(badge.textContent === "Configured ••••a1b2 key ending in a1b2").toBe(true);
+  const mask = badge.querySelector('[aria-hidden="true"]');
+  expect(mask?.textContent === " ••••a1b2").toBe(true);
+  const accessibleBadge = badge.cloneNode(true) as HTMLElement;
+  accessibleBadge.querySelector('[aria-hidden="true"]')?.remove();
+  expect(accessibleBadge.textContent === "Configured key ending in a1b2").toBe(true);
   expect(input.placeholder).toContain("Saved key");
-  expect(input.value).toBe("");
+  expect(input.value === "").toBe(true);
   await change("#key-gemini", "fixture-replacement");
   await act(async () => button("Show key", card).click());
   expect(input.type).toBe("text");
@@ -67,9 +75,9 @@ it("keeps a saved key masked and writes only after themed replacement confirmati
   expect(writes()).toHaveLength(1);
   expect(nativeConfirm).not.toHaveBeenCalled();
   expect(dialog.open).toBe(false);
-  expect(input.value).toBe("");
+  expect(input.value === "").toBe(true);
   expect(input.placeholder).toContain("Saved key");
-  expect(card.querySelector('[role="status"]')?.textContent).toContain("Configured ••••ment");
+  expect(badge.textContent === "Configured ••••ment key ending in ment").toBe(true);
   expect(container.innerHTML.includes("fixture-replacement")).toBe(false);
   nativeConfirm.mockRestore();
 });
@@ -98,7 +106,7 @@ it("ignores a late readiness result from the previously selected workspace", asy
 
 it("warns about an unreadable saved key and blocks generation", async () => {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit): Promise<Response> =>
-    url.endsWith("/providers/keys")
+    url.endsWith("/providers/keys?hints=1")
       ? Promise.resolve(Response.json({ gemini: false, xai: false, unreadable: ["gemini"] }))
       : stub.fetch(url, init),
   );

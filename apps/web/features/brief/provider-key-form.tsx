@@ -88,7 +88,7 @@ function useKeyForm({ provider, configured, client, onSaved }: KeyFormProps): {
 }
 
 export function ProviderKeyForm(props: KeyFormProps): JSX.Element {
-  const { provider, configured, editable, unreadable } = props;
+  const { provider, configured, editable, unreadable, keyLast4 } = props;
   const saved = unreadable ? true : configured;
   const state = useKeyForm({ ...props, configured: saved });
   const info = providers[provider];
@@ -108,7 +108,12 @@ export function ProviderKeyForm(props: KeyFormProps): JSX.Element {
                 : configured
                   ? "Configured"
                   : "Not configured"}
-            {configured && !unreadable && props.keyLast4 && ` ••••${props.keyLast4}`}
+            {configured && !unreadable && keyLast4 && (
+              <>
+                <span aria-hidden="true"> ••••{keyLast4}</span>
+                <span className={styles.visuallyHidden}> key ending in {keyLast4}</span>
+              </>
+            )}
           </Badge>
         </div>
       </header>

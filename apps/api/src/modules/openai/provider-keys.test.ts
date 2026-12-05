@@ -1,13 +1,16 @@
+import type { ExecutionContext } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import request from "supertest";
 import { defaultProviderModels } from "@reelforge/ai-providers";
-import type { ProvidersRuntime } from "./providers.runtime.js";
+import { ProvidersRuntime } from "./providers.runtime.js";
 import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Database, WorkspaceContext } from "../identity/identity.types.js";
 import { TokenVault } from "../social-accounts/token-vault.js";
 import { ProviderKeys, parseVendor } from "./provider-keys.js";
 import { ProvidersController } from "./providers.controller.js";
-import type { WorkspaceService } from "../workspace/workspace.service.js";
-import type { AuthenticatedRequest } from "../identity/auth.guard.js";
+import { WorkspaceService } from "../workspace/workspace.service.js";
+import { AuthGuard, type AuthenticatedRequest } from "../identity/auth.guard.js";
 const key = "AIza" + "aB1".repeat(12);
 const context: WorkspaceContext = {
   workspaceId: "00000000-0000-4000-8000-000000000001",
@@ -53,12 +56,12 @@ describe("write-only provider credentials", () => {
     await expect(keys.resolve({ ...context, workspaceId: "other" }, "gemini")).rejects.toThrow();
     await expect(keys.resolve(context, "xai")).rejects.toThrow();
     delegate.findMany.mockResolvedValue([encrypted]);
-    expect(await keys.configured(context)).toEqual({
+    expect(await keys.configured(context, true)).toEqual({
       gemini: true,
       xai: false,
       keyLast4: { gemini: key.slice(-4) },
     });
-    expect(delegate.updateMany).not.toHaveBeenCalled();
+    expect(delegate.updateMany.mock.calls.length).toBe(0);
     expect(logger.mock.calls.length).toBe(0);
     logger.mockRestore();
     await keys.remove(context, "gemini");
@@ -71,7 +74,7 @@ describe("write-only provider credentials", () => {
     const encrypted = vault.encrypt(key, `${context.workspaceId}:gemini`);
     delegate.findMany.mockResolvedValue([{ ...encrypted, providerId: "gemini", keyLast4: null }]);
     delegate.updateMany.mockResolvedValue({ count: 0 }); // Replaced or removed after the read.
-    await keys.configured(context);
+    await keys.configured(context, true);
     expect(delegate.updateMany.mock.calls.length).toBe(1);
     const { where, data } = delegate.updateMany.mock.calls[0]![0];
     expect(where.nonce === encrypted.nonce).toBe(true);
@@ -79,7 +82,28 @@ describe("write-only provider credentials", () => {
     expect(where.providerId).toBe("gemini");
     expect(where.keyLast4).toBeNull();
     expect(data).toEqual({ keyLast4: key.slice(-4) });
-    expect(delegate.upsert).not.toHaveBeenCalled();
+    expect(delegate.upsert.mock.calls.length).toBe(0);
+  });
+  it("derives and repairs a stale suffix after only the encrypted fields change", async () => {
+    const { keys, delegate, vault } = setup();
+    await keys.write(context, "gemini", { key });
+    const original = delegate.upsert.mock.calls[0]![0].create;
+    const replacement = "AIza" + "mR4".repeat(12);
+    const encrypted = vault.encrypt(replacement, `${context.workspaceId}:gemini`);
+    delegate.findMany.mockResolvedValue([{ ...original, ...encrypted }]);
+
+    expect(await keys.configured(context, true)).toEqual({
+      gemini: true,
+      xai: false,
+      keyLast4: { gemini: replacement.slice(-4) },
+    });
+    expect(delegate.updateMany.mock.calls.length).toBe(1);
+    const { where, data } = delegate.updateMany.mock.calls[0]![0];
+    expect(where.nonce === encrypted.nonce).toBe(true);
+    expect(where.workspaceId).toBe(context.workspaceId);
+    expect(where.providerId).toBe("gemini");
+    expect(where.keyLast4).toBe(key.slice(-4));
+    expect(data).toEqual({ keyLast4: replacement.slice(-4) });
   });
   it("omits the hint on a short legacy key and rejects short replacements", async () => {
     const { keys, delegate, vault } = setup();
@@ -87,7 +111,7 @@ describe("write-only provider credentials", () => {
     await expect(keys.write(context, "gemini", { key: short })).rejects.toMatchObject({
       response: { code: "INVALID_KEY" },
     });
-    expect(delegate.upsert).not.toHaveBeenCalled();
+    expect(delegate.upsert.mock.calls.length).toBe(0);
     delegate.findMany.mockResolvedValue([
       {
         providerId: "gemini",
@@ -95,12 +119,12 @@ describe("write-only provider credentials", () => {
         ...vault.encrypt(short, `${context.workspaceId}:gemini`),
       },
     ]);
-    expect(await keys.configured(context)).toEqual({
+    expect(await keys.configured(context, true)).toEqual({
       gemini: false,
       xai: false,
       unreadable: ["gemini"],
     });
-    expect(delegate.updateMany).not.toHaveBeenCalled();
+    expect(delegate.updateMany.mock.calls.length).toBe(0);
   });
   it("rejects viewer/editor writes, absent context, invalid input and unconfigured encryption", async () => {
     const { keys, delegate } = setup();
@@ -118,7 +142,7 @@ describe("write-only provider credentials", () => {
         new TokenVault(undefined),
       ).write(context, "gemini", { key }),
     ).rejects.toThrow();
-    expect(delegate.upsert).not.toHaveBeenCalled();
+    expect(delegate.upsert.mock.calls.length).toBe(0);
     expect(() => parseVendor("unsupported")).toThrow();
     expect(parseVendor("xai")).toBe("xai");
     expect(await keys.resolve(context, "gemini")).toBeUndefined();
@@ -134,14 +158,14 @@ describe("write-only provider credentials", () => {
       { providerKey: delegate } as unknown as Database,
       new TokenVault(randomBytes(32).toString("base64url")),
     );
-    const fetcher = vi.spyOn(globalThis, "fetch");
+    const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("live forbidden"));
     try {
-      expect(await failedVault.configured(context)).toEqual({
+      expect(await failedVault.configured(context, true)).toEqual({
         gemini: false,
         xai: false,
         unreadable: ["gemini"],
       });
-      expect(fetcher).not.toHaveBeenCalled();
+      expect(fetcher.mock.calls.length).toBe(0);
     } finally {
       fetcher.mockRestore();
     }
@@ -154,7 +178,7 @@ describe("write-only provider credentials", () => {
     await expect(keys.write(context, "xai", { key })).rejects.toMatchObject({
       response: { code: "INVALID_KEY" },
     });
-    expect(delegate.upsert).not.toHaveBeenCalled();
+    expect(delegate.upsert.mock.calls.length).toBe(0);
   });
   it.each(["development", "production"])(
     "requires workspace credentials in %s even when server keys exist",
@@ -173,7 +197,7 @@ describe("write-only provider credentials", () => {
       const workspaceKey = "AIza" + "mR4".repeat(12);
       await keys.write(context, "gemini", { key: workspaceKey });
       delegate.findUnique.mockResolvedValue(delegate.upsert.mock.calls[0]![0].create);
-      expect(await keys.insightKey({ ...context, role: "EDITOR" })).toBe(workspaceKey);
+      expect((await keys.insightKey({ ...context, role: "EDITOR" })) === workspaceKey).toBe(true);
       await expect(
         keys.requireGenerationKey({ ...context, role: "EDITOR" }),
       ).resolves.toBeUndefined();
@@ -199,26 +223,100 @@ describe("write-only provider credentials", () => {
       configured: true,
     });
     const encrypted = delegate.upsert.mock.calls[0]![0].create;
-    delegate.findMany.mockResolvedValue([encrypted]);
-    const status = await controller.status(request, context.workspaceId);
-    const body = JSON.stringify(status);
-    for (const privateValue of [key, encrypted.ciphertext, encrypted.nonce, encrypted.tag])
-      expect(body.includes(privateValue)).toBe(false);
-    expect(status).toEqual({ gemini: true, xai: false, keyLast4: { gemini: key.slice(-4) } });
+    delegate.findMany.mockResolvedValue([{ ...encrypted, keyLast4: null }]);
+    const legacy = await controller.status(request, context.workspaceId);
+    expect(legacy).toEqual({ gemini: true, xai: false });
+    expect(delegate.updateMany.mock.calls.length).toBe(0);
     const health = await controller.health(request, context.workspaceId);
+    const healthBody = JSON.stringify(health);
     expect(health).toHaveLength(6);
-    expect(JSON.stringify(health)).not.toContain(key.slice(-4));
-    expect(JSON.stringify(health)).not.toContain("keyLast4");
-    expect(JSON.stringify(health)).not.toContain("secret");
+    expect(healthBody.includes(key.slice(-4))).toBe(false);
+    expect(healthBody.includes("keyLast4")).toBe(false);
+    expect(delegate.updateMany.mock.calls.length).toBe(0);
+
+    const status = await controller.status(request, context.workspaceId, "1");
+    const body = JSON.stringify(status);
+    for (const privateValue of [key, encrypted.ciphertext, encrypted.nonce, encrypted.tag]) {
+      expect(body.includes(privateValue)).toBe(false);
+      expect(healthBody.includes(privateValue)).toBe(false);
+    }
+    expect(status).toEqual({ gemini: true, xai: false, keyLast4: { gemini: key.slice(-4) } });
+    expect(delegate.updateMany.mock.calls.length).toBe(1);
+
     await controller.remove(request, context.workspaceId, "gemini");
+    expect(delegate.deleteMany).toHaveBeenCalledExactlyOnceWith({
+      where: { workspaceId: context.workspaceId, providerId: "gemini" },
+    });
     delegate.findMany.mockResolvedValue([]);
-    expect(await controller.status(request, context.workspaceId)).toEqual({
+    expect(await controller.status(request, context.workspaceId, "1")).toEqual({
       gemini: false,
       xai: false,
     });
-    expect(fetcher).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.length).toBe(0);
     fetcher.mockRestore();
     workspaces.context.mockRejectedValue(new Error("Cross-workspace access denied"));
     await expect(controller.health(request, "other")).rejects.toThrow("Cross-workspace");
   });
+  it("serves hint-free legacy GETs and includes the suffix on opted-in GETs", async () => {
+    const { keys, delegate, vault } = setup();
+    const encrypted = vault.encrypt(key, `${context.workspaceId}:gemini`);
+    delegate.findMany.mockResolvedValue([{ ...encrypted, providerId: "gemini", keyLast4: null }]);
+    const module = await Test.createTestingModule({
+      controllers: [ProvidersController],
+      providers: [
+        { provide: ProviderKeys, useValue: keys },
+        { provide: WorkspaceService, useValue: { context: (): WorkspaceContext => context } },
+        { provide: ProvidersRuntime, useValue: {} },
+      ],
+    })
+      .overrideGuard(AuthGuard)
+      .useValue({
+        canActivate: (execution: ExecutionContext): boolean => {
+          const request = execution.switchToHttp().getRequest<AuthenticatedRequest>();
+          Object.assign(request, { principal: { userId: context.userId } });
+          return true;
+        },
+      })
+      .compile();
+    const app = module.createNestApplication({ logger: false });
+    try {
+      await app.init();
+      const client = request(app.getHttpServer());
+      const route = `/workspaces/${context.workspaceId}/providers/keys`;
+      const legacy = await client.get(route);
+      const optIn = await client.get(`${route}?hints=1`);
+      for (const response of [legacy, optIn]) {
+        expect(response.status).toBe(200);
+        for (const value of [key, encrypted.ciphertext, encrypted.nonce, encrypted.tag])
+          expect(response.text.includes(value)).toBe(false);
+      }
+      expect(legacy.body).toEqual({ gemini: true, xai: false });
+      expect(optIn.body).toEqual({ gemini: true, xai: false, keyLast4: { gemini: key.slice(-4) } });
+      expect(delegate.updateMany.mock.calls.length).toBe(1);
+    } finally {
+      await app.close();
+    }
+  });
+  it.each(["VIEWER", "EDITOR", "OWNER"] as const)(
+    "returns the derived hint to a %s when repair is unavailable",
+    async (role) => {
+      const { keys, delegate, vault } = setup();
+      const encrypted = vault.encrypt(key, `${context.workspaceId}:gemini`);
+      delegate.findMany.mockResolvedValue([{ ...encrypted, providerId: "gemini", keyLast4: null }]);
+      delegate.updateMany.mockRejectedValue(new Error("Repair unavailable"));
+      const workspaces = { context: vi.fn().mockResolvedValue({ ...context, role }) };
+      const controller = new ProvidersController(
+        keys,
+        workspaces as unknown as WorkspaceService,
+        {} as ProvidersRuntime,
+      );
+      const request = { principal: { userId: context.userId } } as AuthenticatedRequest;
+      expect(await controller.status(request, context.workspaceId, "1")).toEqual({
+        gemini: true,
+        xai: false,
+        keyLast4: { gemini: key.slice(-4) },
+      });
+      expect(delegate.updateMany.mock.calls.length).toBe(role === "OWNER" ? 1 : 0);
+    },
+  );
 });

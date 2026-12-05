@@ -128,14 +128,15 @@ it("allows first-time owners to save either key or leave without queueing a Shor
     path: `/api/v1/workspaces/${workspaceId}/providers/gemini/key`,
     method: "PUT",
   });
-  expect(container.querySelector<HTMLInputElement>("#key-gemini")?.value).toBe("");
-  expect(
-    container.querySelector('section[aria-labelledby="provider-gemini"] [role="status"]')
-      ?.textContent,
-  ).toContain(`••••${entered.slice(-4)}`);
+  expect(container.querySelector<HTMLInputElement>("#key-gemini")?.value === "").toBe(true);
+  const badge = container.querySelector(
+    'section[aria-labelledby="provider-gemini"] [role="status"]',
+  );
+  const suffix = entered.slice(-4);
+  expect(badge?.textContent === `Configured ••••${suffix} key ending in ${suffix}`).toBe(true);
   expect(container.innerHTML.includes(entered)).toBe(false);
-  expect(JSON.stringify(history.state)).not.toContain(entered);
-  expect(JSON.stringify(sessionStorage)).not.toContain(entered);
+  expect(JSON.stringify(history.state).includes(entered)).toBe(false);
+  expect(JSON.stringify(sessionStorage).includes(entered)).toBe(false);
 
   const continueButton = [...container.querySelectorAll("button")].find(
     (button) => button.textContent === "Continue to Studio",

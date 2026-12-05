@@ -34,14 +34,24 @@ describe.skipIf(!url)("workspace provider key persistence", () => {
     expect(row.ciphertext.includes(key)).toBe(false);
     expect(row.keyLast4).toBe(key.slice(-4));
     expect(row.schemaVersion).toBe("1.0");
-    expect(await keys.configured({ ...context, workspaceId: second })).toEqual({
+    expect(await keys.configured({ ...context, workspaceId: second }, true)).toEqual({
       gemini: false,
       xai: false,
     });
     await keys.remove({ ...context, workspaceId: second }, "gemini");
+    expect(await keys.configured(context, true)).toEqual({
+      gemini: true,
+      xai: false,
+      keyLast4: { gemini: key.slice(-4) },
+    });
     const replacement = "AIza" + "mR4".repeat(12);
     await keys.write(context, "gemini", { key: replacement });
-    expect(await keys.configured(context)).toEqual({
+    const saved = await db.providerKey.findUniqueOrThrow({
+      where: { workspaceId_providerId: { workspaceId: first, providerId: "gemini" } },
+      select: { keyLast4: true },
+    });
+    expect(saved.keyLast4 === replacement.slice(-4)).toBe(true);
+    expect(await keys.configured(context, true)).toEqual({
       gemini: true,
       xai: false,
       keyLast4: { gemini: replacement.slice(-4) },
@@ -50,7 +60,7 @@ describe.skipIf(!url)("workspace provider key persistence", () => {
       keys.write({ ...context, role: "VIEWER" }, "gemini", { key: "forbidden" }),
     ).rejects.toThrow();
     await keys.remove(context, "gemini");
-    expect(await keys.configured(context)).toEqual({ gemini: false, xai: false });
+    expect(await keys.configured(context, true)).toEqual({ gemini: false, xai: false });
   });
   it("backfills only a readable legacy credential in the requested workspace", async () => {
     if (!db) throw new Error("Postgres required");
@@ -66,7 +76,7 @@ describe.skipIf(!url)("workspace provider key persistence", () => {
         },
       });
     }
-    expect(await keys.configured(context)).toEqual({
+    expect(await keys.configured(context, true)).toEqual({
       gemini: false,
       xai: true,
       keyLast4: { xai: key.slice(-4) },

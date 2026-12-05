@@ -143,7 +143,7 @@ export class BriefClient implements SetupPorts {
     return data.id;
   }
   public async keys(): Promise<KeyStatus> {
-    const data = await this.json(`${this.root()}/providers/keys`);
+    const data = await this.json(`${this.root()}/providers/keys?hints=1`);
     const parsed = ProviderKeyStatusSchema.safeParse(data);
     if (!parsed.success) throw new Error("Invalid key status.");
     return parsed.data;

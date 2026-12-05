@@ -67,7 +67,10 @@ export class ProviderKeys {
       where: { workspaceId: context.workspaceId, providerId },
     });
   }
-  public async configured(context: WorkspaceContext): Promise<ProviderKeyStatus> {
+  public async configured(
+    context: WorkspaceContext,
+    includeHints = false,
+  ): Promise<ProviderKeyStatus> {
     this.guard(context, false);
     const rows = await this.db.providerKey.findMany({
       where: { workspaceId: context.workspaceId },
@@ -96,15 +99,23 @@ export class ProviderKeys {
       }
 
       status[providerId] = true;
-      const hint = row.keyLast4 ?? last4(key);
-      if (hint === null) continue;
-      (status.keyLast4 ??= {})[providerId] = hint;
-      if (row.keyLast4 === null) {
-        // A replacement has a fresh nonce. Only repair the credential we just read.
+      if (!includeHints) continue;
+      const hint = last4(key);
+      if (hint !== null) (status.keyLast4 ??= {})[providerId] = hint;
+      if (context.role !== "OWNER" || row.keyLast4 === hint) continue;
+      try {
+        // Repair only the credential and suffix observed by this read.
         await this.db.providerKey.updateMany({
-          where: { workspaceId: context.workspaceId, providerId, nonce: row.nonce, keyLast4: null },
+          where: {
+            workspaceId: context.workspaceId,
+            providerId,
+            nonce: row.nonce,
+            keyLast4: row.keyLast4,
+          },
           data: { keyLast4: hint },
         });
+      } catch {
+        // Keep the derived hint and suppress query errors that may include credentials.
       }
     }
     return status;

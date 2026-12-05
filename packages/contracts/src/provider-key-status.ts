@@ -6,7 +6,10 @@ export const ProviderKeyStatusSchema = z
     gemini: z.boolean(),
     xai: z.boolean(),
     unreadable: z.array(ProviderKeyVendorSchema).optional(),
-    keyLast4: z.partialRecord(ProviderKeyVendorSchema, z.string().length(4)).optional(),
+    keyLast4: z
+      .partialRecord(ProviderKeyVendorSchema, z.string().length(4))
+      .refine((hints) => Object.values(hints).some((hint) => hint !== undefined))
+      .optional(),
   })
   .refine((status) => status.unreadable?.every((vendor) => !status[vendor]) ?? true)
   .refine((status) =>
