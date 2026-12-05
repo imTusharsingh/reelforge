@@ -96,7 +96,7 @@ export async function sendAuthorizedRenderLaunch(
 }
 
 /** Only a new-protocol row that never acquired a permit may rotate without operator proof. */
-export async function retireUnusedExpiredRender(
+async function retireUnusedExpiredRender(
   tx: Transaction,
   scope: RenderClaimScope,
 ): Promise<boolean> {
@@ -113,6 +113,33 @@ export async function retireUnusedExpiredRender(
       data: { reapedAt: now, stopRequestedAt: now },
     })
   ).count;
+}
+
+/**
+ * The reaper finalizes a never-permitted row (no permit, no ARN) once a stop or pause
+ * fences it. The permit update requires `reapedAt: null`, so that row can never send;
+ * after the stop clears, the claim may rotate without operator proof or a grant.
+ */
+async function finalizedUnsentRender(tx: Transaction, scope: RenderClaimScope): Promise<boolean> {
+  return !!(await tx.runRenderTask.findFirst({
+    where: {
+      ...renderTaskIdentity(scope),
+      dispatchAuthorized: false,
+      taskArn: null,
+      reapedAt: { not: null },
+      replacementAuthorizedActorId: null,
+      replacementDecisionId: null,
+    },
+    select: { attemptId: true },
+  }));
+}
+
+/** Rotate only a claim that provably never sent: expired before a permit, or finalized unsent. */
+export async function retireUnsentRender(
+  tx: Transaction,
+  scope: RenderClaimScope,
+): Promise<boolean> {
+  return (await retireUnusedExpiredRender(tx, scope)) || finalizedUnsentRender(tx, scope);
 }
 
 export async function renderSpendAllowed(db: Scoped, tx: Transaction, run: Run): Promise<boolean> {

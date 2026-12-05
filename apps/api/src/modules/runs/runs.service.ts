@@ -8,6 +8,7 @@ import {
   canAdvancePastRender,
   RENDER_RECONCILIATION_REQUIRED,
   RENDER_SHUTDOWN_CONFIRMED,
+  RENDER_WRITER_UPGRADE_REQUIRED,
 } from "./run-render-stage.js";
 import { MAX_SHOT_RESHOOTS, shotReshoots } from "./shot-reshoots.js";
 import { currentContext, formatTraceparent, parseTraceparent } from "@reelforge/observability";
@@ -212,6 +213,7 @@ export class RunsService {
       run.pauseReason === "EMERGENCY_STOP" ||
       run.pauseReason === ASSEMBLY_BUDGET_OVERRUN ||
       run.pauseReason === RENDER_RECONCILIATION_REQUIRED ||
+      run.pauseReason === RENDER_WRITER_UPGRADE_REQUIRED ||
       run.pauseReason === RENDER_SHUTDOWN_CONFIRMED ||
       run.pauseReason?.startsWith("RECONCILE_REQUIRED") ||
       run.pauseReason === "OPERATOR_ABANDONED" ||

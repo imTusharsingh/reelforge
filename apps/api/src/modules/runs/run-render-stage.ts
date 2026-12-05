@@ -53,6 +53,7 @@ export function preservesRenderDuringFinancialHold(reason: string | null): boole
   );
 }
 export const RENDER_RECONCILIATION_REQUIRED = "RENDER_RECONCILIATION_REQUIRED";
+export const RENDER_WRITER_UPGRADE_REQUIRED = "RENDER_WRITER_UPGRADE_REQUIRED";
 export const SAVED_CAPTION_PLAN_UNUSABLE = "SAVED_CAPTION_PLAN_UNUSABLE";
 const terminalError = z.object({ code: z.string().min(1), message: z.string().optional() });
 

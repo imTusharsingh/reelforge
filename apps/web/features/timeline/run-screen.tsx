@@ -23,6 +23,7 @@ import {
   canSettleTerminalText,
   dollars,
   recoverableAssemblyBudgetHold,
+  recoverableRenderWriterHold,
   runMetadata,
   runPauseLabel,
   runStateLabel,
@@ -228,7 +229,8 @@ function RunOperatorControls({
       <RenderRecoveryAction {...controls} detail={detail} />
       {(detail.run.pauseReason === "OPERATOR_ABANDONED" ||
         detail.run.pauseReason === "EMERGENCY_STOP" ||
-        recoverableAssemblyBudgetHold(detail)) && (
+        recoverableAssemblyBudgetHold(detail) ||
+        recoverableRenderWriterHold(detail)) && (
         <Button disabled={busy} onClick={() => void action("resume")}>
           Resume run
         </Button>

@@ -4,14 +4,28 @@ import {
   ASSEMBLY_BUDGET_OVERRUN,
   isRenderStage,
   preserveAssemblyBudgetHold,
+  RENDER_WRITER_UPGRADE_REQUIRED,
 } from "../runs/run-render-stage.js";
 import { z } from "zod";
 import type { LocalAssemblyFailure } from "../composition/local-assembly-failure.js";
 import type { RunsService } from "../runs/runs.service.js";
-import type { Context, Run } from "../runs/runs.types.js";
+import type { Context, Run, Scoped } from "../runs/runs.types.js";
 
 const attempts = z.object({ localRenderFailures: z.number().int().nonnegative() });
 const retryDelays = [5000, 15000];
+
+/**
+ * Budget holds on a Fargate stage, and a writer deployment that cannot read retained
+ * inputs, keep the paid inputs on the current stage; Resume re-checks the condition.
+ */
+async function heldOnStage(db: Scoped, current: Run, code: string): Promise<boolean> {
+  if (current.state !== "ASSEMBLING") return false;
+  if (code === RENDER_WRITER_UPGRADE_REQUIRED) return true;
+  return (
+    code === ASSEMBLY_BUDGET_OVERRUN &&
+    (process.env.RENDER_EXECUTOR === "fargate" || (await hasAdmittedFargateRender(db, current.id)))
+  );
+}
 
 export async function recordAssemblyFailure(
   runs: RunsService,
@@ -30,14 +44,13 @@ export async function recordAssemblyFailure(
         where: { runId: run.id, key: run.state, attempt: 1, state: "RUNNING" },
       });
       if (!step) return { value: { delay: null, drain: false }, payload: { stale: true } };
-      if (
-        current.state === "ASSEMBLING" &&
-        failure.code === ASSEMBLY_BUDGET_OVERRUN &&
-        (process.env.RENDER_EXECUTOR === "fargate" ||
-          (await hasAdmittedFargateRender(db, current.id)))
-      ) {
+      if (await heldOnStage(db, current, failure.code)) {
         const hold = await preserveAssemblyBudgetHold(db, current.id, step.id, failure.code);
-        return { ...hold, value: { delay: null, drain: false } };
+        const eventType =
+          failure.code === RENDER_WRITER_UPGRADE_REQUIRED
+            ? "assembly_local_failure"
+            : hold.eventType;
+        return { ...hold, eventType, value: { delay: null, drain: false } };
       }
       const prior = attempts.safeParse(step.error).data?.localRenderFailures ?? 0;
       const delay = failure.retryable ? (retryDelays[prior] ?? null) : null;
