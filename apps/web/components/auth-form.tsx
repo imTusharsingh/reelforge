@@ -1,6 +1,7 @@
 "use client";
-import { useState, type FormEvent, type JSX, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type JSX, type ReactNode } from "react";
 import Link from "next/link";
+import { GoogleSignIn } from "./google-sign-in";
 import { AccountEmailForm } from "./account-email-form";
 import { BrandLogo } from "./brand-logo";
 import { Icon } from "./ui/icon";
@@ -13,17 +14,33 @@ function errorText(error: unknown): string {
 export function AuthForm({
   onAuthenticated,
   initialMode = "signin",
+  googleClientId = null,
+  googleConfigFailed = false,
+  onRetryGoogleConfig,
   notice,
 }: {
   onAuthenticated: () => Promise<void>;
   initialMode?: AuthMode;
+  googleClientId?: string | null;
+  /** The provider config request failed (as opposed to Google sign-in being disabled). */
+  googleConfigFailed?: boolean;
+  onRetryGoogleConfig?: () => Promise<void>;
   notice?: ReactNode;
 }): JSX.Element {
   const state = useAuthFormState({ onAuthenticated, initialMode });
-  return <AuthFormView {...state} notice={notice} />;
+  return (
+    <AuthFormView
+      {...state}
+      googleClientId={googleClientId}
+      googleConfigFailed={googleConfigFailed}
+      onRetryGoogleConfig={onRetryGoogleConfig}
+      notice={notice}
+    />
+  );
 }
 type AuthFormState = {
   mode: AuthMode;
+  google: (credential: string) => Promise<void>;
   switchMode: (v: AuthMode) => void;
   email: string;
   setEmail: (v: string) => void;
@@ -37,6 +54,35 @@ type AuthFormState = {
   error: string;
   submit: (e: FormEvent<HTMLFormElement>) => Promise<void>;
 };
+function useSignIn(onAuthenticated: () => Promise<void>): {
+  busy: boolean;
+  error: string;
+  setError: (error: string) => void;
+  signIn: (action: () => Promise<unknown>) => Promise<void>;
+} {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const pending = useRef(false);
+  const signIn = async (action: () => Promise<unknown>): Promise<void> => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      await onAuthenticated();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+
+  return { busy, error, setError, signIn };
+}
+
 function useAuthFormState({
   onAuthenticated,
   initialMode,
@@ -49,29 +95,18 @@ function useAuthFormState({
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [visible, setVisible] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, setError, signIn } = useSignIn(onAuthenticated);
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     const validation = validateAuth(email, password, displayName, mode);
-    if (validation) {
-      setError(validation);
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      if (mode === "signin") await api.login(email.trim(), password);
-      else await api.register(email.trim(), password, displayName.trim());
-      await onAuthenticated();
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy(false);
-    }
+    if (validation) return setError(validation);
+    await signIn(() =>
+      mode === "signin"
+        ? api.login(email.trim(), password)
+        : api.register(email.trim(), password, displayName.trim()),
+    );
   };
-
   const switchMode = (next: AuthMode): void => {
     setMode(next);
     setPassword("");
@@ -81,6 +116,7 @@ function useAuthFormState({
 
   return {
     mode,
+    google: (credential) => signIn(() => api.googleLogin(credential)),
     switchMode,
     email,
     setEmail,
@@ -95,7 +131,14 @@ function useAuthFormState({
     submit,
   };
 }
-function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Element {
+function AuthFormView(
+  state: AuthFormState & {
+    notice?: ReactNode;
+    googleClientId: string | null;
+    googleConfigFailed: boolean;
+    onRetryGoogleConfig: (() => Promise<void>) | undefined;
+  },
+): JSX.Element {
   const { mode, switchMode, error, notice } = state;
   const [reset, setReset] = useState(false);
   return (
@@ -125,27 +168,13 @@ function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Elemen
               </Alert>
             )}
             <AuthFields {...state} />
-            <div className="rf-auth-links">
-              <button
-                type="button"
-                className="rf-text-button"
-                disabled={state.busy}
-                onClick={() => switchMode(mode === "signin" ? "register" : "signin")}
-              >
-                {mode === "signin" ? "Create an account" : "I already have an account"}
-              </button>
-              <button
-                type="button"
-                className="rf-text-button"
-                disabled={state.busy}
-                onClick={() => {
-                  switchMode("signin");
-                  setReset(true);
-                }}
-              >
-                Forgot password?
-              </button>
-            </div>
+            <GoogleSection {...state} />
+            <AuthLinks
+              mode={mode}
+              switchMode={switchMode}
+              busy={state.busy}
+              reset={() => setReset(true)}
+            />
           </>
         )}
         <Link href="/" className="rf-text-button">
@@ -153,6 +182,62 @@ function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Elemen
         </Link>
       </section>
     </main>
+  );
+}
+
+function GoogleSection({
+  googleClientId,
+  googleConfigFailed,
+  onRetryGoogleConfig,
+  google,
+}: Pick<AuthFormState, "google"> & {
+  googleClientId: string | null;
+  googleConfigFailed: boolean;
+  onRetryGoogleConfig: (() => Promise<void>) | undefined;
+}): JSX.Element {
+  return (
+    <>
+      {googleClientId && <GoogleSignIn clientId={googleClientId} onCredential={google} />}
+      {googleConfigFailed && onRetryGoogleConfig && (
+        <div className="rf-stack" role="status">
+          <p>Google sign-in could not be loaded. You can still use your email and password.</p>
+          <Button tone="secondary" onClick={() => void onRetryGoogleConfig()}>
+            Retry Google sign-in
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function AuthLinks({
+  mode,
+  switchMode,
+  busy,
+  reset,
+}: Pick<AuthFormState, "mode" | "switchMode" | "busy"> & { reset: () => void }): JSX.Element {
+  return (
+    <div className="rf-auth-links">
+      <button
+        type="button"
+        className="rf-text-button"
+        disabled={busy}
+        onClick={() => switchMode(mode === "signin" ? "register" : "signin")}
+      >
+        {mode === "signin" ? "Create an account" : "I already have an account"}
+      </button>
+      <button
+        type="button"
+        className="rf-text-button"
+        disabled={busy}
+        onClick={() => {
+          switchMode("signin");
+          reset();
+        }}
+      >
+        Forgot password?
+      </button>
+    </div>
   );
 }
 

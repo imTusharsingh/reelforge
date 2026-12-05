@@ -8,13 +8,13 @@ export function csrfFailureMessage(payload: unknown): string | undefined {
     : undefined;
 }
 
-function csrfTokenFromCookie(): string | undefined {
+export function csrfTokenFromCookie(name = "reelforge_csrf"): string | undefined {
   if (typeof document === "undefined") return undefined;
   return document.cookie
     .split(";")
     .map((part) => part.trim())
-    .find((part) => part.startsWith("reelforge_csrf="))
-    ?.slice("reelforge_csrf=".length);
+    .find((part) => part.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
 }
 
 export function withCsrf(init: RequestInit = {}): RequestInit {

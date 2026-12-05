@@ -21,9 +21,17 @@ it("shares subscriptions, heartbeats without moving the replay cursor and drains
     redis.duplicate.mockReturnValue(Object.assign(new EventEmitter(), redis));
     redis.subscribe.mockResolvedValue(1);
     redis.unsubscribe.mockResolvedValue(0);
-    const store = { events: vi.fn().mockResolvedValue([]) };
+    const store = {
+      db: { session: { findFirst: vi.fn().mockResolvedValue({ id: "session" }) } },
+      events: vi.fn().mockResolvedValue([]),
+    };
     const events = new RunsEvents(store as unknown as RunsStore, "redis://unused");
-    const context = { workspaceId: "scope", userId: "viewer", role: "VIEWER" as const };
+    const context = {
+      sessionId: "session",
+      workspaceId: "scope",
+      userId: "viewer",
+      role: "VIEWER" as const,
+    };
     const receive = vi.fn();
     const a = events.stream(context, "run", 7).subscribe(receive);
     const b = events.stream(context, "run", 9).subscribe(receive);
@@ -54,9 +62,17 @@ it("resubscribes active viewers on Redis recovery and cancels retries on last di
     redis.duplicate.mockReturnValue(connection);
     redis.subscribe.mockRejectedValueOnce(new Error("Redis offline")).mockResolvedValue(1);
     redis.unsubscribe.mockResolvedValue(0);
-    const store = { events: vi.fn().mockResolvedValue([]) };
+    const store = {
+      db: { session: { findFirst: vi.fn().mockResolvedValue({ id: "session" }) } },
+      events: vi.fn().mockResolvedValue([]),
+    };
     const events = new RunsEvents(store as unknown as RunsStore, "redis://unused");
-    const context = { workspaceId: "scope", userId: "viewer", role: "VIEWER" as const };
+    const context = {
+      sessionId: "session",
+      workspaceId: "scope",
+      userId: "viewer",
+      role: "VIEWER" as const,
+    };
     const sub = events.stream(context, "run", 3).subscribe();
     const second = events.stream(context, "run", 5).subscribe();
     await vi.advanceTimersByTimeAsync(0);
@@ -91,9 +107,17 @@ it("retries failed subscriptions on a timer without a new Redis ready event, but
     redis.duplicate.mockReturnValue(connection);
     redis.subscribe.mockRejectedValue(new Error("subscription failed"));
     redis.unsubscribe.mockResolvedValue(0);
-    const store = { events: vi.fn().mockResolvedValue([]) };
+    const store = {
+      db: { session: { findFirst: vi.fn().mockResolvedValue({ id: "session" }) } },
+      events: vi.fn().mockResolvedValue([]),
+    };
     const events = new RunsEvents(store as unknown as RunsStore, "redis://unused");
-    const context = { workspaceId: "scope", userId: "viewer", role: "VIEWER" as const };
+    const context = {
+      sessionId: "session",
+      workspaceId: "scope",
+      userId: "viewer",
+      role: "VIEWER" as const,
+    };
     const sub = events.stream(context, "run", 0).subscribe();
     await vi.advanceTimersByTimeAsync(1_999);
     expect(redis.subscribe).toHaveBeenCalledOnce();
@@ -113,9 +137,17 @@ it("keeps one Postgres-backed stream alive without Redis and clears its timers o
   vi.useFakeTimers();
   try {
     vi.clearAllMocks();
-    const store = { events: vi.fn().mockResolvedValue([]) };
+    const store = {
+      db: { session: { findFirst: vi.fn().mockResolvedValue({ id: "session" }) } },
+      events: vi.fn().mockResolvedValue([]),
+    };
     const events = new RunsEvents(store as unknown as RunsStore);
-    const context = { workspaceId: "scope", userId: "viewer", role: "VIEWER" as const };
+    const context = {
+      sessionId: "session",
+      workspaceId: "scope",
+      userId: "viewer",
+      role: "VIEWER" as const,
+    };
     const keepalive = vi.fn();
     const completed = vi.fn();
     const subscription = events.stream(context, "run", 12).subscribe({

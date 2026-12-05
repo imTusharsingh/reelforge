@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Test } from "@nestjs/testing";
@@ -100,7 +101,12 @@ describe.skipIf(databaseUrl === undefined)("C5 authenticated account HTTP routes
       .get("/api/v1/auth/me")
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    expect(Object.keys(result.body).sort()).toEqual(["displayName", "email", "userId"]);
+    const legacyProfile = z.strictObject({
+      userId: z.uuid(),
+      email: z.email(),
+      displayName: z.string().nullable(),
+    });
+    expect(legacyProfile.parse(result.body).userId).toBe(userId);
     for (const body of [
       { displayName: "   " },
       { displayName: "Name", email: "changed@example.com" },
@@ -117,7 +123,7 @@ describe.skipIf(databaseUrl === undefined)("C5 authenticated account HTTP routes
       .set("Authorization", `Bearer ${token}`)
       .send({ displayName: "  Creator  " })
       .expect(200);
-    expect(saved.body.displayName).toBe("Creator");
+    expect(legacyProfile.parse(saved.body).displayName).toBe("Creator");
     await request(app.getHttpServer() as never)
       .post("/api/v1/auth/me/password")
       .set("Authorization", `Bearer ${token}`)

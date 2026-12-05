@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { firstValueFrom, take, toArray, timeout } from "rxjs";
 import { DelayedError, Queue, Worker } from "bullmq";
 import { parseRedisConnection } from "./redis-connection.js";
-import { runsFixture, generating } from "./runs.fixture.js";
+import { runsFixture, viewerContext, generating } from "./runs.fixture.js";
 import { SessionLockBusy } from "./session-lock.js";
 import { RunsEvents } from "./runs.events.js";
 import { RunsQueue, RUN_QUEUE } from "./runs.queue.js";
@@ -23,8 +23,9 @@ describe.skipIf(!enabled)("V3 Redis/Postgres durability and streaming", () => {
     const t = await fixture.tenant();
     t.connect();
     const stream = t.runs.events!;
+    const context = await viewerContext(t);
     const events = firstValueFrom(
-      stream.stream(t.context, t.run.id, 0).pipe(take(4), toArray(), timeout(10000)),
+      stream.stream(context, t.run.id, 0).pipe(take(4), toArray(), timeout(10000)),
     );
     await t.engine.process(t.runs.job(t.context, t.run.id));
     // SCRIPTING adds one stage event and one transition.
@@ -32,11 +33,13 @@ describe.skipIf(!enabled)("V3 Redis/Postgres durability and streaming", () => {
     const first = await events;
     expect(first.map((e) => e.id)).toEqual(["1", "2", "3", "4"]);
     const reconnect = firstValueFrom(
-      stream.stream(t.context, t.run.id, 2).pipe(take(2), toArray(), timeout(10000)),
+      stream.stream(context, t.run.id, 2).pipe(take(2), toArray(), timeout(10000)),
     );
     expect((await reconnect).map((e) => e.id)).toEqual(["3", "4"]);
     const foreign = await fixture.tenant();
-    await expect(firstValueFrom(stream.stream(foreign.context, t.run.id, 0))).rejects.toThrow();
+    await expect(
+      firstValueFrom(stream.stream(await viewerContext(foreign), t.run.id, 0)),
+    ).rejects.toThrow();
   });
   it("a restarted worker polls stored job ids and the assembly parent waits for delayed children", async () => {
     const t = await fixture.tenant();

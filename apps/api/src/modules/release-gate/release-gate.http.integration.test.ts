@@ -53,7 +53,9 @@ const attackerChannelId = randomUUID();
 /** Routes intentionally outside a workspace scope, including account-level identity flows. */
 const REVIEWED_UNSCOPED_ROUTES: readonly string[] = [
   "GET /auth/csrf",
+  "GET /auth/google/config",
   "GET /auth/me",
+  "GET /auth/me/sign-in-methods",
   "GET /health",
   "GET /ops/metrics",
   "GET /social-accounts/oauth/:platform/callback",
@@ -73,6 +75,7 @@ const REVIEWED_UNSCOPED_ROUTES: readonly string[] = [
   "GET /workspaces",
   "PATCH /auth/me",
   "POST /auth/email-change/confirm",
+  "POST /auth/google",
   "POST /auth/login",
   "POST /auth/logout",
   "POST /auth/me/email-change",
@@ -309,6 +312,7 @@ suite("M20 release gate: tenant isolation, no live calls, and event contracts ov
     expect(unscoped).toEqual(REVIEWED_UNSCOPED_ROUTES.toSorted());
     // Signed-in account routes are user-scoped and require the existing auth guard.
     await request(server()).get(`${PREFIX}/auth/me`).expect(401);
+    await request(server()).get(`${PREFIX}/auth/me/sign-in-methods`).expect(401);
     await request(server()).patch(`${PREFIX}/auth/me`).send({ displayName: "Creator" }).expect(401);
     await request(server()).post(`${PREFIX}/auth/me/password`).send({}).expect(401);
     await request(server()).post(`${PREFIX}/auth/me/email-change`).send({}).expect(401);

@@ -221,6 +221,8 @@ model User {
   email                      String                @unique
   displayName                String?               @map("display_name")
   emailVerifiedAt            DateTime?             @map("email_verified_at") @db.Timestamptz(6)
+  suspendedAt                DateTime?             @map("suspended_at") @db.Timestamptz(6)
+  googleIdentity             GoogleIdentity?
   emailChallenges            EmailChallenge[]
   createdAt                  DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                  DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -338,6 +340,14 @@ model Workspace {
 
   @@unique([activeConfigSnapshotId])
   @@map("workspaces")
+}
+
+model GoogleIdentity {
+  sub    String @id
+  userId String @unique @map("user_id") @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("google_identities")
 }
 
 model PasswordCredential {

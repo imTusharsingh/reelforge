@@ -1279,3 +1279,16 @@ migration ADRs.
 ## 2026-11-27 — Issue #169 live-smoke fixes
 
 Sync Gemini completions use the original dispatch reference when the response omits an ID. An owner can confirm a terminal text attempt, book its reserved estimate and end the run. The patch also updates run recovery and streaming, usage categories and caps, Brief editing, onboarding and local setup. Verification and file inventory are recorded in the [M00 status report](../work-packages/M00-repository-governance-and-shared-contracts/STATUS.md#2026-11-27--issue-169).
+
+## 2026-12-05 — Google sign-in
+
+Implemented the GIS button and One Tap on Studio auth forms, local session issuance after verified Google identity linking, and runtime client ID discovery for prebuilt deployments. Added offline RSA/JWKS, browser component, and PostgreSQL lifecycle tests. [M01 handoff and verification](../work-packages/M01-identity-and-workspace/STATUS.md) · [Operator setup](GOOGLE_SIGN_IN.md)
+
+
+## 2026-12-05 — Google sign-in review round 1
+
+Restricted first links to authoritative Google addresses and locally verified accounts. Added transactional default workspace creation, session checks on streamed event batches, suspended-session logout, and Studio lifecycle fixes. The owner decision and deployment requirements are recorded in [ADR-030](DECISION_LOG.md#adr-030--google-sign-in-alongside-first-party-passwords). [Verification and file inventory](../work-packages/M01-identity-and-workspace/STATUS.md#round-1-review-2026-12-05)
+
+## 2026-12-06 — Google sign-in review round 2
+
+Kept existing `main` behaviour where the feature had changed it: password registration provisions no workspace, Google signup creates only the user (existing onboarding creates the first workspace), `GET /auth/me` keeps its v1 shape and sign-in methods moved to `GET /auth/me/sign-in-methods`. Streams now also close on membership removal or workspace archival, signed-in tabs follow sign-in and sign-out in other tabs, a Google config outage no longer looks like a disabled provider, JWKS rotation joins an in-flight refresh, and a credential-free logout succeeds. [Verification and file inventory](../work-packages/M01-identity-and-workspace/STATUS.md#round-2-review-2026-12-06)

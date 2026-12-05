@@ -26,3 +26,19 @@ export async function resolveCurrentRequest<T>(
     throw error;
   }
 }
+
+export function studioDestination(search: string): string {
+  const next = new URLSearchParams(search).get("next");
+  // Accept local Studio paths only. Check the normalized pathname too:
+  // removing dot segments can expose a second leading slash.
+  if (!next?.startsWith("/") || next.startsWith("//") || /[\\\p{Cc}]/u.test(next)) return "/";
+  const url = new URL(next, window.location.origin);
+  if (
+    url.origin !== window.location.origin ||
+    url.pathname.startsWith("//") ||
+    /%2f|%5c/i.test(url.pathname) ||
+    ["/sign-in", "/create-account"].includes(url.pathname.replace(/\/+$/, ""))
+  )
+    return "/";
+  return url.pathname + url.search + url.hash;
+}

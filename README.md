@@ -218,6 +218,10 @@ Set `PAID_TEXT_V3_ENABLED=1` on the API and worker to enable journaled paid text
 
 Scheduled discovery is opt-in. Set `DISCOVERY_ENABLED=true` and configure a positive `DISCOVERY_TEXT_ESTIMATE_USD` in major USD per grounded text request. Discovery can use YouTube search and paid Gemini text independently of a Short, under workspace budgets.
 
+## Google sign-in
+
+Set `GOOGLE_OAUTH_WEB_CLIENT_ID` on the API to enable the Google button and One Tap. Studio reads the public client ID at runtime. Set `AUTH_SIGNUP_ENABLED=false` to limit sign-in to existing accounts. [Google Cloud setup and deployment](docs/GOOGLE_SIGN_IN.md) · [ADR-030](docs/DECISION_LOG.md#adr-030--google-sign-in-alongside-first-party-passwords)
+
 ## YouTube publishing
 
 `PUBLISH_DRY_RUN=true` is the default, including when the variable is unset. After preflight, a dry run records completion locally without uploading or assigning a remote video ID. Automatic scheduling still needs a healthy YouTube account connected to the channel.
