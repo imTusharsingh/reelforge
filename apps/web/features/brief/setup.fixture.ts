@@ -82,6 +82,26 @@ type SetupStub = {
   fail: boolean;
   approved: number;
 };
+function readProviderKey(body: RequestInit["body"]): string | undefined {
+  if (typeof body !== "string") return undefined;
+  try {
+    const input: unknown = JSON.parse(body);
+    if (typeof input !== "object" || input === null || !("key" in input)) return undefined;
+    const { key } = input;
+    if (
+      Object.keys(input).length === 1 &&
+      typeof key === "string" &&
+      key.length > 0 &&
+      key.length <= 4096 &&
+      !/\s/.test(key)
+    )
+      return key;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 export function setupStub(): SetupStub {
   const state: SetupStub = {
     calls: [] as { path: string; method: string }[],
@@ -135,16 +155,16 @@ export function setupStub(): SetupStub {
       const provider = path.split("/").at(-2);
       if (provider === "gemini" || provider === "xai") {
         if (method !== "PUT" && method !== "DELETE") return new Response(null, { status: 405 });
+        const key = method === "PUT" ? readProviderKey(init?.body) : undefined;
+        if (method === "PUT" && key === undefined)
+          return Response.json({ code: "INVALID_KEY" }, { status: 400 });
         state.keys[provider] = method === "PUT";
         const unreadable = state.keys.unreadable?.filter((vendor) => vendor !== provider);
         if (unreadable?.length) state.keys.unreadable = unreadable;
         else delete state.keys.unreadable;
         delete state.keys.keyLast4?.[provider];
-        if (method === "PUT") {
-          const { key } = JSON.parse(String(init?.body));
-          if (typeof key === "string" && key.length >= 8)
-            (state.keys.keyLast4 ??= {})[provider] = key.slice(-4);
-        }
+        if (key !== undefined && key.length >= 8)
+          (state.keys.keyLast4 ??= {})[provider] = key.slice(-4);
         if (state.keys.keyLast4 && Object.keys(state.keys.keyLast4).length === 0)
           delete state.keys.keyLast4;
       }

@@ -1,4 +1,5 @@
-import type { ExecutionContext } from "@nestjs/common";
+import { isDeepStrictEqual } from "node:util";
+import { HttpException, type ExecutionContext } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { defaultProviderModels } from "@reelforge/ai-providers";
@@ -42,13 +43,19 @@ function setup(): {
     delegate,
   };
 }
+async function rejectsWithCode(operation: Promise<unknown>, expected: string): Promise<boolean> {
+  const failure: unknown = await operation.catch((cause: unknown) => cause);
+  if (!(failure instanceof HttpException)) return false;
+  const response = failure.getResponse();
+  return typeof response === "object" && "code" in response && response.code === expected;
+}
 afterEach(() => vi.unstubAllEnvs());
 describe("write-only provider credentials", () => {
   it("encrypts at rest, never echoes keys and binds AAD to workspace/provider", async () => {
     const { keys, delegate } = setup();
     const logger = vi.spyOn(console, "log").mockImplementation(() => {});
     const result = await keys.write(context, "gemini", { key: key });
-    expect(result).toEqual({ configured: true });
+    expect(isDeepStrictEqual(result, { configured: true })).toBe(true);
     expect(JSON.stringify(delegate.upsert.mock.calls).includes(key)).toBe(false);
     const encrypted = delegate.upsert.mock.calls[0]![0].create;
     delegate.findUnique.mockResolvedValue(encrypted);
@@ -56,18 +63,26 @@ describe("write-only provider credentials", () => {
     await expect(keys.resolve({ ...context, workspaceId: "other" }, "gemini")).rejects.toThrow();
     await expect(keys.resolve(context, "xai")).rejects.toThrow();
     delegate.findMany.mockResolvedValue([encrypted]);
-    expect(await keys.configured(context, true)).toEqual({
-      gemini: true,
-      xai: false,
-      keyLast4: { gemini: key.slice(-4) },
-    });
+    expect(
+      isDeepStrictEqual(await keys.configured(context, true), {
+        gemini: true,
+        xai: false,
+        keyLast4: { gemini: key.slice(-4) },
+      }),
+    ).toBe(true);
     expect(delegate.updateMany.mock.calls.length).toBe(0);
     expect(logger.mock.calls.length).toBe(0);
     logger.mockRestore();
     await keys.remove(context, "gemini");
-    expect(delegate.deleteMany).toHaveBeenCalledWith({
-      where: { workspaceId: context.workspaceId, providerId: "gemini" },
-    });
+    expect(
+      isDeepStrictEqual(delegate.deleteMany.mock.calls, [
+        [
+          {
+            where: { workspaceId: context.workspaceId, providerId: "gemini" },
+          },
+        ],
+      ]),
+    ).toBe(true);
   });
   it("conditions a lazy hint write on the exact legacy credential read", async () => {
     const { keys, delegate, vault } = setup();
@@ -77,11 +92,15 @@ describe("write-only provider credentials", () => {
     await keys.configured(context, true);
     expect(delegate.updateMany.mock.calls.length).toBe(1);
     const { where, data } = delegate.updateMany.mock.calls[0]![0];
-    expect(where.nonce === encrypted.nonce).toBe(true);
-    expect(where.workspaceId).toBe(context.workspaceId);
-    expect(where.providerId).toBe("gemini");
-    expect(where.keyLast4).toBeNull();
-    expect(data).toEqual({ keyLast4: key.slice(-4) });
+    expect(
+      isDeepStrictEqual(where, {
+        workspaceId: context.workspaceId,
+        providerId: "gemini",
+        nonce: encrypted.nonce,
+        keyLast4: null,
+      }),
+    ).toBe(true);
+    expect(isDeepStrictEqual(data, { keyLast4: key.slice(-4) })).toBe(true);
     expect(delegate.upsert.mock.calls.length).toBe(0);
   });
   it("derives and repairs a stale suffix after only the encrypted fields change", async () => {
@@ -92,25 +111,31 @@ describe("write-only provider credentials", () => {
     const encrypted = vault.encrypt(replacement, `${context.workspaceId}:gemini`);
     delegate.findMany.mockResolvedValue([{ ...original, ...encrypted }]);
 
-    expect(await keys.configured(context, true)).toEqual({
-      gemini: true,
-      xai: false,
-      keyLast4: { gemini: replacement.slice(-4) },
-    });
+    expect(
+      isDeepStrictEqual(await keys.configured(context, true), {
+        gemini: true,
+        xai: false,
+        keyLast4: { gemini: replacement.slice(-4) },
+      }),
+    ).toBe(true);
     expect(delegate.updateMany.mock.calls.length).toBe(1);
     const { where, data } = delegate.updateMany.mock.calls[0]![0];
-    expect(where.nonce === encrypted.nonce).toBe(true);
-    expect(where.workspaceId).toBe(context.workspaceId);
-    expect(where.providerId).toBe("gemini");
-    expect(where.keyLast4).toBe(key.slice(-4));
-    expect(data).toEqual({ keyLast4: replacement.slice(-4) });
+    expect(
+      isDeepStrictEqual(where, {
+        workspaceId: context.workspaceId,
+        providerId: "gemini",
+        nonce: encrypted.nonce,
+        keyLast4: key.slice(-4),
+      }),
+    ).toBe(true);
+    expect(isDeepStrictEqual(data, { keyLast4: replacement.slice(-4) })).toBe(true);
   });
   it("omits the hint on a short legacy key and rejects short replacements", async () => {
     const { keys, delegate, vault } = setup();
     const short = "aB1".repeat(2);
-    await expect(keys.write(context, "gemini", { key: short })).rejects.toMatchObject({
-      response: { code: "INVALID_KEY" },
-    });
+    expect(
+      await rejectsWithCode(keys.write(context, "gemini", { key: short }), "INVALID_KEY"),
+    ).toBe(true);
     expect(delegate.upsert.mock.calls.length).toBe(0);
     delegate.findMany.mockResolvedValue([
       {
@@ -119,11 +144,13 @@ describe("write-only provider credentials", () => {
         ...vault.encrypt(short, `${context.workspaceId}:gemini`),
       },
     ]);
-    expect(await keys.configured(context, true)).toEqual({
-      gemini: false,
-      xai: false,
-      unreadable: ["gemini"],
-    });
+    expect(
+      isDeepStrictEqual(await keys.configured(context, true), {
+        gemini: false,
+        xai: false,
+        unreadable: ["gemini"],
+      }),
+    ).toBe(true);
     expect(delegate.updateMany.mock.calls.length).toBe(0);
   });
   it("rejects viewer/editor writes, absent context, invalid input and unconfigured encryption", async () => {
@@ -160,11 +187,13 @@ describe("write-only provider credentials", () => {
     );
     const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("live forbidden"));
     try {
-      expect(await failedVault.configured(context, true)).toEqual({
-        gemini: false,
-        xai: false,
-        unreadable: ["gemini"],
-      });
+      expect(
+        isDeepStrictEqual(await failedVault.configured(context, true), {
+          gemini: false,
+          xai: false,
+          unreadable: ["gemini"],
+        }),
+      ).toBe(true);
       expect(fetcher.mock.calls.length).toBe(0);
     } finally {
       fetcher.mockRestore();
@@ -172,12 +201,10 @@ describe("write-only provider credentials", () => {
   });
   it("rejects malformed keys before encryption and storage", async () => {
     const { keys, delegate } = setup();
-    await expect(keys.write(context, "gemini", { key: ` ${key}` })).rejects.toMatchObject({
-      response: { code: "INVALID_KEY" },
-    });
-    await expect(keys.write(context, "xai", { key })).rejects.toMatchObject({
-      response: { code: "INVALID_KEY" },
-    });
+    expect(
+      await rejectsWithCode(keys.write(context, "gemini", { key: ` ${key}` }), "INVALID_KEY"),
+    ).toBe(true);
+    expect(await rejectsWithCode(keys.write(context, "xai", { key }), "INVALID_KEY")).toBe(true);
     expect(delegate.upsert.mock.calls.length).toBe(0);
   });
   it.each(["development", "production"])(
@@ -187,13 +214,15 @@ describe("write-only provider credentials", () => {
       vi.stubEnv("NODE_ENV", mode);
       vi.stubEnv("GEMINI_API_KEY", key);
       vi.stubEnv("XAI_API_KEY", "xai-" + "bC2".repeat(12));
-      expect(await keys.configured(context)).toEqual({ gemini: false, xai: false });
+      expect(isDeepStrictEqual(await keys.configured(context), { gemini: false, xai: false })).toBe(
+        true,
+      );
       expect(await keys.resolve(context, "gemini")).toBeUndefined();
       expect(await keys.resolve(context, "xai")).toBeUndefined();
       expect(await keys.insightKey({ ...context, role: "EDITOR" })).toBeUndefined();
-      await expect(keys.requireGenerationKey(context)).rejects.toMatchObject({
-        response: { code: "WORKSPACE_GEMINI_KEY_REQUIRED" },
-      });
+      expect(
+        await rejectsWithCode(keys.requireGenerationKey(context), "WORKSPACE_GEMINI_KEY_REQUIRED"),
+      ).toBe(true);
       const workspaceKey = "AIza" + "mR4".repeat(12);
       await keys.write(context, "gemini", { key: workspaceKey });
       delegate.findUnique.mockResolvedValue(delegate.upsert.mock.calls[0]![0].create);
@@ -219,13 +248,15 @@ describe("write-only provider credentials", () => {
       vi.stubEnv(`GEMINI_${name}_MODEL`, name.toLowerCase());
     vi.stubEnv("XAI_VIDEO_MODEL", "fallback");
     const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("live forbidden"));
-    expect(await controller.write(request, context.workspaceId, "gemini", { key })).toEqual({
-      configured: true,
-    });
+    expect(
+      isDeepStrictEqual(await controller.write(request, context.workspaceId, "gemini", { key }), {
+        configured: true,
+      }),
+    ).toBe(true);
     const encrypted = delegate.upsert.mock.calls[0]![0].create;
     delegate.findMany.mockResolvedValue([{ ...encrypted, keyLast4: null }]);
     const legacy = await controller.status(request, context.workspaceId);
-    expect(legacy).toEqual({ gemini: true, xai: false });
+    expect(isDeepStrictEqual(legacy, { gemini: true, xai: false })).toBe(true);
     expect(delegate.updateMany.mock.calls.length).toBe(0);
     const health = await controller.health(request, context.workspaceId);
     const healthBody = JSON.stringify(health);
@@ -240,18 +271,28 @@ describe("write-only provider credentials", () => {
       expect(body.includes(privateValue)).toBe(false);
       expect(healthBody.includes(privateValue)).toBe(false);
     }
-    expect(status).toEqual({ gemini: true, xai: false, keyLast4: { gemini: key.slice(-4) } });
+    expect(
+      isDeepStrictEqual(status, { gemini: true, xai: false, keyLast4: { gemini: key.slice(-4) } }),
+    ).toBe(true);
     expect(delegate.updateMany.mock.calls.length).toBe(1);
 
     await controller.remove(request, context.workspaceId, "gemini");
-    expect(delegate.deleteMany).toHaveBeenCalledExactlyOnceWith({
-      where: { workspaceId: context.workspaceId, providerId: "gemini" },
-    });
+    expect(
+      isDeepStrictEqual(delegate.deleteMany.mock.calls, [
+        [
+          {
+            where: { workspaceId: context.workspaceId, providerId: "gemini" },
+          },
+        ],
+      ]),
+    ).toBe(true);
     delegate.findMany.mockResolvedValue([]);
-    expect(await controller.status(request, context.workspaceId, "1")).toEqual({
-      gemini: false,
-      xai: false,
-    });
+    expect(
+      isDeepStrictEqual(await controller.status(request, context.workspaceId, "1"), {
+        gemini: false,
+        xai: false,
+      }),
+    ).toBe(true);
     expect(fetcher.mock.calls.length).toBe(0);
     fetcher.mockRestore();
     workspaces.context.mockRejectedValue(new Error("Cross-workspace access denied"));
@@ -290,8 +331,14 @@ describe("write-only provider credentials", () => {
         for (const value of [key, encrypted.ciphertext, encrypted.nonce, encrypted.tag])
           expect(response.text.includes(value)).toBe(false);
       }
-      expect(legacy.body).toEqual({ gemini: true, xai: false });
-      expect(optIn.body).toEqual({ gemini: true, xai: false, keyLast4: { gemini: key.slice(-4) } });
+      expect(isDeepStrictEqual(legacy.body, { gemini: true, xai: false })).toBe(true);
+      expect(
+        isDeepStrictEqual(optIn.body, {
+          gemini: true,
+          xai: false,
+          keyLast4: { gemini: key.slice(-4) },
+        }),
+      ).toBe(true);
       expect(delegate.updateMany.mock.calls.length).toBe(1);
     } finally {
       await app.close();
@@ -311,11 +358,13 @@ describe("write-only provider credentials", () => {
         {} as ProvidersRuntime,
       );
       const request = { principal: { userId: context.userId } } as AuthenticatedRequest;
-      expect(await controller.status(request, context.workspaceId, "1")).toEqual({
-        gemini: true,
-        xai: false,
-        keyLast4: { gemini: key.slice(-4) },
-      });
+      expect(
+        isDeepStrictEqual(await controller.status(request, context.workspaceId, "1"), {
+          gemini: true,
+          xai: false,
+          keyLast4: { gemini: key.slice(-4) },
+        }),
+      ).toBe(true);
       expect(delegate.updateMany.mock.calls.length).toBe(role === "OWNER" ? 1 : 0);
     },
   );

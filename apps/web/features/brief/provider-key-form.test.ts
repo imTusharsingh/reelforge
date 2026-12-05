@@ -5,7 +5,7 @@ import { WorkspaceProvider, useActiveWorkspace } from "../../components/studio-w
 import { useGenerationKeys } from "../../components/studio-resources";
 import { ProviderSettings } from "./settings";
 import { change, container, render, root, stub, submit } from "./screens-harness.fixture";
-import { workspaceId } from "./setup.fixture";
+import { setupStub, workspaceId } from "./setup.fixture";
 
 function Ready(): JSX.Element {
   const keys = useGenerationKeys(useActiveWorkspace().id);
@@ -57,7 +57,8 @@ it("keeps a saved key masked and writes only after themed replacement confirmati
   expect(accessibleBadge.textContent === "Configured key ending in a1b2").toBe(true);
   expect(input.placeholder).toContain("Saved key");
   expect(input.value === "").toBe(true);
-  await change("#key-gemini", "fixture-replacement");
+  const replacement = "fixture-replacement";
+  await change("#key-gemini", replacement);
   await act(async () => button("Show key", card).click());
   expect(input.type).toBe("text");
   await act(async () => button("Hide key", card).click());
@@ -78,8 +79,49 @@ it("keeps a saved key masked and writes only after themed replacement confirmati
   expect(input.value === "").toBe(true);
   expect(input.placeholder).toContain("Saved key");
   expect(badge.textContent === "Configured ••••ment key ending in ment").toBe(true);
-  expect(container.innerHTML.includes("fixture-replacement")).toBe(false);
+  expect(container.innerHTML.includes(replacement)).toBe(false);
   nativeConfirm.mockRestore();
+});
+
+it("keeps the saved hint visible when a replacement is rejected", async () => {
+  stub.keys.gemini = true;
+  stub.keys.keyLast4 = { gemini: "a1b2" };
+  await render(createElement(ProviderSettings));
+  const card = container.querySelector('section[aria-labelledby="provider-gemini"]')!;
+  const dialog = card.querySelector("dialog")!;
+  Object.defineProperties(dialog, {
+    showModal: { value: () => dialog.setAttribute("open", "") },
+    close: { value: () => dialog.removeAttribute("open") },
+  });
+
+  const invalidKey = "fixture replacement";
+  await change("#key-gemini", invalidKey);
+  await submit('section[aria-labelledby="provider-gemini"] form');
+  await act(async () => button("Confirm replacement", dialog).click());
+  expect(
+    card.querySelector('[role="alert"]')?.textContent?.includes("Enter a valid provider key."),
+  ).toBe(true);
+
+  // Remount to verify the displayed hint comes from a fresh status read.
+  await render(null);
+  await render(createElement(ProviderSettings));
+  const badge = container.querySelector(
+    'section[aria-labelledby="provider-gemini"] [role="status"]',
+  );
+  expect(badge?.textContent === "Configured ••••a1b2 key ending in a1b2").toBe(true);
+  expect(container.innerHTML.includes(invalidKey)).toBe(false);
+});
+
+it("rejects malformed and missing PUT bodies without changing saved status", async () => {
+  const fixture = setupStub();
+  fixture.keys = { gemini: true, xai: false, keyLast4: { gemini: "a1b2" }, unreadable: ["xai"] };
+  const before = JSON.stringify(fixture.keys);
+  const path = `/api/v1/workspaces/${workspaceId}/providers/gemini/key`;
+  for (const body of [undefined, "{", "null", "{}", '{"key":42}', '{"key":""}']) {
+    const response = await fixture.fetch(path, { method: "PUT", body: body ?? null });
+    expect(response.status).toBe(400);
+    expect(JSON.stringify(fixture.keys) === before).toBe(true);
+  }
 });
 
 it("ignores a late readiness result from the previously selected workspace", async () => {
