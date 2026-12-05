@@ -90,6 +90,10 @@ async function checkAdoptableRender(
   task: ParkedTask,
 ): Promise<boolean> {
   let outcome = await verifyOriginal(runs, task, !!task.reapedAt, true);
+  if (outcome === "absent" && !task.reapedAt)
+    throw new ConflictException(
+      "No saved completion yet. Once the original ECS task stops, you can explicitly retire it.",
+    );
   if (outcome === "invalid" && !task.reapedAt) {
     const arn = await stoppedArn(runs, task);
     outcome = await verifyOriginal(runs, task, true, true);
@@ -100,7 +104,7 @@ async function checkAdoptableRender(
   }
   if (outcome === "absent")
     throw new ConflictException(
-      "No saved completion could be verified. Check for missing media. Once the original ECS task stops, you can explicitly retire it.",
+      "No saved completion could be verified. Check for missing media. You can explicitly retire the stopped render.",
     );
   if (outcome === "invalid")
     throw new ConflictException(

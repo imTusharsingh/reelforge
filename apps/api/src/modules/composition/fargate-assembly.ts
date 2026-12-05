@@ -56,32 +56,31 @@ export async function fargateAssembly(request: Request): Promise<StoragePutResul
   const { store, storage, scope, context } = request;
   const reference = taskReference.parse(scope);
   if (scope.replacement) return inspectRender(request, reference);
+  const completion = await readRenderCompletion(storage, reference).then(
+    (receipt) => ({ receipt }),
+    (error: unknown) => ({ error }),
+  );
+  // The reaper may record shutdown while the storage probe is in flight.
   const expiring = await expiredRenderJournal(store, scope);
-  const ready = await (
-    expiring?.reapedAt
-      ? stoppedRenderReceipt(storage, reference)
-      : readRenderCompletion(storage, reference)
-  ).catch(async (error: unknown) => {
-    // An unavailable storage service must not keep waking a task already parked by the reaper.
+  if (expiring?.reapedAt) return completionAfterStop(request, reference);
+  if ("error" in completion) {
     if (
-      expiring?.reapedAt ||
       expiring?.reconciliationBlockedAt ||
       expiring?.cleanupBlockedAt ||
-      error instanceof InvalidRenderOutput
+      completion.error instanceof InvalidRenderOutput
     )
       return parkFargateRender(store, context, scope);
-    throw error;
-  });
-  if (ready) return ready;
+    throw completion.error;
+  }
+  if (completion.receipt) return completion.receipt;
   if (expiring) {
-    if (expiring.reconciliationBlockedAt || expiring.cleanupBlockedAt)
+    if (
+      expiring.reconciliationBlockedAt ||
+      expiring.cleanupBlockedAt ||
+      expiredReconciliation(expiring.reapAfter.getTime())
+    )
       return parkFargateRender(store, context, scope);
-    if (!expiring.reapedAt) {
-      if (expiredReconciliation(expiring.reapAfter.getTime()))
-        return parkFargateRender(store, context, scope);
-      throw new AssemblyInterrupted(reconcileEveryMs);
-    }
-    return completionAfterStop(request, reference);
+    throw new AssemblyInterrupted(reconcileEveryMs);
   }
   return inspectRender(request, reference);
 }
@@ -163,7 +162,9 @@ async function completionAfterStop(
   stoppedArn?: string,
 ): Promise<StoragePutResult> {
   // Re-read after shutdown. If storage is unavailable the owner can retry verification.
-  const result = await readRenderCompletion(storage, reference).catch(() => null);
+  const result = await (
+    stoppedArn ? readRenderCompletion(storage, reference) : stoppedRenderReceipt(storage, reference)
+  ).catch(() => null);
   if (result) return result;
   return parkFargateRender(store, context, scope, stoppedArn);
 }
