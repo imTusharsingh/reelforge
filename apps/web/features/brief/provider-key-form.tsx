@@ -24,6 +24,7 @@ type KeyFormProps = {
   provider: keyof typeof providers;
   configured: boolean | null;
   unreadable?: boolean;
+  keyLast4?: string | undefined;
   client: SetupPorts;
   editable: boolean;
   onSaved: () => void;
@@ -107,6 +108,7 @@ export function ProviderKeyForm(props: KeyFormProps): JSX.Element {
                 : configured
                   ? "Configured"
                   : "Not configured"}
+            {configured && !unreadable && props.keyLast4 && ` ••••${props.keyLast4}`}
           </Badge>
         </div>
       </header>
@@ -153,7 +155,7 @@ function EditableKey({
             aria-describedby={configured ? `key-${provider}-hint` : undefined}
             autoCapitalize="off"
             spellCheck={false}
-            placeholder={configured ? "••••••••••••  Saved key" : "Paste API key"}
+            placeholder={configured ? "Saved key" : "Paste API key"}
             required
             disabled={busy || configured === null}
           />

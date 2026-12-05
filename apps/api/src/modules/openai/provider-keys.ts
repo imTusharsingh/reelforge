@@ -6,6 +6,7 @@ import {
   Injectable,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import { ProviderKeyVendorSchema, type ProviderKeyStatus } from "@reelforge/contracts";
 import { z } from "zod";
 import type { Database, WorkspaceContext } from "../identity/identity.types.js";
 import { TokenVault } from "../social-accounts/token-vault.js";
@@ -22,12 +23,14 @@ export class ProviderKeyUnavailable extends ServiceUnavailableException {
   }
 }
 
-const vendorSchema = z.enum(["gemini", "xai"]);
 const keySchema = z.object({ key: z.string().max(4096) }).strict();
-export type Vendor = z.infer<typeof vendorSchema>;
-export type ProviderKeyStatus = Record<Vendor, boolean> & { unreadable?: Vendor[] };
+export type Vendor = z.infer<typeof ProviderKeyVendorSchema>;
+
+function last4(key: string): string | null {
+  return key.length >= 8 ? key.slice(-4) : null;
+}
 export function parseVendor(value: string): Vendor {
-  const parsed = vendorSchema.safeParse(value);
+  const parsed = ProviderKeyVendorSchema.safeParse(value);
   if (!parsed.success) throw new BadRequestException("Unsupported provider");
   return parsed.data;
 }
@@ -50,10 +53,11 @@ export class ProviderKeys {
     if (issue)
       throw new BadRequestException({ code: issue, message: "Enter a valid provider key" });
     const encrypted = this.vault.encrypt(parsed.data.key, `${context.workspaceId}:${providerId}`);
+    const credential = { ...encrypted, keyLast4: last4(parsed.data.key) };
     await this.db.providerKey.upsert({
       where: { workspaceId_providerId: { workspaceId: context.workspaceId, providerId } },
-      create: { workspaceId: context.workspaceId, providerId, ...encrypted },
-      update: encrypted,
+      create: { workspaceId: context.workspaceId, providerId, ...credential },
+      update: credential,
     });
     return { configured: true };
   }
@@ -67,19 +71,40 @@ export class ProviderKeys {
     this.guard(context, false);
     const rows = await this.db.providerKey.findMany({
       where: { workspaceId: context.workspaceId },
-      select: { providerId: true, ciphertext: true, nonce: true, tag: true, keyVersion: true },
+      select: {
+        providerId: true,
+        ciphertext: true,
+        nonce: true,
+        tag: true,
+        keyVersion: true,
+        keyLast4: true,
+      },
     });
     const status: ProviderKeyStatus = { gemini: false, xai: false };
     for (const row of rows) {
-      const vendor = vendorSchema.safeParse(row.providerId);
+      const vendor = ProviderKeyVendorSchema.safeParse(row.providerId);
       if (!vendor.success) continue;
+      const providerId = vendor.data;
+      let key: string;
       try {
-        if (providerKeyIssue(vendor.data, this.decrypt(context, vendor.data, row)))
-          throw new ProviderKeyUnavailable();
-        status[vendor.data] = true;
+        key = this.decrypt(context, providerId, row);
+        if (providerKeyIssue(providerId, key)) throw new ProviderKeyUnavailable();
       } catch (error) {
         if (!(error instanceof ProviderKeyUnavailable)) throw error;
-        (status.unreadable ??= []).push(vendor.data);
+        (status.unreadable ??= []).push(providerId);
+        continue;
+      }
+
+      status[providerId] = true;
+      const hint = row.keyLast4 ?? last4(key);
+      if (hint === null) continue;
+      (status.keyLast4 ??= {})[providerId] = hint;
+      if (row.keyLast4 === null) {
+        // A replacement has a fresh nonce. Only repair the credential we just read.
+        await this.db.providerKey.updateMany({
+          where: { workspaceId: context.workspaceId, providerId, nonce: row.nonce, keyLast4: null },
+          data: { keyLast4: hint },
+        });
       }
     }
     return status;

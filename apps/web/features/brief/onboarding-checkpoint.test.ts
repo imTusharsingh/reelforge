@@ -129,6 +129,11 @@ it("allows first-time owners to save either key or leave without queueing a Shor
     method: "PUT",
   });
   expect(container.querySelector<HTMLInputElement>("#key-gemini")?.value).toBe("");
+  expect(
+    container.querySelector('section[aria-labelledby="provider-gemini"] [role="status"]')
+      ?.textContent,
+  ).toContain(`••••${entered.slice(-4)}`);
+  expect(container.innerHTML.includes(entered)).toBe(false);
   expect(JSON.stringify(history.state)).not.toContain(entered);
   expect(JSON.stringify(sessionStorage)).not.toContain(entered);
 

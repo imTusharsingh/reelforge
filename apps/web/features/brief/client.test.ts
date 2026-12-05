@@ -57,7 +57,7 @@ describe("V7 HTTP ports", () => {
       idempotencyKey: "stable-key",
     });
   });
-  it("returns only key configuration flags and never reads a key-write response", async () => {
+  it("returns only key status and never reads a key-write response", async () => {
     const log = vi.spyOn(console, "log");
     const error = vi.spyOn(console, "error");
     const json = vi.fn(() => {
@@ -82,7 +82,7 @@ describe("V7 HTTP ports", () => {
     const safe = new BriefClient(workspaceId, stub.fetch);
     expect(await safe.keys()).toEqual({ gemini: false, xai: false });
     await safe.saveKey("xai", "fixture-secret");
-    expect(await safe.keys()).toEqual({ gemini: false, xai: true });
+    expect(await safe.keys()).toEqual({ gemini: false, xai: true, keyLast4: { xai: "cret" } });
   });
   it.each([403, 500])("does not propagate secret-bearing error bodies (%s)", async (status) => {
     const client = new BriefClient(workspaceId, async () =>
@@ -144,6 +144,11 @@ describe("V7 HTTP ports", () => {
       {},
       { gemini: true, xai: false, key: "fixture-secret" },
       { gemini: "secret", xai: false },
+      { gemini: true, xai: false, unreadable: ["gemini"] },
+      { gemini: true, xai: false, keyLast4: { gemini: "abc" } },
+      { gemini: true, xai: false, keyLast4: { gemini: "abcde" } },
+      { gemini: true, xai: false, keyLast4: { unknown: "a1b2" } },
+      { gemini: false, xai: false, unreadable: ["gemini"], keyLast4: { gemini: "a1b2" } },
     ])
       await expect(value(data).keys()).rejects.toThrow("key status");
     const stub = setupStub();

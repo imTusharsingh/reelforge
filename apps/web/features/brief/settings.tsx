@@ -10,7 +10,8 @@ import { StudioLink } from "../../components/studio-link";
 import { Skeleton } from "../../components/ui/studio";
 import styles from "./provider-settings.module.css";
 
-const ownerHint = "Keys are encrypted and never displayed. Configured means saved, not tested.";
+const ownerHint =
+  "Keys are encrypted. Only the last four characters are shown when available. Saving a key does not test it.";
 const memberHint = "Only workspace owners can add or replace provider keys.";
 
 export function ProviderSettings(): JSX.Element {
@@ -57,6 +58,7 @@ export function WorkspaceProviderKeys({
             key={provider}
             provider={provider}
             configured={loading || error ? null : (status?.[provider] ?? null)}
+            keyLast4={status?.keyLast4?.[provider]}
             unreadable={!loading && !error && status?.unreadable?.includes(provider) === true}
             client={new BriefClient(workspaceId)}
             editable={editable}

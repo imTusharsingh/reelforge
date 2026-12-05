@@ -31,18 +31,52 @@ describe.skipIf(!url)("workspace provider key persistence", () => {
     const row = await db.providerKey.findUniqueOrThrow({
       where: { workspaceId_providerId: { workspaceId: first, providerId: "gemini" } },
     });
-    expect(row.ciphertext).not.toContain(key);
+    expect(row.ciphertext.includes(key)).toBe(false);
+    expect(row.keyLast4).toBe(key.slice(-4));
     expect(row.schemaVersion).toBe("1.0");
     expect(await keys.configured({ ...context, workspaceId: second })).toEqual({
       gemini: false,
       xai: false,
     });
     await keys.remove({ ...context, workspaceId: second }, "gemini");
-    expect((await keys.configured(context)).gemini).toBe(true);
+    const replacement = "AIza" + "mR4".repeat(12);
+    await keys.write(context, "gemini", { key: replacement });
+    expect(await keys.configured(context)).toEqual({
+      gemini: true,
+      xai: false,
+      keyLast4: { gemini: replacement.slice(-4) },
+    });
     await expect(
       keys.write({ ...context, role: "VIEWER" }, "gemini", { key: "forbidden" }),
     ).rejects.toThrow();
     await keys.remove(context, "gemini");
-    expect((await keys.configured(context)).gemini).toBe(false);
+    expect(await keys.configured(context)).toEqual({ gemini: false, xai: false });
+  });
+  it("backfills only a readable legacy credential in the requested workspace", async () => {
+    if (!db) throw new Error("Postgres required");
+    const vault = new TokenVault(randomBytes(32).toString("base64url"));
+    const keys = new ProviderKeys(db, vault);
+    const key = "xai-" + "bC2".repeat(12);
+    for (const workspaceId of [first, second]) {
+      await db.providerKey.create({
+        data: {
+          workspaceId,
+          providerId: "xai",
+          ...vault.encrypt(key, `${workspaceId}:xai`),
+        },
+      });
+    }
+    expect(await keys.configured(context)).toEqual({
+      gemini: false,
+      xai: true,
+      keyLast4: { xai: key.slice(-4) },
+    });
+    const hint = (workspaceId: string): Promise<{ keyLast4: string | null }> =>
+      db.providerKey.findUniqueOrThrow({
+        where: { workspaceId_providerId: { workspaceId, providerId: "xai" } },
+        select: { keyLast4: true },
+      });
+    expect(await hint(first)).toEqual({ keyLast4: key.slice(-4) });
+    expect(await hint(second)).toEqual({ keyLast4: null });
   });
 });

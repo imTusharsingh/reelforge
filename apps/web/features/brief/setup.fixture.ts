@@ -3,6 +3,7 @@ import type {
   ChannelBrief,
   ProviderCapability,
 } from "../../../../packages/contracts/src/foundations";
+import type { KeyStatus } from "./client";
 import type { WorkspaceModels } from "./provider-models";
 export const workspaceId = "11111111-1111-4111-8111-111111111111";
 export const channelId = "22222222-2222-4222-8222-222222222222";
@@ -71,18 +72,18 @@ export const fixtureModels: WorkspaceModels = {
 
 export const runId = "55555555-5555-4555-8555-555555555555";
 
-/** Explicit test-only V2/V3 stub. It stores configuration booleans, never secret values. */
+/** Explicit test-only V2/V3 stub. It retains only the public key status. */
 type SetupStub = {
   fetch: typeof fetch;
   calls: { path: string; method: string }[];
   versions: ChannelBrief[];
-  keys: { gemini: boolean; xai: boolean };
+  keys: KeyStatus;
   failRun: boolean;
   fail: boolean;
   approved: number;
 };
 export function setupStub(): SetupStub {
-  const state = {
+  const state: SetupStub = {
     calls: [] as { path: string; method: string }[],
     versions: [structuredClone(brief)],
     keys: { gemini: false, xai: false },
@@ -128,7 +129,13 @@ export function setupStub(): SetupStub {
     if (path.endsWith("/providers/keys")) return Response.json(state.keys);
     if (path.endsWith("/key")) {
       const provider = path.split("/").at(-2);
-      if (provider === "gemini" || provider === "xai") state.keys[provider] = true;
+      if (provider === "gemini" || provider === "xai") {
+        const { key } = JSON.parse(String(init?.body));
+        state.keys[provider] = true;
+        if (typeof key === "string" && key.length >= 8)
+          (state.keys.keyLast4 ??= {})[provider] = key.slice(-4);
+        else delete state.keys.keyLast4?.[provider];
+      }
       return new Response(null, { status: 204 });
     }
     if (path.endsWith("/providers/health")) return Response.json([capability]);

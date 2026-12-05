@@ -3006,6 +3006,7 @@ model ProviderKey {
   nonce         String
   tag           String
   keyVersion    String    @map("key_version")
+  keyLast4      String?   @map("key_last4") @db.VarChar(4)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)

@@ -34,6 +34,7 @@ it("shares one readiness lookup and refreshes all consumers after a save", async
 
 it("keeps a saved key masked and writes only after themed replacement confirmation", async () => {
   stub.keys.gemini = true;
+  stub.keys.keyLast4 = { gemini: "a1b2" };
   await render(createElement(ProviderSettings));
   const card = container.querySelector('section[aria-labelledby="provider-gemini"]')!;
   const input = card.querySelector("input")!;
@@ -45,6 +46,7 @@ it("keeps a saved key masked and writes only after themed replacement confirmati
   const nativeConfirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const writes = (): typeof stub.calls => stub.calls.filter(({ method }) => method === "PUT");
 
+  expect(card.querySelector('[role="status"]')?.textContent).toContain("Configured ••••a1b2");
   expect(input.placeholder).toContain("Saved key");
   expect(input.value).toBe("");
   await change("#key-gemini", "fixture-replacement");
@@ -67,7 +69,8 @@ it("keeps a saved key masked and writes only after themed replacement confirmati
   expect(dialog.open).toBe(false);
   expect(input.value).toBe("");
   expect(input.placeholder).toContain("Saved key");
-  expect(container.innerHTML).not.toContain("fixture-replacement");
+  expect(card.querySelector('[role="status"]')?.textContent).toContain("Configured ••••ment");
+  expect(container.innerHTML.includes("fixture-replacement")).toBe(false);
   nativeConfirm.mockRestore();
 });
 
@@ -105,6 +108,7 @@ it("warns about an unreadable saved key and blocks generation", async () => {
   ]);
   expect(container.querySelector("output")?.textContent).toBe("Generation blocked");
   expect(container.textContent).toContain("Saved key unreadable");
+  expect(container.textContent).not.toContain("••••");
   expect(container.querySelector<HTMLInputElement>("#key-gemini")?.placeholder).toContain(
     "Saved key",
   );
