@@ -48,6 +48,8 @@ export function pauseLabel(reason: string): string {
         ASSEMBLY_MANIFEST_INVALID:
           "The saved assembly manifest is missing or invalid. The existing shots and their charges are preserved.",
         ASSEMBLY_INPUTS_MISSING: "The saved plan or narrator is missing.",
+        RENDER_WRITER_UPGRADE_REQUIRED:
+          "The cloud render image can’t read this run’s saved inputs. Deploy the handoff-v2 render writer, then resume. Saved clips and audio are kept.",
         RENDER_RECONCILIATION_REQUIRED:
           "ReelFurnace couldn’t confirm the original cloud render. Check the ECS task and its permissions. An owner can check for the original result without starting another render.",
         RENDER_SHUTDOWN_CONFIRMED:
@@ -134,6 +136,14 @@ export function recoverableAssemblyBudgetHold(
   return (
     detail.run.state === "ASSEMBLING" &&
     detail.run.pauseReason === "ASSEMBLY_BUDGET_OVERRUN" &&
+    detail.steps.some((step) => step.key === "ASSEMBLING" && step.state === "RUNNING")
+  );
+}
+
+export function recoverableRenderWriterHold(detail: Pick<RunDetailView, "run" | "steps">): boolean {
+  return (
+    detail.run.state === "ASSEMBLING" &&
+    detail.run.pauseReason === "RENDER_WRITER_UPGRADE_REQUIRED" &&
     detail.steps.some((step) => step.key === "ASSEMBLING" && step.state === "RUNNING")
   );
 }

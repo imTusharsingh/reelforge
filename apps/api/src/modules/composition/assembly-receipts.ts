@@ -325,16 +325,19 @@ export async function assertAssemblyBudgetResumable(
   run: Run,
   tx: Transaction,
 ): Promise<void> {
-  if (run.pauseReason === "ASSEMBLY_BUDGET_OVERRUN")
-    await (
-      process.env.RENDER_EXECUTOR === "fargate" ||
-      (await tx.runRenderTask.findFirst({
-        where: { workspaceId: run.workspaceId, runId: run.id },
-        select: { attemptId: true },
-      }))
-        ? assertAssemblyDispatchBudget(db, run)
-        : assertCurrentAssemblyCost(db, run.id)
-    ).catch(() => {
-      throw new ConflictException("Reconcile the final charges before resuming assembly.");
-    });
+  if (run.pauseReason !== "ASSEMBLY_BUDGET_OVERRUN") return;
+  const journal = await tx.runRenderTask.findMany({
+    where: { workspaceId: run.workspaceId, runId: run.id },
+    select: { taskArn: true },
+  });
+  // Adopting an accepted task buys nothing; it only needs the delivery limit. Every
+  // RunTask path (admission, successor admission, locked send) re-checks the dispatch budget.
+  const accepted = journal.some(({ taskArn }) => taskArn !== null);
+  await (
+    !accepted && (process.env.RENDER_EXECUTOR === "fargate" || journal.length)
+      ? assertAssemblyDispatchBudget(db, run)
+      : assertCurrentAssemblyCost(db, run.id)
+  ).catch(() => {
+    throw new ConflictException("Reconcile the final charges before resuming assembly.");
+  });
 }

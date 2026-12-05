@@ -1,8 +1,4 @@
-import {
-  renderSpendAllowed,
-  launchClaim,
-  retireUnusedExpiredRender,
-} from "./render-launch-guard.js";
+import { renderSpendAllowed, launchClaim, retireUnsentRender } from "./render-launch-guard.js";
 export { assertRenderLaunchAuthorized, sendAuthorizedRenderLaunch } from "./render-launch-guard.js";
 import { renderHandoffEffect } from "./render-handoff-policy.js";
 import {
@@ -94,7 +90,7 @@ export async function claimAssemblyRender(
       }
       if (
         previous?.dispatch &&
-        (await retireUnusedExpiredRender(tx, {
+        (await retireUnsentRender(tx, {
           workspaceId: context.workspaceId,
           runId: run.id,
           stageId,

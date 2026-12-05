@@ -33,6 +33,7 @@ import type { StoragePort } from "../asset/storage/storage.port.js";
 import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import type { RunsStore } from "../runs/runs.store.js";
 import type { Context } from "../runs/runs.types.js";
+import { RENDER_WRITER_UPGRADE_REQUIRED } from "../runs/run-render-stage.js";
 import { LocalAssemblyFailure } from "./local-assembly-failure.js";
 
 const inspectEveryMs = 15_000;
@@ -260,9 +261,8 @@ function assertRetainedInputWriter(input: unknown, writer: string | undefined): 
     )
   )
     throw new LocalAssemblyFailure(
-      "RENDER_WRITER_UPGRADE_REQUIRED",
-      "The configured render image cannot read retained inputs.",
-      true,
+      RENDER_WRITER_UPGRADE_REQUIRED,
+      "The configured render image cannot read retained inputs. Deploy a handoff-v2 writer, then resume.",
     );
 }
 
