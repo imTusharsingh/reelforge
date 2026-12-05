@@ -9,6 +9,7 @@ type SessionState = {
   workspaces: Workspace[];
   selected: Workspace | null;
   booting: boolean;
+  googleClientId: string | null;
   sessionError: string;
   logoutError: string;
 };
@@ -19,6 +20,7 @@ export class AuthSession {
     workspaces: [],
     selected: null,
     booting: true,
+    googleClientId: null,
     sessionError: "",
     logoutError: "",
   };
@@ -35,10 +37,20 @@ export class AuthSession {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
   }
-  private clear(): void {
-    this.generation++;
+  private async clear(signedOut: boolean, sessionError = ""): Promise<void> {
+    const expected = ++this.generation;
     window.localStorage.removeItem("reelforge.activeWorkspace");
-    this.update({ workspaces: [], selected: null, view: "auth", booting: false });
+    this.update({ selected: null, view: "auth", booting: true, googleClientId: null });
+    const config = signedOut ? await api.googleConfig().catch(() => null) : null;
+    if (expected === this.generation)
+      this.update({
+        workspaces: [],
+        selected: null,
+        view: "auth",
+        booting: false,
+        sessionError,
+        googleClientId: config?.clientId ?? null,
+      });
   }
   private async refresh(expected: number): Promise<Workspace[] | null> {
     try {
@@ -56,15 +68,14 @@ export class AuthSession {
       ) {
         const fresh =
           this.state.booting && !window.localStorage.getItem("reelforge.activeWorkspace");
-        this.clear();
-        this.update({
-          sessionError:
-            error instanceof ApiError && error.status === 403
-              ? "Your workspace access was denied."
-              : fresh
-                ? ""
-                : sessionFailureMessage(error),
-        });
+        await this.clear(
+          isAlreadyInvalidSession(error),
+          error instanceof ApiError && error.status === 403
+            ? "Your workspace access was denied."
+            : fresh
+              ? ""
+              : sessionFailureMessage(error),
+        );
         return null;
       }
       throw error;
@@ -92,7 +103,13 @@ export class AuthSession {
     }
   };
   public readonly authenticated = async (): Promise<void> => {
-    this.update({ sessionError: "" });
+    // Notify signed-out tabs so an outstanding One Tap prompt is cancelled there too.
+    try {
+      window.localStorage.setItem("reelforge.signIn", crypto.randomUUID());
+    } catch {
+      /* Storage may be blocked. */
+    }
+    this.update({ sessionError: "", googleClientId: null });
     const expected = ++this.generation;
     try {
       const items = await this.refresh(expected);
@@ -122,7 +139,7 @@ export class AuthSession {
   };
   public readonly retry = async (): Promise<void> => {
     const expected = this.generation;
-    this.update({ sessionError: "", booting: true });
+    this.update({ sessionError: "", googleClientId: null, booting: true });
     try {
       const items = await this.refresh(expected);
       if (items && expected === this.generation) {
@@ -143,9 +160,9 @@ export class AuthSession {
     this.update({ logoutError: "" });
     try {
       await api.logout();
-      this.clear();
+      await this.clear(true);
     } catch (error) {
-      if (isAlreadyInvalidSession(error)) this.clear();
+      if (isAlreadyInvalidSession(error)) await this.clear(true);
       else this.update({ logoutError: sessionFailureMessage(error) });
     }
   };

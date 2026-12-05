@@ -63,6 +63,8 @@ services:
     <<: *app
     environment:
       <<: *app-env
+      GOOGLE_OAUTH_WEB_CLIENT_ID: "${GOOGLE_OAUTH_WEB_CLIENT_ID:-}"
+      AUTH_SIGNUP_ENABLED: "${AUTH_SIGNUP_ENABLED:-true}"
     command: ["node", "infra/compose-local.mjs", "run", "node", "apps/api/dist/main.js"]
     volumes:
       - keys:/var/lib/reelfurnace/keys:ro

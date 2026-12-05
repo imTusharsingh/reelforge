@@ -2,6 +2,8 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { ForbiddenException } from "@nestjs/common";
 
+import { requireGoogleClientId } from "./signin-policy.js";
+
 export const CSRF_COOKIE = "reelforge_csrf";
 const SESSION_COOKIE = "reelforge_session";
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -43,9 +45,12 @@ export function originAllowed(
   }
 }
 
-export function validateCsrf(request: Pick<Request, "headers">): void {
-  const cookie = cookieValue(request, CSRF_COOKIE);
-  const header = request.headers["x-csrf-token"];
+export function validateDoubleSubmit(
+  request: Pick<Request, "headers">,
+  name: string,
+  header: unknown,
+): void {
+  const cookie = cookieValue(request, name);
   if (
     !cookie ||
     typeof header !== "string" ||
@@ -53,6 +58,10 @@ export function validateCsrf(request: Pick<Request, "headers">): void {
   )
     invalid("CSRF_TOKEN_INVALID");
   if (!timingSafeEqual(Buffer.from(cookie), Buffer.from(header))) invalid("CSRF_TOKEN_INVALID");
+}
+
+export function validateCsrf(request: Pick<Request, "headers">): void {
+  validateDoubleSubmit(request, CSRF_COOKIE, request.headers["x-csrf-token"]);
   if (!originAllowed(request, process.env.WEB_APP_ORIGIN)) invalid("CSRF_ORIGIN_INVALID");
 }
 
@@ -65,6 +74,7 @@ export function csrfMiddleware(request: Request, _response: Response, next: Next
   const session = cookieValue(request, SESSION_COOKIE);
   const preAuth = [
     "/auth/login",
+    "/auth/google",
     "/auth/register",
     "/auth/password-reset",
     "/auth/password-reset/confirm",
@@ -72,6 +82,7 @@ export function csrfMiddleware(request: Request, _response: Response, next: Next
   ].includes(path);
   if (session === undefined && !preAuth) return next();
   try {
+    if (path === "/auth/google") requireGoogleClientId();
     validateCsrf(request);
   } catch (error) {
     return next(error);

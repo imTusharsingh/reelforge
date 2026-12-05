@@ -1,4 +1,4 @@
-import { csrfFailureMessage, ensureCsrfToken, withCsrf } from "./csrf";
+import { csrfTokenFromCookie, csrfFailureMessage, ensureCsrfToken, withCsrf } from "./csrf";
 
 export type WorkspaceRole = "OWNER" | "EDITOR" | "VIEWER";
 export type Workspace = {
@@ -149,6 +149,27 @@ export const api = {
     accountEmail("/auth/me/email-change", { email, password }),
   confirmEmailChange: (code: string): Promise<void> =>
     accountEmail("/auth/email-change/confirm", { code }),
+  googleConfig: (): Promise<{ clientId: string | null }> =>
+    request(
+      "/auth/google/config",
+      { cache: "no-store", signal: AbortSignal.timeout(2500) },
+      (value): value is { clientId: string | null } =>
+        isRecord(value) && (value.clientId === null || typeof value.clientId === "string"),
+    ),
+  googleLogin: async (credential: string): Promise<{ userId: string }> => {
+    await ensureCsrfToken();
+    return request(
+      "/auth/google",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          credential,
+          g_csrf_token: csrfTokenFromCookie("g_csrf_token"),
+        }),
+      },
+      isAuthResponse,
+    );
+  },
   login: (email: string, password: string): Promise<{ userId: string }> =>
     ensureCsrfToken().then(() =>
       request(

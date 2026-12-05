@@ -1,0 +1,165 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthForm } from "./auth-form";
+import { AuthWorkspace } from "./auth-workspace";
+import { api, ApiError } from "../lib/api";
+import { studioDestination } from "../lib/session-policy";
+
+const nav = vi.hoisted(() => ({ replace: vi.fn(), path: "/sign-in" }));
+vi.mock("next/navigation", () => ({
+  useRouter: (): { replace: typeof nav.replace } => ({ replace: nav.replace }),
+  usePathname: (): string => nav.path,
+}));
+type Init = { callback: (response: { credential: string }) => void };
+const initialize = vi.fn<(options: Init) => void>();
+const id = { initialize, renderButton: vi.fn(), prompt: vi.fn(), cancel: vi.fn() };
+const scriptSelector = 'script[src="https://accounts.google.com/gsi/client"]';
+const done = vi.fn(async (): Promise<void> => {});
+let host: HTMLDivElement;
+let root: Root;
+function installGoogle(): void {
+  vi.stubGlobal("google", { accounts: { id } });
+}
+function callback(): Init["callback"] {
+  return initialize.mock.calls.at(-1)![0].callback;
+}
+async function form(clientId: string | null): Promise<void> {
+  await act(async () =>
+    root.render(createElement(AuthForm, { onAuthenticated: done, googleClientId: clientId })),
+  );
+}
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  window.localStorage.clear();
+});
+describe("Google on Studio auth forms", () => {
+  it("waits for configuration, shares a pending script across mounts and cancels stale callbacks", async () => {
+    await form(null);
+    expect(document.querySelector(scriptSelector)).toBeNull();
+    await form("client");
+    const script = document.querySelector(scriptSelector)!;
+    await form(null);
+    await form("client");
+    expect(document.querySelectorAll(scriptSelector)).toHaveLength(1);
+    installGoogle();
+    await act(async () => {
+      script.dispatchEvent(new Event("load"));
+    });
+    expect(initialize).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        client_id: "client",
+        callback: expect.any(Function),
+        auto_select: false,
+        use_fedcm_for_prompt: true,
+      }),
+    );
+    expect(id.renderButton).toHaveBeenCalledOnce();
+    expect(id.prompt).toHaveBeenCalledOnce();
+    const expired = callback();
+    await form(null);
+    expect(id.cancel).toHaveBeenCalledOnce();
+    expired({ credential: "ignored" });
+    expect(done).not.toHaveBeenCalled();
+    script.remove();
+  });
+  it("posts the credential with both CSRF tokens and shares the password completion callback", async () => {
+    installGoogle();
+    const send = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      if (url === "/api/v1/auth/csrf") {
+        document.cookie = "reelforge_csrf=app; path=/";
+        document.cookie = "g_csrf_token=gis; path=/";
+        return Response.json({ token: "app" });
+      }
+      return Response.json({ userId: "user" });
+    });
+    vi.stubGlobal("fetch", send);
+    await form("client");
+    await act(async () => callback()({ credential: "signed-token" }));
+    expect(send.mock.calls[1]?.[0]).toBe("/api/v1/auth/google");
+    const options = send.mock.calls[1]?.[1];
+    expect(options?.method).toBe("POST");
+    expect(options?.credentials).toBe("include");
+    expect(new Headers(options?.headers).get("X-CSRF-Token")).toBe("app");
+    expect(JSON.parse(String(options?.body))).toEqual({
+      credential: "signed-token",
+      g_csrf_token: "gis",
+    });
+    expect(done).toHaveBeenCalledOnce();
+  });
+  it("keeps the signup button available when One Tap is blocked and shows inline errors", async () => {
+    installGoogle();
+    id.prompt.mockImplementationOnce(() => {
+      throw new Error("One Tap blocked");
+    });
+    vi.spyOn(api, "googleLogin").mockRejectedValue(
+      new ApiError(403, "New account registration is closed."),
+    );
+    await act(async () =>
+      root.render(
+        createElement(AuthForm, {
+          initialMode: "register",
+          onAuthenticated: done,
+          googleClientId: "client",
+        }),
+      ),
+    );
+    expect(id.renderButton).toHaveBeenCalledOnce();
+    await act(async () => callback()({ credential: "signed-token" }));
+    expect(host.textContent).toContain("New account registration is closed.");
+    expect(host.querySelector("#password")).toBeTruthy();
+  });
+  it.each(["signed in", "workspace service unavailable", "workspace access denied"])(
+    "suppresses GIS when %s",
+    async (scenario) => {
+      installGoogle();
+      const list = vi.spyOn(api, "listWorkspaces");
+      if (scenario === "signed in")
+        list.mockResolvedValue([{ id: "w", name: "Studio", role: "OWNER" }]);
+      else
+        list.mockRejectedValue(
+          new ApiError(scenario === "workspace access denied" ? 403 : 503, "unavailable"),
+        );
+      const lookup = vi.spyOn(api, "googleConfig").mockResolvedValue({ clientId: "client" });
+      await act(async () => root.render(createElement(AuthWorkspace, { children: "studio" })));
+      expect(lookup).not.toHaveBeenCalled();
+      expect(id.prompt).not.toHaveBeenCalled();
+      expect(id.renderButton).not.toHaveBeenCalled();
+    },
+  );
+  it("uses the same safe next destination after a Google login", async () => {
+    installGoogle();
+    window.history.replaceState(null, "", "/sign-in?next=%2Fruns%3Ftab%3Drecent");
+    const list = vi
+      .spyOn(api, "listWorkspaces")
+      .mockRejectedValueOnce(new ApiError(401, "signed out"));
+    vi.spyOn(api, "googleConfig").mockResolvedValue({ clientId: "client" });
+    vi.spyOn(api, "googleLogin").mockResolvedValue({ userId: "user" });
+    await act(async () => root.render(createElement(AuthWorkspace, { children: "studio" })));
+    list.mockResolvedValue([{ id: "w", name: "Studio", role: "OWNER" }]);
+    await act(async () => callback()({ credential: "signed-token" }));
+    expect(id.cancel).toHaveBeenCalled();
+    expect(nav.replace).toHaveBeenCalledWith("/runs?tab=recent");
+    window.history.replaceState(null, "", "/");
+    for (const value of [
+      "//external.test",
+      "https://external.test",
+      "/a/..//external.test",
+      "/\\external.test",
+      "/%2fexternal.test",
+      "javascript:alert(1)",
+    ])
+      expect(studioDestination("?next=" + encodeURIComponent(value))).toBe("/");
+  });
+});

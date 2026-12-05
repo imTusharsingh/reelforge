@@ -57,3 +57,22 @@ Minu approved M01 at `519b3ab2bd6a81a516c66d21036051edb9c54894` (written COMMENT
 
 ## Reviewer decision
 - APPROVED by Minu (written COMMENT approval / review 5789945311) at `519b3ab2bd6a81a516c66d21036051edb9c54894`; merged by owner via PR #4 at `4944f5d74200c65cbcca99405cf680245946201a`.
+
+## Google sign-in feature handoff (2026-12-05)
+
+Feature branch `feat/google-signin`, based on `7e5bb06`. Implementation pending review. The API verifies GIS ID tokens and links subjects transactionally. The Studio button and One Tap enter the existing password-session and workspace onboarding flow. This assignment adds API runtime configuration, shared signup and suspension checks, and the additive `20261205060000_google_signin` migration. The historical M01 review above applies to the earlier work.
+
+Changed files are `.env.example`, `README.md`, `compose.yaml`, `pnpm-lock.yaml`, `apps/api/package.json`, `packages/database/prisma/schema.prisma`, and the new migration's `migration.sql`. Under `apps/api/src/modules/identity/`, changes are in `csrf.middleware.ts`, `identity.controller.ts`, `identity.module.ts`, `identity.service.ts`, `signin-policy.ts`, `google-account.ts`, `google-verifier.ts`, `google-verifier.test.ts`, and `google.http.integration.test.ts`. Under `apps/web/components/`, changes are in `auth-form.tsx`, `auth-session.ts`, `auth-workspace.tsx`, `google-sign-in.tsx`, and `google-sign-in.test.ts`. Web library changes are in `api.ts`, `csrf.ts`, and `session-policy.ts`. Documentation is in `docs/GOOGLE_SIGN_IN.md`, this handoff, and `docs/WORK_LOG.md`.
+
+The operator owns Google Cloud setup, a real-browser deployment smoke test, and the commit and review.
+
+### Scoped verification
+
+Implementation estimate 100%, pending review and a configured browser smoke. Checks used `PGTZ=UTC` and only the operator-designated `reelforge_google_test` database on port 55434.
+
+- `createdb -w -h 127.0.0.1 -p 55434 -U postgres reelforge_google_test` and `pnpm db:migrate:deploy` succeeded. The database was initially absent.
+- `MIGRATION_BASE_REF=origin/main-fixes pnpm db:check-migrations` passed with 71 ordered migrations.
+- `pnpm --filter @reelforge/database typecheck`, `pnpm --filter @reelforge/api typecheck`, and `pnpm --filter @reelforge/web typecheck` each exited 0.
+- `pnpm vitest run apps/api/src/modules/identity/google-verifier.test.ts apps/api/src/modules/identity/google.http.integration.test.ts apps/web/components/google-sign-in.test.ts` passed, 28 tests in three files. RSA keys and Google responses were local fixtures.
+- `pnpm exec oxfmt --write` and `pnpm exec oxfmt --check` on the changed TypeScript, TSX, JSON, YAML and Markdown paths succeeded. The check reported 20 matched files under the repository's ignore rules.
+- `pnpm exec oxlint --deny-warnings` on the changed TypeScript and TSX files reported four missing explicit return types, in the two effect cleanup callbacks and the test router and pathname mocks. All four annotations were added. Lint was run once as requested.

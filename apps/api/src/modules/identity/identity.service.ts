@@ -1,3 +1,6 @@
+import { claimEmailQuota } from "./account-email-admission.js";
+import { resolveGoogleAccount } from "./google-account.js";
+import { requireOpenSignup } from "./signin-policy.js";
 import { lockIdentityUser } from "./identity-lock.js";
 import {
   BadRequestException,
@@ -38,6 +41,25 @@ function emailConflict(error: unknown): boolean {
   return adapter?.cause?.constraint?.index === "users_email_key";
 }
 
+type IssuedSession = { userId: string; token: string };
+
+async function issueSession(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  eventType: string,
+): Promise<IssuedSession> {
+  const token = createSessionToken();
+  await tx.session.create({
+    data: {
+      userId,
+      tokenHash: hashSessionToken(token),
+      expiresAt: new Date(Date.now() + 30 * 86400_000),
+    },
+  });
+  await tx.authEvent.create({ data: { userId, eventType, outcome: "success" } });
+  return { userId, token };
+}
+
 @Injectable()
 export class IdentityService {
   public constructor(@Inject("DATABASE") private readonly db: Database) {}
@@ -47,27 +69,18 @@ export class IdentityService {
     password: string,
     displayName?: string,
   ): Promise<{ userId: string; token: string }> {
+    requireOpenSignup();
     const normalizedEmail = email.trim().toLowerCase();
     const passwordHash = await hashPassword(password);
-    const token = createSessionToken();
     const data = {
       email: normalizedEmail,
       credential: { create: { passwordHash } },
-      sessions: {
-        create: {
-          tokenHash: hashSessionToken(token),
-          expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30),
-        },
-      },
       ...(displayName === undefined ? {} : { displayName }),
     };
-    const user = await this.db
+    return this.db
       .$transaction(async (tx) => {
         const created = await tx.user.create({ data, select: { id: true } });
-        await tx.authEvent.create({
-          data: { userId: created.id, eventType: "auth.registered", outcome: "success" },
-        });
-        return created;
+        return issueSession(tx, created.id, "auth.registered");
       })
       .catch((error: unknown) => {
         if (!emailConflict(error)) throw error;
@@ -76,7 +89,6 @@ export class IdentityService {
           message: "Try signing in, resetting your password, or using a different email address.",
         });
       });
-    return { userId: user.id, token };
   }
 
   public async login(email: string, password: string): Promise<{ userId: string; token: string }> {
@@ -88,14 +100,13 @@ export class IdentityService {
       password,
       user?.credential?.passwordHash ?? DUMMY_PASSWORD_HASH,
     );
-    if (!user || !valid) {
+    if (!user || user.suspendedAt || !valid) {
       await this.db.authEvent.create({
         data: { ...(user ? { userId: user.id } : {}), eventType: "auth.login", outcome: "failure" },
       });
       throw new UnauthorizedException("Invalid credentials");
     }
-    const token = createSessionToken();
-    await this.db.$transaction(async (tx) => {
+    return this.db.$transaction(async (tx) => {
       await lockIdentityUser(tx, user.id);
       const current = await tx.user.findUnique({
         where: { id: user.id },
@@ -104,28 +115,54 @@ export class IdentityService {
       if (
         !user.credential ||
         current?.email !== user.email ||
+        current.suspendedAt ||
         current.credential?.passwordHash !== user.credential.passwordHash
       )
         throw new UnauthorizedException("Invalid credentials");
-      await tx.session.create({
-        data: {
-          userId: user.id,
-          tokenHash: hashSessionToken(token),
-          expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30),
-        },
-      });
-      await tx.authEvent.create({
-        data: { userId: user.id, eventType: "auth.login", outcome: "success" },
-      });
+      return issueSession(tx, user.id, "auth.login");
     });
-    return { userId: user.id, token };
+  }
+
+  public async admitLogin(source: string): Promise<void> {
+    if (!(await claimEmailQuota(this.db, "login:source", source, 30, 60)))
+      throw new HttpException(
+        { code: "TOO_MANY_ATTEMPTS", message: "Too many attempts. Try again in a minute." },
+        429,
+      );
+  }
+
+  public async googleLogin(account: { sub: string; email: string }): Promise<IssuedSession> {
+    const resolve = (): Promise<IssuedSession> =>
+      this.db.$transaction(async (tx) => {
+        const userId = await resolveGoogleAccount(tx, account);
+        return issueSession(tx, userId, "auth.login");
+      });
+    try {
+      return await resolve();
+    } catch (error) {
+      // Concurrent first sign-ins can both see no user/link. The loser's
+      // transaction rolled back; re-read the winning identity in a fresh one.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002")
+        throw error;
+      return resolve();
+    }
+  }
+
+  public async recordLoginFailure(): Promise<void> {
+    await this.db.authEvent.create({ data: { eventType: "auth.login", outcome: "failure" } });
   }
 
   public async principalForToken(token: string): Promise<Principal> {
     const session = await this.db.session.findUnique({
       where: { tokenHash: hashSessionToken(token) },
+      include: { user: { select: { suspendedAt: true } } },
     });
-    if (!session || session.revokedAt || session.expiresAt <= new Date())
+    if (
+      !session ||
+      session.user.suspendedAt ||
+      session.revokedAt ||
+      session.expiresAt <= new Date()
+    )
       throw new UnauthorizedException("Unauthenticated");
     return { userId: session.userId, sessionId: session.id };
   }

@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { createDatabaseClient, seedAllWorkspaceFoundations } from "@reelforge/database";
+import { GoogleVerifier } from "./google-verifier.js";
 import { AuthGuard } from "./auth.guard.js";
 import { IdentityService } from "./identity.service.js";
 import { IdentityController } from "./identity.controller.js";
@@ -29,6 +30,7 @@ const databaseProvider = {
   controllers: [IdentityController, AccountEmailController],
   providers: [
     databaseProvider,
+    GoogleVerifier,
     IdentityService,
     AuthGuard,
     AccountEmailService,
