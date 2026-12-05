@@ -166,7 +166,9 @@ describe.skipIf(!process.env.DATABASE_URL)("explicit ECS replacement recovery", 
     async (timing) => {
       const { t, run, job, bindings } = await createRun(fixture);
       const start = vi.spyOn(FargateRenderTransport.prototype, "start").mockResolvedValue(arn);
-      vi.spyOn(FargateRenderTransport.prototype, "status").mockResolvedValue("stopped");
+      const status = vi
+        .spyOn(FargateRenderTransport.prototype, "status")
+        .mockResolvedValue("stopped");
       await t.engine.process(job);
       const { reference } = getLaunch(start);
       const entered = Promise.withResolvers<void>();
@@ -184,6 +186,7 @@ describe.skipIf(!process.env.DATABASE_URL)("explicit ECS replacement recovery", 
       try {
         await entered.promise;
         vi.mocked(t.storage.putObject).mockRestore();
+        status.mockRejectedValueOnce(accessDenied());
         await t.engine.process(job);
         await t.control.resume(t.context, run.id, false, {
           retireOriginalRender: reference.attemptId,
@@ -253,6 +256,8 @@ describe.skipIf(!process.env.DATABASE_URL)("explicit ECS replacement recovery", 
     await expect(t.engine.process(job)).resolves.toBeNull();
     expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_RECONCILIATION_REQUIRED);
     await t.control.resume(t.context, run.id, false, check);
+    expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_RECONCILIATION_REQUIRED);
+    await t.control.resume(t.context, run.id, false, { retireOriginalRender: reference.attemptId });
     expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_SHUTDOWN_CONFIRMED);
     await expect(t.control.resume(t.context, run.id)).rejects.toThrow("Explicitly authorize");
     await expect(t.control.resume(editor, run.id)).rejects.toThrow("Workspace owner");
@@ -280,6 +285,7 @@ describe.skipIf(!process.env.DATABASE_URL)("explicit ECS replacement recovery", 
     await expect(t.engine.process(job)).resolves.toBeNull();
     expect(start).toHaveBeenCalledOnce();
     await t.control.resume(t.context, run.id, false, check);
+    await t.control.resume(t.context, run.id, false, { retireOriginalRender: reference.attemptId });
     await t.control.resume(t.context, run.id, false, replace);
     await expect(t.engine.process(job)).resolves.toBe(15_000);
     expect(start).toHaveBeenCalledTimes(2);
@@ -364,6 +370,8 @@ describe.skipIf(!process.env.DATABASE_URL)("explicit ECS replacement recovery", 
       [config, arn],
       [config, arn],
     ]);
+    expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_RECONCILIATION_REQUIRED);
+    await t.control.resume(t.context, run.id, false, { retireOriginalRender: reference.attemptId });
     expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_SHUTDOWN_CONFIRMED);
     await expect(t.engine.process(job)).resolves.toBeNull();
     expect(start).toHaveBeenCalledOnce();

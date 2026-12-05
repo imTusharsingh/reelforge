@@ -7,7 +7,8 @@ import {
   reportSweepFailure,
 } from "./text-attempt-delivery.js";
 import { recoverDirectorCollectionSpool } from "./text-director-collection.js";
-import { readDirectorRecord, retirePreparedDirectorCollections } from "./text-director-intent.js";
+import { retirePreparedDirectorCollections } from "./text-director-intent.js";
+import { parkIdleDirectorWork } from "./text-director-cleanup-state.js";
 import { foldTextAttempt } from "./text-attempt-fold.js";
 import {
   appendTextEvidence,
@@ -86,33 +87,8 @@ async function processRecoveryWork(
   const state = await applyTextObservation(access, context, attempt);
   const { armNonce } = state;
   const senderPending = await recoverSender(access, context, row, state);
-  const canPark =
-    !row.hasSpool &&
-    !senderPending &&
-    !row.preparedDirectorCollections.length &&
-    !row.directorCollectionCleanup.length;
-  if (
-    canPark &&
-    row.directorCollections.length &&
-    row.directorCollections.every((id) => {
-      const record = readDirectorRecord(id, row.directorReaderIdentities);
-      return record?.lateReceiptOnly && !record.retryAt;
-    })
-  ) {
-    await access.runs.store.db.textRecoveryWork.updateMany({
-      where: workIdentity(row),
-      data: { dormant: true },
-    });
-    return false;
-  }
-  const pending = await recoverDirectorCollectionSpool(
-    access,
-    context,
-    attempt,
-    armNonce,
-    row,
-    canPark ? row.token : undefined,
-  );
+  const canPark = !row.hasSpool && !senderPending && !row.preparedDirectorCollections.length;
+  const pending = await recoverDirectorCollectionSpool(access, context, attempt, armNonce, row);
   if (row.preparedDirectorCollections.length) {
     if (armNonce)
       await retirePreparedDirectorCollections(
@@ -124,6 +100,7 @@ async function processRecoveryWork(
       );
     return false; // Only a later pass with the fresh token can delete the work row.
   }
+  if (pending && canPark) await parkIdleDirectorWork(access.runs.store.db, row);
   return !pending && !senderPending;
 }
 

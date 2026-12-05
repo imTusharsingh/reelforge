@@ -108,6 +108,7 @@ export class MediaAssembly {
             run,
             renderer: this.renderer,
             storage: this.storage,
+            checkRenderStop: () => this.access.boundary.check(context, run),
             inputs,
             ordinals: plan.manifest.shots.map((shot) => shot.ordinal),
           })

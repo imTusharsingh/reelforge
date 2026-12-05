@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { wakeLateDirectorReceipt } from "./text-director-intent.js";
+import { readDirectorCleanup, wakeDirectorCleanup } from "./text-director-cleanup-state.js";
 import { z } from "zod";
 import {
   StorageObjectNotFoundError,
@@ -7,6 +8,13 @@ import {
   type StoragePort,
 } from "../asset/storage/storage.port.js";
 import type { Database } from "../runs/runs.types.js";
+
+type InventoryCounts = {
+  matched: number;
+  preparations?: number;
+  cleanupRetries?: number;
+  retained: number;
+};
 
 /**
  * One operator-driven page after preview writers are drained. No unknown copy is
@@ -16,7 +24,7 @@ export async function inventoryDirectorCopies(
   db: Database,
   storage: StoragePort,
   options: { workspaceId: string; after?: string; apply: boolean },
-): Promise<{ matched: number; preparations?: number; retained: number; next: string | null }> {
+): Promise<InventoryCounts & { next: string | null }> {
   const { workspaceId, after, apply } = options;
   if (!storage.listDirectorCopies) throw new Error("Storage has no director copy inventory");
   const limit = 50;
@@ -32,6 +40,7 @@ export async function inventoryDirectorCopies(
     take: limit,
   });
   let preparations = 0;
+  let cleanupRetries = 0;
   let matched = 0;
   let retained = 0;
   for (const { id: attemptId } of attempts) {
@@ -46,11 +55,13 @@ export async function inventoryDirectorCopies(
     );
     matched += counts.matched;
     preparations += counts.preparations ?? 0;
+    cleanupRetries += counts.cleanupRetries ?? 0;
     retained += counts.retained;
   }
   return {
     matched,
     ...(preparations && { preparations }),
+    ...(cleanupRetries && { cleanupRetries }),
     retained,
     next: attempts.length === limit ? attempts.at(-1)!.id : null,
   };
@@ -61,7 +72,7 @@ async function inventoryAttempt(
   list: NonNullable<StoragePort["listDirectorCopies"]>,
   identity: { workspaceId: string; attemptId: string },
   apply: boolean,
-): Promise<{ matched: number; preparations?: number; retained: number }> {
+): Promise<InventoryCounts> {
   const { workspaceId, attemptId } = identity;
   let matched = 0,
     retained = 0;
@@ -103,11 +114,33 @@ async function inventoryAttempt(
     matched++;
   }
   const controls = await inventoryControls(db, list, identity, armNonce, apply);
+  const cleanupRetries = await inventoryParkedCleanup(db, identity, apply);
   return {
     ...controls,
+    ...(cleanupRetries && { cleanupRetries }),
     matched: matched + controls.matched,
     retained: retained + controls.retained,
   };
+}
+
+async function inventoryParkedCleanup(
+  db: Database,
+  identity: { workspaceId: string; attemptId: string },
+  apply: boolean,
+): Promise<number> {
+  const work = await db.textRecoveryWork.findUnique({
+    where: { workspaceId_attemptId: identity },
+    select: { directorCollectionCleanup: true, directorReaderIdentities: true },
+  });
+  let retries = 0;
+  for (const id of work?.directorCollectionCleanup ?? []) {
+    if (
+      readDirectorCleanup(id, work?.directorReaderIdentities).parked &&
+      (!apply || (await wakeDirectorCleanup(db, identity.workspaceId, identity.attemptId, id)))
+    )
+      retries++;
+  }
+  return retries;
 }
 
 async function readCopy(copy: DirectorCopy): Promise<unknown> {

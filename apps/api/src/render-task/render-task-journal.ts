@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { AssemblyInterrupted } from "../modules/orchestration/video-run.handlers.js";
 import type { RunsStore } from "../modules/runs/runs.store.js";
 import {
   RENDER_RECONCILIATION_REQUIRED,
@@ -9,23 +10,10 @@ import { fargateConfig, fargateTaskArn } from "./fargate-render.js";
 import type { Context, Run, Transaction } from "../modules/runs/runs.types.js";
 import type { RenderClaimScope } from "./run-render-claim.js";
 
-export function renderTaskIdentity(scope: RenderClaimScope): {
-  workspaceId: string;
-  runId: string;
-  stageId: string;
-  attemptId: string;
-  inputChecksum: string;
-} {
-  const { workspaceId, runId, stageId, attemptId, inputChecksumSha256: inputChecksum } = scope;
-  return { workspaceId, runId, stageId, attemptId, inputChecksum };
-}
+import { renderTaskIdentity } from "./render-handoff.js";
+export { renderTaskIdentity } from "./render-handoff.js";
 
-export function priorRenderCleanup(
-  tx: Transaction,
-  workspaceId: string,
-  runId: string,
-  attemptId: string,
-): Promise<{
+type CleanupState = {
   stopRequestedAt: Date | null;
   reapedAt: Date | null;
   adoptAfterExpiry: boolean;
@@ -33,7 +21,15 @@ export function priorRenderCleanup(
   reconciliationBlockedAt: Date | null;
   cleanupBlockedAt: Date | null;
   replacementAuthorizedActorId: string | null;
-} | null> {
+  replacementDecisionId: string | null;
+};
+
+export function priorRenderCleanup(
+  tx: Transaction,
+  workspaceId: string,
+  runId: string,
+  attemptId: string,
+): Promise<CleanupState | null> {
   return tx.runRenderTask.findFirst({
     where: { attemptId, workspaceId, runId },
     select: {
@@ -44,52 +40,9 @@ export function priorRenderCleanup(
       reconciliationBlockedAt: true,
       cleanupBlockedAt: true,
       replacementAuthorizedActorId: true,
+      replacementDecisionId: true,
     },
   });
-}
-/** Latch both clocks without giving a resumed verification a fresh cleanup budget. */
-export function parkCurrentRenderJournal(
-  tx: Transaction,
-  scope: RenderClaimScope,
-  stoppedArn?: string,
-): Promise<number> {
-  const { attemptId, workspaceId, runId, stageId, inputChecksum } = renderTaskIdentity(scope);
-  return tx.$executeRaw`
-    UPDATE run_render_tasks
-    SET reconciliation_blocked_at = coalesce(reconciliation_blocked_at, statement_timestamp()),
-        reaped_at = CASE WHEN task_arn = ${stoppedArn ?? null}::text THEN coalesce(reaped_at, statement_timestamp()) ELSE reaped_at END,
-        stop_requested_at = coalesce(stop_requested_at, statement_timestamp()), adopt_after_expiry = true
-    WHERE attempt_id = ${attemptId}::uuid AND workspace_id = ${workspaceId}::uuid
-      AND run_id = ${runId}::uuid AND stage_id = ${stageId}::uuid AND input_checksum = ${inputChecksum}
-      AND (${stoppedArn ?? null}::text IS NULL OR task_arn = ${stoppedArn ?? null}::text)
-      AND (
-        (reaped_at IS NULL AND (stop_requested_at IS NULL OR adopt_after_expiry))
-        OR adopt_after_expiry
-      )`;
-}
-
-export async function consumeRenderReplacement(
-  tx: Transaction,
-  scope: RenderClaimScope,
-  actorId: string,
-  verified: boolean,
-  verifyBeforeReplacement: boolean,
-): Promise<boolean> {
-  const result = await tx.runRenderTask.updateMany({
-    where: {
-      ...renderTaskIdentity(scope),
-      replacementAuthorizedActorId: actorId,
-      verifyBeforeReplacement,
-      reapedAt: { not: null },
-      adoptAfterExpiry: false,
-    },
-    data: {
-      replacementAuthorizedActorId: null,
-      adoptAfterExpiry: verified,
-      verifyBeforeReplacement: false,
-    },
-  });
-  return result.count === 1;
 }
 
 export const dispatchSchema = z.strictObject({
@@ -142,14 +95,7 @@ export async function parkedRenderTask(
   store: Pick<RunsStore, "scoped"> & { db: Pick<Transaction, "runRenderTask"> },
   context: Context,
   run: Pick<Run, "id" | "pauseReason" | "state">,
-): Promise<{
-  scope: RenderClaimScope;
-  adoptAfterExpiry: boolean;
-  verifyBeforeReplacement: boolean;
-  taskArn: string | null;
-  launch: unknown;
-  reapedAt: Date | null;
-} | null> {
+): Promise<ParkedRenderTask | null> {
   const legacy = run.pauseReason === "LOCAL_RENDER_FAILED";
   if (
     run.state !== "ASSEMBLING" ||
@@ -172,7 +118,26 @@ export async function parkedRenderTask(
     attemptId: claim.attemptId,
     inputChecksumSha256: claim.inputChecksumSha256,
   };
-  const task = await store.db.runRenderTask.findFirst({
+  return findParkedJournal(store.db, scope, claim.dispatch, legacy);
+}
+
+type ParkedRenderTask = {
+  scope: RenderClaimScope;
+  adoptAfterExpiry: boolean;
+  verifyBeforeReplacement: boolean;
+  taskArn: string | null;
+  launch: unknown;
+  reapedAt: Date | null;
+  legacyWritesClosed: boolean;
+};
+
+async function findParkedJournal(
+  db: Pick<Transaction, "runRenderTask">,
+  scope: RenderClaimScope,
+  dispatch: RenderDispatch,
+  legacy: boolean,
+): Promise<ParkedRenderTask | null> {
+  const task = await db.runRenderTask.findFirst({
     where: {
       ...renderTaskIdentity(scope),
       stopRequestedAt: { not: null },
@@ -190,11 +155,47 @@ export async function parkedRenderTask(
       taskArn: true,
       launch: true,
       reapedAt: true,
+      legacyWritesClosed: true,
     },
   });
   if (!task) return null;
-  const { taskArn, ...admission } = claim.dispatch;
+  const { taskArn, ...admission } = dispatch;
   if (!isDeepStrictEqual(task.launch, admission) || (taskArn && task.taskArn !== taskArn))
     return null;
   return { scope, ...task };
+}
+
+export function sameRenderDispatch(
+  current: RenderDispatch | undefined,
+  expected: RenderDispatch,
+): boolean {
+  return isDeepStrictEqual(current, expected);
+}
+
+export function withJournalArn(
+  { taskArn, ...dispatch }: RenderDispatch,
+  row: { launch: unknown; taskArn: string | null },
+): RenderDispatch {
+  if (!isDeepStrictEqual(row.launch, dispatch) || (taskArn && taskArn !== row.taskArn))
+    throw new AssemblyInterrupted(null);
+  return { ...dispatch, ...(row.taskArn && { taskArn: fargateTaskArn.parse(row.taskArn) }) };
+}
+
+export async function assertLiveTask(
+  db: Pick<Transaction, "runRenderTask">,
+  scope: RenderClaimScope,
+  adoption = false,
+): Promise<{ launch: unknown; taskArn: string | null }> {
+  const record = await db.runRenderTask.findFirst({
+    where: {
+      ...renderTaskIdentity(scope),
+      OR: [
+        { stopRequestedAt: null, reapedAt: null, reconciliationBlockedAt: null },
+        ...(adoption ? [{ adoptAfterExpiry: true }] : []),
+      ],
+    },
+    select: { launch: true, taskArn: true },
+  });
+  if (!record) throw new AssemblyInterrupted(15_000);
+  return record;
 }

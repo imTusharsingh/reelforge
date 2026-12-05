@@ -9,6 +9,11 @@ import {
 } from "./text-sender-identity.js";
 import type { Context, Database, Step, Transaction } from "../runs/runs.types.js";
 import { lockTextAttempt, readTextAttempt } from "./text-attempt-store.js";
+import {
+  directorMetadata,
+  initialDirectorCleanup,
+  type DirectorCleanupDisposition,
+} from "./text-director-cleanup-state.js";
 
 const readerProcess = currentTextSenderIdentity();
 const readerLocation = process.env.AWS_LAMBDA_LOG_STREAM_NAME || hostname();
@@ -45,8 +50,7 @@ export function readDirectorRecord(
   id: string,
   metadata: unknown,
 ): z.infer<typeof directorReaderRecord> | undefined {
-  const row = z.record(z.string(), z.unknown()).safeParse(metadata);
-  return directorReaderRecord.safeParse(row.data?.[id]).data;
+  return directorReaderRecord.safeParse(directorMetadata(id, metadata)).data;
 }
 
 export async function deferDirectorReceipt(
@@ -75,16 +79,10 @@ export async function parkLateDirectorReceipt(
   step: Step,
   id: string,
   retryAt: string,
-  parkToken?: string,
 ): Promise<void> {
   await db.$executeRaw`
     UPDATE text_recovery_work
        SET director_reader_identities = director_reader_identities #- ARRAY[${id}::text, 'retryAt'],
-           dormant = coalesce(token = ${parkToken ?? null}::uuid, false) AND NOT has_spool
-             AND cardinality(prepared_director_collections) = 0 AND cardinality(director_collection_cleanup) = 0
-             AND NOT EXISTS (SELECT FROM unnest(director_collections) AS other WHERE other <> ${id}::uuid
-               AND (director_reader_identities -> other::text ->> 'lateReceiptOnly' IS DISTINCT FROM 'true'
-                 OR director_reader_identities -> other::text ? 'retryAt')),
            last_probed_at = clock_timestamp()
      WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${step.id}::uuid
        AND ${id}::uuid = ANY(director_collections)
@@ -237,14 +235,18 @@ export async function finishDirectorCollection(
   { workspaceId }: Context,
   step: Step,
   collectionId: string,
-  cleanup = false,
+  cleanup: DirectorCleanupDisposition | false = false,
 ): Promise<void> {
+  const cleanupRecord = cleanup ? { cleanup: initialDirectorCleanup(cleanup) } : null;
   await db.$executeRaw`
     UPDATE text_recovery_work
     SET director_collections = array_remove(director_collections, ${collectionId}::uuid),
         prepared_director_collections = array_remove(prepared_director_collections, ${collectionId}::uuid),
-        director_reader_identities = director_reader_identities - ${collectionId}::text,
-        director_collection_cleanup = CASE WHEN ${cleanup}
+        director_reader_identities = CASE WHEN ${cleanupRecord !== null}
+          THEN jsonb_set(director_reader_identities, ARRAY[${collectionId}::text],
+                 ${JSON.stringify(cleanupRecord)}::jsonb)
+          ELSE director_reader_identities - ${collectionId}::text END,
+        director_collection_cleanup = CASE WHEN ${cleanupRecord !== null}
           THEN array_append(director_collection_cleanup, ${collectionId}::uuid)
           ELSE director_collection_cleanup END,
         token = gen_random_uuid()
@@ -263,6 +265,7 @@ export async function finishDirectorCopyCleanup(
   await db.$executeRaw`
     UPDATE text_recovery_work
     SET director_collection_cleanup = array_remove(director_collection_cleanup, ${collectionId}::uuid),
+        director_reader_identities = director_reader_identities - ${collectionId}::text,
         token = gen_random_uuid()
     WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${step.id}::uuid
       AND ${collectionId}::uuid = ANY(director_collection_cleanup)

@@ -19,6 +19,7 @@ import {
   readDirectorRecord,
   requireLiveDirectorWriter,
 } from "./text-director-intent.js";
+import type { DirectorCleanupDisposition } from "./text-director-cleanup-state.js";
 export const observationSchema = z.object({
   kind: z.enum([
     "NOT_DISPATCHED",
@@ -76,6 +77,7 @@ export async function ingestTextObservation(
   nonce: string,
   { kind, data }: TextObservation,
   directorCollectionId?: string,
+  cleanupDisposition: DirectorCleanupDisposition = "possible-result",
 ): Promise<void> {
   await access.runs.store.db.$transaction(async (tx) => {
     const current = await lockTextAttempt(tx, context.workspaceId, step.id);
@@ -102,22 +104,7 @@ export async function ingestTextObservation(
       if (!isDefinitiveProviderRejection(detail.httpStatus, detail.code))
         throw new ConflictException("Response does not prove definitive rejection");
     }
-    if (kind === "SENDER_RETIRED") {
-      const { after } = z
-        .object({ after: z.enum(["SUCCEEDED", "REJECTED", "DIRECTOR_ACCEPTED"]).optional() })
-        .parse(data);
-      if (
-        after &&
-        !(await tx.textAttemptEvidence.findFirst({
-          where: {
-            workspaceId: context.workspaceId,
-            attemptId: step.id,
-            eventKey: observationKey(nonce, after),
-          },
-        }))
-      )
-        throw new Error("Terminal delivery pending");
-    }
+    if (kind === "SENDER_RETIRED") await verifySenderRetirement(tx, current, nonce, data);
     await appendTextEvidence(tx, current, {
       kind,
       nonce,
@@ -125,8 +112,32 @@ export async function ingestTextObservation(
       eventKey: observationKey(nonce, kind),
     });
     if (directorCollectionId)
-      await finishDirectorCollection(tx, context, current, directorCollectionId, true);
+      await finishDirectorCollection(
+        tx,
+        context,
+        current,
+        directorCollectionId,
+        cleanupDisposition,
+      );
   });
+}
+
+async function verifySenderRetirement(
+  tx: Transaction,
+  { workspaceId, id: attemptId }: Step,
+  nonce: string,
+  data: Json,
+): Promise<void> {
+  const { after } = z
+    .object({ after: z.enum(["SUCCEEDED", "REJECTED", "DIRECTOR_ACCEPTED"]).optional() })
+    .parse(data);
+  if (
+    after &&
+    !(await tx.textAttemptEvidence.findFirst({
+      where: { workspaceId, attemptId, eventKey: observationKey(nonce, after) },
+    }))
+  )
+    throw new Error("Terminal delivery pending");
 }
 
 async function appendSurrender(

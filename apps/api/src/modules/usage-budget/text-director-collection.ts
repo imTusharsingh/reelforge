@@ -26,6 +26,13 @@ import {
   startDirectorCollection,
   stopDirectorReader,
 } from "./text-director-intent.js";
+import {
+  initialDirectorCleanup,
+  readDirectorCleanup,
+  recordDirectorCleanupFailure,
+  type DirectorCleanupDisposition,
+  type DirectorCleanupState,
+} from "./text-director-cleanup-state.js";
 
 type Observer = (event: TextObservation) => Promise<boolean>;
 type CollectionScope = { access: MediaAccess; context: Context; step: Step; nonce: string };
@@ -84,7 +91,13 @@ async function finishRead(
 ): Promise<void> {
   if (end === "unresolved") return;
   try {
-    await finish(scope, id, end === "applied");
+    if (end === "unwritten") await finish(scope, id, false);
+    else
+      await attemptCleanup(
+        scope,
+        id,
+        initialDirectorCleanup(end === "applied" ? "possible-result" : "control-only"),
+      );
   } catch (error) {
     reportSweepFailure(scope.step.id, error);
     // A healthy API process can finish without the recovery worker seeing its memory.
@@ -129,20 +142,28 @@ async function capture(
   const key = directorSpoolKey(step, nonce, id);
   const bytes = Buffer.from(JSON.stringify(event));
   let backedUp = false;
-  let started = false;
+  let resultIssued = false;
   try {
     // A dead process cannot send the result until this separate immutable write is known durable.
     await writeControl(scope, id, "started");
-    started = true;
+    resultIssued = true;
     await access.artifacts.writeTextSpool(context, key, bytes, false, true);
     backedUp = true;
   } catch (error) {
-    if (started && error instanceof StorageObjectAlreadyExistsError) return "unresolved";
+    if (resultIssued && error instanceof StorageObjectAlreadyExistsError) return "unresolved";
     // A temporary storage outage must not discard the receipt if the journal can still
     // accept it. The exact durable authorization is checked in the ingest transaction.
   }
   try {
-    await ingestTextObservation(access, context, step, nonce, event, id);
+    await ingestTextObservation(
+      access,
+      context,
+      step,
+      nonce,
+      event,
+      id,
+      resultIssued ? "possible-result" : "control-only",
+    );
   } catch (error) {
     if (backedUp && (invalidObservation(error) || error instanceof NotFoundException)) {
       // Recovery owns the final comparison/quarantine if this reader lost authorization.
@@ -155,7 +176,7 @@ async function capture(
   }
   try {
     await applyTextObservation(access, context, step);
-    return started ? "applied" : "applied-without-copy";
+    return resultIssued ? "applied" : "applied-without-copy";
   } catch {
     return "unresolved";
   }
@@ -171,19 +192,29 @@ export async function recoverDirectorCollectionSpool(
     directorReaderIdentities: unknown;
     directorCollectionCleanup: readonly string[];
   },
-  parkToken?: string,
 ): Promise<boolean> {
   if (!nonce)
     return Boolean(work.directorCollections.length || work.directorCollectionCleanup.length);
   const scope = { access, context, step, nonce };
-  const pending = await boundedDirectorWork(scope, work.directorCollections, (id) =>
-    recoverOne(scope, id, work.directorReaderIdentities, parkToken),
-  );
-  const removing = await boundedDirectorWork(scope, work.directorCollectionCleanup, async (id) => {
-    await cleanup(scope, id);
-    return true;
+  const readers = work.directorCollections.filter((id) => {
+    const record = readDirectorRecord(id, work.directorReaderIdentities);
+    return !record?.lateReceiptOnly || Boolean(record.retryAt);
   });
-  return pending || removing;
+  const pending = await boundedDirectorWork(scope, readers, (id) =>
+    recoverOne(scope, id, work.directorReaderIdentities),
+  );
+  const runnable = work.directorCollectionCleanup.filter(
+    (id) => !readDirectorCleanup(id, work.directorReaderIdentities).parked,
+  );
+  const removing = await boundedDirectorWork(scope, runnable, (id) =>
+    attemptCleanup(scope, id, readDirectorCleanup(id, work.directorReaderIdentities)),
+  );
+  return (
+    pending ||
+    removing ||
+    readers.length !== work.directorCollections.length ||
+    runnable.length !== work.directorCollectionCleanup.length
+  );
 }
 
 async function boundedDirectorWork(
@@ -205,12 +236,7 @@ async function boundedDirectorWork(
   return pending;
 }
 
-async function recoverOne(
-  scope: CollectionScope,
-  id: string,
-  readers: unknown,
-  parkToken?: string,
-): Promise<boolean> {
+async function recoverOne(scope: CollectionScope, id: string, readers: unknown): Promise<boolean> {
   const { access, context, step, nonce } = scope;
   const record = readDirectorRecord(id, readers);
   if (record?.lateReceiptOnly && (!record.retryAt || Date.parse(record.retryAt) > Date.now()))
@@ -222,14 +248,7 @@ async function recoverOne(
   const bytes = await read(scope, key);
   if (!bytes) {
     if (record?.lateReceiptOnly) {
-      await parkLateDirectorReceipt(
-        access.runs.store.db,
-        context,
-        step,
-        id,
-        record.retryAt!,
-        parkToken,
-      );
+      await parkLateDirectorReceipt(access.runs.store.db, context, step, id, record.retryAt!);
       return false;
     }
     const marker = await readControl(scope, id);
@@ -237,7 +256,7 @@ async function recoverOne(
       marker === "unwritten" ||
       (exited && !marker && record?.writeProtocol === "independent-control")
     ) {
-      await finish(scope, id, marker === "unwritten");
+      await finish(scope, id, marker === "unwritten" ? "control-only" : false);
       return true;
     }
     if (exited) await deferDirectorReceipt(access.runs.store.db, context, step, id);
@@ -259,7 +278,7 @@ async function recoverOne(
     return true;
   }
   await applyTextObservation(access, context, step);
-  await finish(scope, id, true);
+  await finish(scope, id, "possible-result");
   return true;
 }
 
@@ -270,18 +289,55 @@ async function read({ access, context }: CollectionScope, key: string): Promise<
   });
 }
 
-async function finish(scope: CollectionScope, id: string, applied: boolean): Promise<void> {
+async function finish(
+  scope: CollectionScope,
+  id: string,
+  disposition: DirectorCleanupDisposition | false,
+): Promise<void> {
   const { access, context, step } = scope;
-  await finishDirectorCollection(access.runs.store.db, context, step, id, applied);
-  if (applied) await cleanup(scope, id);
+  await finishDirectorCollection(access.runs.store.db, context, step, id, disposition);
+  if (disposition) await attemptCleanup(scope, id, initialDirectorCleanup(disposition));
 }
 
-async function cleanup(scope: CollectionScope, id: string): Promise<void> {
+async function attemptCleanup(
+  scope: CollectionScope,
+  id: string,
+  state: DirectorCleanupState,
+): Promise<boolean> {
+  try {
+    await cleanup(scope, id, state.disposition);
+    return true;
+  } catch (error) {
+    const { access, context, step } = scope;
+    reportSweepFailure(step.id, error);
+    await recordDirectorCleanupFailure(access.runs.store.db, context, step, id, state, error);
+    return false;
+  }
+}
+
+async function cleanup(
+  scope: CollectionScope,
+  id: string,
+  disposition: DirectorCleanupDisposition,
+): Promise<void> {
   const { access, context, step, nonce } = scope;
-  const key = directorSpoolKey(step, nonce, id);
   const marker = await readControl(scope, id);
+  if (disposition === "possible-result")
+    await retireOrSealResult(scope, directorSpoolKey(step, nonce, id), marker !== "unwritten");
+  if (marker) await access.artifacts.retireDirectorTextSpool(context, controlKey(scope, id));
+  // If a control PUT was unacknowledged and arrives later, inventory can still
+  // retire that orphan marker. A control-only writer never sent a result PUT.
+  await finishDirectorCopyCleanup(access.runs.store.db, context, step, id);
+}
+
+async function retireOrSealResult(
+  scope: CollectionScope,
+  key: string,
+  sealMissing: boolean,
+): Promise<void> {
+  const { access, context } = scope;
   let body = await read(scope, key);
-  if (!body && marker !== "unwritten") {
+  if (!body && sealMissing) {
     // Cleanup here follows durable ledger application. A duplicate PUT need not
     // survive, unlike one that races a reader's exit before journal application.
     try {
@@ -295,6 +351,4 @@ async function cleanup(scope: CollectionScope, id: string): Promise<void> {
   }
   if (body && !body.equals(foldedSeal))
     await access.artifacts.retireDirectorTextSpool(context, key);
-  if (marker) await access.artifacts.retireDirectorTextSpool(context, controlKey(scope, id));
-  await finishDirectorCopyCleanup(access.runs.store.db, context, step, id);
 }

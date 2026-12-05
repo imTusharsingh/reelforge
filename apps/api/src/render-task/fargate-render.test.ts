@@ -1,4 +1,5 @@
 import {
+  DescribeTaskDefinitionCommand,
   DescribeTasksCommand,
   ECSClient,
   ListTasksCommand,
@@ -7,6 +8,7 @@ import {
 } from "@aws-sdk/client-ecs";
 import { describe, expect, it, vi } from "vitest";
 import { FargateRenderTransport } from "./fargate-render.js";
+import { handoffCommand, handoffProtocol, referenceForWriter } from "./render-task-protocol.js";
 
 const config = {
   cluster: "arn:aws:ecs:ap-south-1:123456789012:cluster/fixture",
@@ -16,6 +18,12 @@ const config = {
   securityGroups: ["sg-aabb0011"],
   publicIp: false,
 };
+const writer = {
+  protocol: handoffProtocol,
+  taskDefinition: config.taskDefinition,
+  container: config.container,
+  image: `fixture.example/renderer@sha256:${"b".repeat(64)}`,
+} as const;
 const ref = {
   workspaceId: "8448b925-3e38-4455-9c33-91ce2302be5c",
   runId: "dcc6f193-a20f-4368-95e1-69b191df8df9",
@@ -70,6 +78,124 @@ describe("one-off Fargate render transport", () => {
         "outside its retry window",
       );
       expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      ecs.destroy();
+    }
+  });
+
+  it("checks the exact immutable task revision before admitting the versioned command", async () => {
+    const ecs = client();
+    const send = vi.spyOn(ecs, "send").mockImplementation((command) => {
+      if (command instanceof DescribeTaskDefinitionCommand) {
+        expect(command.input).toEqual({ taskDefinition: config.taskDefinition });
+        return Promise.resolve({
+          taskDefinition: {
+            taskDefinitionArn: config.taskDefinition,
+            status: "ACTIVE",
+            containerDefinitions: [{ name: config.container, image: writer.image }],
+          },
+          $metadata: {},
+        });
+      }
+      expect(command).toBeInstanceOf(RunTaskCommand);
+      return Promise.resolve({ tasks: [{ taskArn: arn }], $metadata: {} });
+    });
+    try {
+      const transport = new FargateRenderTransport(ecs);
+      const verified = await transport.verifyWriter({ ...config, writer });
+      const now = epoch.getTime() + 1000;
+      await expect(transport.start({ ...plan, config: verified }, now)).resolves.toBe(arn);
+      await expect(transport.start({ ...plan, config: verified }, now + 1000)).resolves.toBe(arn);
+      const launches = send.mock.calls.filter(([command]) => command instanceof RunTaskCommand);
+      expect(launches).toHaveLength(2);
+      const [first, second] = launches.map(([command]) => (command as RunTaskCommand).input);
+      expect(second).toEqual(first);
+      expect(first?.clientToken).toBe(ref.attemptId);
+      expect(first?.platformVersion).toBe("1.4.0");
+      expect(first?.overrides?.containerOverrides?.[0]?.command).toEqual([
+        "node",
+        "apps/api/dist/render-task/main.js",
+        handoffCommand,
+        ...Object.values(ref),
+        config.taskDefinition,
+        config.container,
+        writer.image,
+        referenceForWriter(ref, writer).writer?.fence,
+      ]);
+      expect(
+        send.mock.calls.filter(([command]) => command instanceof DescribeTaskDefinitionCommand),
+      ).toHaveLength(1);
+    } finally {
+      ecs.destroy();
+    }
+  });
+
+  it("does not submit a task for an absent, mismatched, or historical writer declaration", async () => {
+    const ecs = client();
+    const send = vi.spyOn(ecs, "send").mockImplementation((command) => {
+      expect(command).toBeInstanceOf(DescribeTaskDefinitionCommand);
+      return Promise.resolve({
+        taskDefinition: {
+          taskDefinitionArn: config.taskDefinition,
+          status: "ACTIVE",
+          containerDefinitions: [
+            { name: config.container, image: `fixture.example/renderer@sha256:${"c".repeat(64)}` },
+          ],
+        },
+        $metadata: {},
+      });
+    });
+    try {
+      const transport = new FargateRenderTransport(ecs);
+      for (const candidate of [
+        config,
+        {
+          ...config,
+          writer: { ...writer, taskDefinition: config.taskDefinition.replace(/:3$/u, ":2") },
+        },
+        { ...config, writer: { ...writer, image: "fixture.example/renderer:latest" } },
+        { ...config, writer: { ...writer, protocol: "unknown" } },
+        { ...config, writer },
+      ]) {
+        await expect(transport.verifyWriter(candidate)).rejects.toThrow();
+      }
+      await expect(
+        transport.start(
+          { ...plan, config: { ...config, writer: { protocol: "unknown" } } },
+          epoch.getTime(),
+        ),
+      ).rejects.toThrow("unsupported writer");
+      expect(send).toHaveBeenCalledOnce();
+      expect(send.mock.calls.some(([command]) => command instanceof RunTaskCommand)).toBe(false);
+    } finally {
+      ecs.destroy();
+    }
+  });
+
+  it("rejects a container entrypoint or restart policy that bypasses one invocation", async () => {
+    const ecs = client();
+    let override: { entryPoint: string[] } | { restartPolicy: { enabled: boolean } };
+    vi.spyOn(ecs, "send").mockImplementation(() =>
+      Promise.resolve({
+        taskDefinition: {
+          taskDefinitionArn: config.taskDefinition,
+          status: "ACTIVE",
+          containerDefinitions: [{ name: config.container, image: writer.image, ...override }],
+        },
+        $metadata: {},
+      }),
+    );
+    try {
+      const transport = new FargateRenderTransport(ecs);
+      for (const unsafe of [
+        { entryPoint: ["legacy-render"] },
+        { restartPolicy: { enabled: true } },
+      ]) {
+        override = unsafe;
+        await expect(transport.verifyWriter({ ...config, writer })).rejects.toThrow(
+          "immutable render writer",
+        );
+      }
     } finally {
       ecs.destroy();
     }

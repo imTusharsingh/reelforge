@@ -3,7 +3,7 @@ import { foundationWorkspaceGuard } from "@reelforge/database";
 import { VIDEO_RUN_TRANSITIONS, type VideoRunState } from "@reelforge/contracts";
 import { recordRunHold } from "../notifications/run-hold-notification.js";
 import { continuationSnapshot, recordActiveRunWake } from "./wake/wake-queue.js";
-import { RENDER_RECONCILIATION_REQUIRED, RENDER_SHUTDOWN_CONFIRMED } from "./run-render-stage.js";
+import { fenceInterruptedRender } from "../../render-task/render-handoff.js";
 import { scopedTransaction } from "./runs.transaction.js";
 import {
   type Context,
@@ -200,34 +200,5 @@ async function appendHoldEvent(
       type: "reconcile_required",
       payload: { reason: hold },
     },
-  });
-}
-
-async function fenceInterruptedRender(
-  tx: Transaction,
-  run: Run,
-  current: Pick<Run, "state" | "pauseReason">,
-): Promise<void> {
-  if (run.state !== "ASSEMBLING" || (current.state === "ASSEMBLING" && !current.pauseReason))
-    return;
-  const scope = { workspaceId: run.workspaceId, runId: run.id };
-  await tx.runRenderTask.updateMany({
-    where: { ...scope, replacementAuthorizedActorId: { not: null } },
-    data: { replacementAuthorizedActorId: null },
-  });
-  if (
-    (!current.pauseReason ||
-      [RENDER_RECONCILIATION_REQUIRED, RENDER_SHUTDOWN_CONFIRMED].includes(current.pauseReason)) &&
-    current.state !== "CANCELED" &&
-    current.state !== "FAILED"
-  )
-    return;
-  await tx.runRenderTask.updateMany({
-    where: { ...scope, reapedAt: null, stopRequestedAt: null },
-    data: { stopRequestedAt: new Date() },
-  });
-  await tx.runRenderTask.updateMany({
-    where: { ...scope, OR: [{ adoptAfterExpiry: true }, { verifyBeforeReplacement: true }] },
-    data: { adoptAfterExpiry: false, verifyBeforeReplacement: false },
   });
 }

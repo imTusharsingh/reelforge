@@ -1,4 +1,5 @@
 import {
+  DescribeTaskDefinitionCommand,
   DescribeTasksCommand,
   ListTasksCommand,
   RunTaskCommand,
@@ -6,16 +7,25 @@ import {
   type ECSClient,
 } from "@aws-sdk/client-ecs";
 import { z } from "zod";
-import { taskReference } from "./stored-render-task.js";
+import {
+  fargateContainerName,
+  fargateDefinitionArn,
+  fargateTaskArn,
+  referenceForWriter,
+  renderTaskCommand,
+  taskReference,
+  writerDeclaration,
+  type RenderWriterDeclaration,
+} from "./render-task-protocol.js";
+
+export { fargateTaskArn };
 
 const arnBase = "arn:[a-z-]+:ecs:[a-z0-9-]+:[0-9]{12}:";
-export const fargateTaskArn = z.string().regex(new RegExp(`^${arnBase}task/[a-zA-Z0-9_/-]+$`, "u"));
 export const fargateConfig = z.strictObject({
   cluster: z.string().regex(new RegExp(`^${arnBase}cluster/[a-zA-Z0-9_-]+$`, "u")),
-  taskDefinition: z
-    .string()
-    .regex(new RegExp(`^${arnBase}task-definition/[a-zA-Z0-9_-]+:[0-9]+$`, "u")),
-  container: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u),
+  taskDefinition: fargateDefinitionArn,
+  container: fargateContainerName,
+  writer: z.json().optional(),
   subnets: z
     .array(z.string().regex(/^subnet-[a-f0-9]+$/u))
     .min(1)
@@ -26,6 +36,18 @@ export const fargateConfig = z.strictObject({
     .max(5),
   publicIp: z.boolean(),
 });
+/** Persisted plans with no recognized capability can still be inspected and stopped. */
+export function renderWriterForConfig(config: {
+  taskDefinition: string;
+  container: string;
+  writer?: unknown;
+}): RenderWriterDeclaration | undefined {
+  const writer = writerDeclaration.safeParse(config.writer).data;
+  if (writer?.taskDefinition !== config.taskDefinition || writer.container !== config.container)
+    return undefined;
+  return writer;
+}
+
 const launchSchema = z.strictObject({
   reference: taskReference,
   config: fargateConfig,
@@ -46,9 +68,47 @@ type State = "pending" | "stopped" | "failed" | "unknown";
 export class FargateRenderTransport {
   public constructor(private readonly client: Pick<ECSClient, "send">) {}
 
-  /** The caller persists the identical plan before launch; never invent a second token after timeout. */
+  /** Call before persisting a new admission, never inside the journal transaction. */
+  public async verifyWriter(
+    input: unknown,
+  ): Promise<z.infer<typeof fargateConfig> & { writer: RenderWriterDeclaration }> {
+    const config = fargateConfig.parse(input);
+    const writer = renderWriterForConfig(config);
+    if (!writer)
+      throw new Error("Fargate render writer declaration does not match the pinned task revision");
+    const { taskDefinition } = await this.client.send(
+      new DescribeTaskDefinitionCommand({ taskDefinition: config.taskDefinition }),
+      { abortSignal: AbortSignal.timeout(8000) },
+    );
+    const targets = taskDefinition?.containerDefinitions?.filter(
+      ({ name }) => name === writer.container,
+    );
+    const target = targets?.[0];
+    if (
+      !taskDefinition ||
+      taskDefinition.taskDefinitionArn !== writer.taskDefinition ||
+      taskDefinition.status !== "ACTIVE" ||
+      targets?.length !== 1 ||
+      !target ||
+      target.image !== writer.image ||
+      target.entryPoint?.length ||
+      target.restartPolicy?.enabled ||
+      target.environment?.some(({ name }) => name === "ECS_CONTAINER_METADATA_URI_V4") ||
+      target.secrets?.some(({ name }) => name === "ECS_CONTAINER_METADATA_URI_V4")
+    )
+      throw new Error("Fargate task revision does not use the admitted immutable render writer");
+    return { ...config, writer };
+  }
+
+  /** Replay only the already journaled config. Legacy plans retain their original exact RunTask bytes. */
   public async start(plan: unknown, now = Date.now()): Promise<string> {
-    const { config, reference, admittedAt } = launchSchema.parse(plan);
+    const { config, reference: savedReference, admittedAt } = launchSchema.parse(plan);
+    const writer = renderWriterForConfig(config);
+    if (config.writer !== undefined && !writer)
+      throw new Error("Render launch has an unsupported writer declaration");
+    const reference = referenceForWriter(savedReference, writer);
+    if (savedReference.writer && savedReference.writer.fence !== reference.writer?.fence)
+      throw new Error("Render launch does not match its admitted writer");
     const age = now - Date.parse(admittedAt);
     // RunTask tokens can expire one hour after a task stops. Treat unknown
     // launches outside a conservative window as reconcile-only.
@@ -59,6 +119,7 @@ export class FargateRenderTransport {
         cluster: config.cluster,
         taskDefinition: config.taskDefinition,
         launchType: "FARGATE",
+        ...(reference.writer ? { platformVersion: "1.4.0" } : {}),
         count: 1,
         clientToken: reference.attemptId,
         startedBy: reference.attemptId,
@@ -74,15 +135,7 @@ export class FargateRenderTransport {
           containerOverrides: [
             {
               name: config.container,
-              command: [
-                "node",
-                "apps/api/dist/render-task/main.js",
-                "--stored",
-                reference.workspaceId,
-                reference.runId,
-                reference.attemptId,
-                reference.inputChecksumSha256,
-              ],
+              command: renderTaskCommand(reference),
             },
           ],
         },

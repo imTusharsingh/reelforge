@@ -1,48 +1,30 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi, type Mock } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../modules/asset/storage/checksum.js";
 import { LocalFilesystemStorageAdapter } from "../modules/asset/storage/local-storage.adapter.js";
-import type { MediaRenderer } from "../modules/composition/media-render.js";
 import {
+  arbitrateRenderReplacement,
   readRenderCompletion,
+  stoppedRenderReceipt,
   runStoredRenderTask,
   storeRenderInput,
 } from "./stored-render-task.js";
 import { readStagedRender } from "./render-task-result.js";
+import { referenceForWriter } from "./render-task-protocol.js";
 import { renderTaskChecksum, renderTaskSchema, runRenderTask } from "./render-task.js";
 
-const workspaceId = "8448b925-3e38-4455-9c33-91ce2302be5c";
-const runId = "dcc6f193-a20f-4368-95e1-69b191df8df9";
-const attemptId = "e7bb94e8-751f-43ed-9de5-5d7fc6b6e12c";
-const checksum = "a".repeat(64);
-const asset = { objectKey: `runs/permanent/${checksum}`, checksumSha256: checksum };
-const manifest = {
-  schemaVersion: 1,
-  workspaceId,
-  runId,
+import {
+  asset,
   attemptId,
-  clips: [{ receipt: asset, seconds: 30, transition: "cut" }],
-  narration: asset,
-  music: asset,
-  transcript: "Demo",
-  language: "English",
-  pace: 1,
-};
-
-function rendererFixture(): { renderFromAssets: Mock<MediaRenderer["renderFromAssets"]> } {
-  return {
-    renderFromAssets: vi.fn(async () => ({
-      video: Buffer.from("video fixture"),
-      cover: Buffer.from("cover fixture"),
-      words: [{ text: "Demo", start: 0, end: 1 }],
-      highlights: [null],
-      cues: [{ text: "Demo", start: 0, end: 1 }],
-      duration: 30,
-    })),
-  };
-}
+  checksum,
+  manifest,
+  rendererFixture,
+  runId,
+  workspaceId,
+} from "./render-task.fixture.js";
 
 describe("standalone render task", () => {
   it("writes content-addressed staging only and returns a stable receipt on duplicate execution", async () => {
@@ -155,6 +137,125 @@ describe("standalone render task", () => {
       await expect(readStagedRender(caller, ref, first)).resolves.toMatchObject({ duration: 30 });
       await expect(runStoredRenderTask(ref, renderer, worker)).resolves.toEqual(first);
       expect(renderer.renderFromAssets).toHaveBeenCalledTimes(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["receipt", "completion"] as const)(
+    "resumes the same encode after an interruption before the %s acknowledgment",
+    async (step) => {
+      const root = await mkdtemp(join(tmpdir(), "reelfurnace-render-replay-"));
+      try {
+        const storage = new LocalFilesystemStorageAdapter(root);
+        const renderer = rendererFixture();
+        const ref = await storeRenderInput(storage, manifest);
+        const put = storage.putObject.bind(storage);
+        let interrupted = false;
+        const observed = vi.spyOn(storage, "putObject").mockImplementation(async (input) => {
+          const receipt =
+            input.contentType === "application/json" && /\/[a-f0-9]{64}$/u.test(input.objectKey);
+          if (
+            !interrupted &&
+            (step === "receipt" ? receipt : input.objectKey.includes("/completion-"))
+          ) {
+            interrupted = true;
+            throw new Error("Stopped before persisting the next write");
+          }
+          return put(input);
+        });
+        await expect(runStoredRenderTask(ref, renderer, storage)).rejects.toThrow(
+          "Stopped before persisting the next write",
+        );
+        const resumed = await runStoredRenderTask(ref, renderer, storage);
+        await expect(readRenderCompletion(storage, ref)).resolves.toEqual(resumed);
+        await expect(runStoredRenderTask(ref, renderer, storage)).resolves.toEqual(resumed);
+        expect(renderer.renderFromAssets).toHaveBeenCalledOnce();
+        for (const type of ["video/mp4", "image/jpeg"]) {
+          expect(observed.mock.calls.filter(([input]) => input.contentType === type)).toHaveLength(
+            1,
+          );
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("coalesces duplicate encode admission and recognizes a lost final write reply", async () => {
+    const root = await mkdtemp(join(tmpdir(), "reelfurnace-render-duplicate-"));
+    try {
+      const storage = new LocalFilesystemStorageAdapter(root);
+      const renderer = rendererFixture();
+      const ref = await storeRenderInput(storage, manifest);
+      const put = storage.putObject.bind(storage);
+      const observed = vi.spyOn(storage, "putObject").mockImplementation(async (input) => {
+        const result = await put(input);
+        if (input.objectKey.includes("/completion-")) throw new Error("Lost applied PUT reply");
+        return result;
+      });
+      const [first, repeated] = await Promise.all([
+        runStoredRenderTask(ref, renderer, storage),
+        runStoredRenderTask(ref, renderer, storage),
+      ]);
+      expect(repeated).toEqual(first);
+      await expect(readRenderCompletion(storage, ref)).resolves.toEqual(first);
+      await expect(runStoredRenderTask(ref, renderer, storage)).resolves.toEqual(first);
+      expect(renderer.renderFromAssets).toHaveBeenCalledOnce();
+      expect(
+        observed.mock.calls.filter(([input]) => input.objectKey.includes("/completion-")),
+      ).toHaveLength(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("only an explicit decision closes a modern slot, and verifies the winner after a lost reply", async () => {
+    const root = await mkdtemp(join(tmpdir(), "reelfurnace-render-fenced-"));
+    try {
+      const storage = new LocalFilesystemStorageAdapter(root);
+      const renderer = rendererFixture();
+      const id = {
+        workspaceId,
+        runId,
+        attemptId,
+        inputChecksumSha256: renderTaskChecksum(renderTaskSchema.parse(manifest)),
+      };
+      const reference = referenceForWriter(id, {
+        protocol: "handoff-v1",
+        taskDefinition: "arn:aws:ecs:us-east-1:123456789012:task-definition/render:12",
+        container: "render",
+        image: "registry.example/render@sha256:" + checksum,
+      });
+      await storeRenderInput(storage, manifest, reference);
+      const put = storage.putObject.bind(storage);
+      const observed = vi.spyOn(storage, "putObject").mockImplementation(async (input) => {
+        const result = await put(input);
+        if (input.objectKey.includes("/publication-")) throw new Error("Lost applied close reply");
+        return result;
+      });
+      await expect(stoppedRenderReceipt(storage, reference)).resolves.toBeNull();
+      expect(observed).not.toHaveBeenCalled();
+      await expect(arbitrateRenderReplacement(storage, id, randomUUID())).rejects.toThrow(
+        "no publication fence",
+      );
+      const decisionId = randomUUID();
+      await expect(arbitrateRenderReplacement(storage, reference, decisionId)).resolves.toBe(
+        "closed",
+      );
+      const written = observed.mock.calls[0]?.[0];
+      expect(written).toMatchObject({
+        body: Buffer.from(JSON.stringify({ state: "closed", decisionId })),
+        ifAbsent: true,
+      });
+      await expect(runStoredRenderTask(reference, renderer, storage)).rejects.toThrow("fenced");
+      const wrong = {
+        ...reference,
+        writer: reference.writer && { ...reference.writer, fence: "b".repeat(64) },
+      };
+      await expect(runStoredRenderTask(wrong, renderer, storage)).rejects.toThrow("writer fence");
+      expect(renderer.renderFromAssets).not.toHaveBeenCalled();
+      expect(observed).toHaveBeenCalledOnce();
     } finally {
       await rm(root, { recursive: true, force: true });
     }

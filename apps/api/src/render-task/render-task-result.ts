@@ -45,7 +45,8 @@ type Scope = {
   inputChecksumSha256: string;
 };
 
-type MediaResult = Awaited<ReturnType<MediaRenderer["renderFromAssets"]>>;
+export type StagedRenderMedia = Awaited<ReturnType<MediaRenderer["renderFromAssets"]>>;
+export type StagedRenderManifest = z.infer<typeof renderResultSchema>;
 type Reader = Pick<StoragePort, "openObject">;
 
 export function stagingKey(runId: string, attemptId: string, digest: string): string {
@@ -67,8 +68,18 @@ export async function readStagedRender(
   storage: Reader,
   expected: Scope,
   untrustedReceipt: unknown,
-): Promise<MediaResult> {
+): Promise<StagedRenderMedia> {
   const result = await readRenderManifest(storage, expected, untrustedReceipt);
+  return readStagedRenderMedia(storage, expected, result);
+}
+
+/** Materialize a manifest that was validated against this exact task. */
+export async function readStagedRenderMedia(
+  storage: Reader,
+  expected: Scope,
+  result: StagedRenderManifest,
+): Promise<StagedRenderMedia> {
+  assertManifestScope(expected, result);
   const [video, cover] = await Promise.all([
     readPinned(storage, expected, result.video),
     readPinned(storage, expected, result.cover),
@@ -89,24 +100,59 @@ export async function verifyStagedRender(
   expected: Scope,
   untrustedReceipt: unknown,
 ): Promise<void> {
-  const { video, cover } = await readRenderManifest(storage, expected, untrustedReceipt);
-  await verifyPinnedInChunks(storage, expected, video);
-  await verifyPinnedInChunks(storage, expected, cover);
+  const result = await readRenderManifest(storage, expected, untrustedReceipt);
+  await verifyStagedRenderMedia(storage, expected, result);
 }
 
-async function readRenderManifest(
+export async function verifyStagedRenderMedia(
+  storage: Reader,
+  expected: Scope,
+  result: StagedRenderManifest,
+): Promise<void> {
+  assertManifestScope(expected, result);
+  await verifyPinnedInChunks(storage, expected, result.video);
+  await verifyPinnedInChunks(storage, expected, result.cover);
+}
+
+export async function readRenderManifest(
   storage: Reader,
   expected: Scope,
   untrustedReceipt: unknown,
-): Promise<z.infer<typeof renderResultSchema>> {
+): Promise<StagedRenderManifest> {
   const receipt = pointer
     .extend({
       byteSize: z.int().positive().max(maxRenderReceiptBytes),
     })
     .safeParse(untrustedReceipt);
   if (!receipt.success) throw new InvalidRenderOutput("Invalid staged render receipt");
-  const bytes = await readPinned(storage, expected, receipt.data);
+  const bytes = await withPinnedReader(storage, expected, receipt.data, async (reader) => {
+    const bytes = await reader.read(0, receipt.data.byteSize);
+    if (bytes.byteLength !== receipt.data.byteSize)
+      throw new Error("Incomplete staged render read");
+    return bytes;
+  });
+  return parseScopedRenderManifest(expected, receipt.data, bytes);
+}
+
+/** Apply identical receipt checks to an independent copy, without reading the keyed receipt. */
+export function parseScopedRenderManifest(
+  expected: Scope,
+  receipt: z.infer<typeof pointer>,
+  bytes: Buffer,
+): StagedRenderManifest {
+  if (
+    bytes.byteLength !== receipt.byteSize ||
+    bytes.byteLength > maxRenderReceiptBytes ||
+    receipt.objectKey !== stagingKey(expected.runId, expected.attemptId, receipt.checksumSha256)
+  )
+    throw new InvalidRenderOutput("Invalid staged render receipt");
+  assertChecksum(sha256Hex(bytes), receipt.checksumSha256);
   const result = parseRenderJson(renderResultSchema, bytes);
+  assertManifestScope(expected, result);
+  return result;
+}
+
+function assertManifestScope(expected: Scope, result: StagedRenderManifest): void {
   if (
     result.workspaceId !== expected.workspaceId ||
     result.runId !== expected.runId ||
@@ -114,8 +160,6 @@ async function readRenderManifest(
     result.inputChecksumSha256 !== expected.inputChecksumSha256
   )
     throw new InvalidRenderOutput("Render result does not belong to the current task");
-
-  return result;
 }
 
 async function readPinned(
@@ -125,9 +169,8 @@ async function readPinned(
 ): Promise<Buffer> {
   return withPinnedReader(storage, expected, receipt, async (reader) => {
     const bytes = await reader.read(0, receipt.byteSize);
+    if (bytes.byteLength !== receipt.byteSize) throw new Error("Incomplete staged render read");
     assertChecksum(sha256Hex(bytes), receipt.checksumSha256);
-    if (bytes.byteLength !== receipt.byteSize)
-      throw new InvalidRenderOutput("Staged render size mismatch");
     return bytes;
   });
 }

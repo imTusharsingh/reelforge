@@ -1,4 +1,3 @@
-import type { RenderClaimScope } from "../../render-task/run-render-claim.js";
 import { verifyStagedRender } from "../../render-task/render-task-result.js";
 import { readRenderCompletion, verifyStoppedRender } from "../../render-task/stored-render-task.js";
 import { refreshAssemblyManifests } from "../composition/assembly-manifest-refresh.js";
@@ -40,11 +39,11 @@ export class RunsArtifacts {
     private readonly store: RunsStore,
   ) {}
   public async hasVerifiedRenderCompletion(
-    scope: RenderClaimScope,
+    scope: Parameters<typeof verifyStoppedRender>[1],
     recoverStaged = false,
-    restorePublication = false,
+    allowPendingBackup = true,
   ): Promise<boolean> {
-    if (recoverStaged) return verifyStoppedRender(this.storage, scope, restorePublication);
+    if (recoverStaged) return verifyStoppedRender(this.storage, scope, allowPendingBackup);
     const completion = await readRenderCompletion(this.storage, scope);
     if (!completion) return false;
     await verifyStagedRender(this.storage, scope, completion);

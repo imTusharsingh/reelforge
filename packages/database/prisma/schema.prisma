@@ -2769,6 +2769,9 @@ model RunRenderTask {
   cleanupBlockedAt DateTime? @map("cleanup_blocked_at") @db.Timestamptz(6)
   verifyBeforeReplacement Boolean @default(false) @map("verify_before_replacement")
   replacementAuthorizedActorId String? @map("replacement_authorized_actor_id") @db.Uuid
+  replacementDecisionId String? @map("replacement_decision_id") @db.Uuid
+  replacementPublicationClosed Boolean @default(false) @map("replacement_publication_closed")
+  legacyWritesClosed Boolean @default(false) @map("legacy_writes_closed")
   reapedAt       DateTime? @map("reaped_at") @db.Timestamptz(6)
   stage          VideoRunStep @relation(fields: [workspaceId, runId, stageId], references: [workspaceId, runId, id], onDelete: Cascade, map: "run_render_tasks_stage_fk")
 
@@ -2790,6 +2793,7 @@ model TextRecoveryWork {
   attempt VideoRunStep @relation(fields: [workspaceId, attemptId], references: [workspaceId, id], onDelete: Cascade)
   @@id([workspaceId, attemptId])
   @@index([workspaceId, lastProbedAt, attemptId], map: "text_recovery_work_oldest")
+  @@index([workspaceId, dormant, lastProbedAt, attemptId], map: "text_recovery_work_runnable_oldest")
   @@map("text_recovery_work")
 }
 

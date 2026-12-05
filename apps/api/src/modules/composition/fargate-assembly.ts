@@ -1,14 +1,17 @@
-import { InvalidRenderOutput } from "../../render-task/render-task-result.js";
+import { InvalidRenderOutput, readStagedRender } from "../../render-task/render-task-result.js";
 import { ECSClient } from "@aws-sdk/client-ecs";
 import {
   FargateRenderTransport,
   fargateConfig,
   renderAccessDenied,
+  renderWriterForConfig,
   renderReconciliationWindowMs,
   renderLaunchWindowMs,
 } from "../../render-task/fargate-render.js";
 import {
   admitFargateRender,
+  assertRenderLaunchAuthorized,
+  dispatchSchema,
   attachFargateRender,
   parkFargateRender,
   renderTaskIdentity,
@@ -17,10 +20,11 @@ import {
 import {
   readRenderCompletion,
   storeRenderInput,
-  stoppedRenderReceipt,
+  readStoppedRender,
   taskReference,
 } from "../../render-task/stored-render-task.js";
-import type { StoragePort, StoragePutResult } from "../asset/storage/storage.port.js";
+import { referenceForWriter } from "../../render-task/render-task-protocol.js";
+import type { StoragePort } from "../asset/storage/storage.port.js";
 import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import type { RunsStore } from "../runs/runs.store.js";
 import type { Context } from "../runs/runs.types.js";
@@ -35,6 +39,7 @@ type Request = {
   context: Context;
   scope: RenderClaimScope;
   task: unknown;
+  checkRenderStop: () => Promise<void>;
 };
 
 export function fargateSettings(env: NodeJS.ProcessEnv = process.env): {
@@ -52,10 +57,20 @@ export function fargateSettings(env: NodeJS.ProcessEnv = process.env): {
   return { region, config };
 }
 
-export async function fargateAssembly(request: Request): Promise<StoragePutResult> {
+type Rendered = Awaited<ReturnType<typeof readStagedRender>>;
+
+export async function fargateAssembly(request: Request): Promise<Rendered> {
   const { store, storage, scope, context } = request;
-  const reference = taskReference.parse(scope);
-  if (scope.replacement) return inspectRender(request, reference);
+  if (scope.replacement) return inspectRender(request);
+  const prior = await store.db.runRenderTask.findFirst({
+    where: renderTaskIdentity(scope),
+    select: { launch: true },
+  });
+  if (!prior) return inspectRender(request);
+  const reference = referenceForWriter(
+    scope,
+    renderWriterForConfig(dispatchSchema.parse(prior.launch).config),
+  );
   const completion = await readRenderCompletion(storage, reference).then(
     (receipt) => ({ receipt }),
     (error: unknown) => ({ error }),
@@ -72,7 +87,7 @@ export async function fargateAssembly(request: Request): Promise<StoragePutResul
       return parkFargateRender(store, context, scope);
     throw completion.error;
   }
-  if (completion.receipt) return completion.receipt;
+  if (completion.receipt) return readStagedRender(storage, reference, completion.receipt);
   if (expiring) {
     if (
       expiring.reconciliationBlockedAt ||
@@ -82,7 +97,7 @@ export async function fargateAssembly(request: Request): Promise<StoragePutResul
       return parkFargateRender(store, context, scope);
     throw new AssemblyInterrupted(reconcileEveryMs);
   }
-  return inspectRender(request, reference);
+  return inspectRender(request);
 }
 
 function expiredRenderJournal(
@@ -105,11 +120,20 @@ function expiredRenderJournal(
   });
 }
 
-async function inspectRender(
-  { store, storage, scope, context, task }: Request,
-  reference: ReturnType<typeof taskReference.parse>,
-): Promise<StoragePutResult> {
-  const dispatch = await admitFargateRender(store, context, scope, fargateSettings);
+async function inspectRender({
+  store,
+  storage,
+  scope,
+  context,
+  task,
+  checkRenderStop,
+}: Request): Promise<Rendered> {
+  const dispatch = await admitFargateRender(store, context, scope, async () => {
+    const verified = await verifyNewDeployment();
+    await checkRenderStop();
+    return verified;
+  });
+  const reference = referenceForWriter(scope, renderWriterForConfig(dispatch.config));
   // Expiry ends permission to launch, not permission to adopt an existing task.
   // Without an ARN, let the reaper resolve a possibly accepted launch before failing.
   const reapAfter = Date.parse(dispatch.admittedAt) + renderLaunchWindowMs;
@@ -122,14 +146,16 @@ async function inspectRender(
   const transport = new FargateRenderTransport(client);
   try {
     if (!dispatch.taskArn) {
-      await storeRenderInput(storage, task);
-      const arn = await retryNetwork(() =>
-        transport.start({
+      await storeRenderInput(storage, task, reference);
+      await checkRenderStop();
+      const arn = await retryNetwork(async () => {
+        await assertRenderLaunchAuthorized(store, context, scope, dispatch);
+        return transport.start({
           reference,
           config: dispatch.config,
           admittedAt: dispatch.admittedAt,
-        }),
-      );
+        });
+      });
       await attachFargateRender(store, context, scope, arn);
       throw new AssemblyInterrupted(inspectEveryMs);
     }
@@ -146,7 +172,11 @@ async function inspectRender(
       if (expiredReconciliation(reapAfter)) return parkFargateRender(store, context, scope);
       throw new AssemblyInterrupted(delay);
     }
-    return completionAfterStop({ store, context, scope, storage }, reference, dispatch.taskArn);
+    return completionAfterStop(
+      { store, context, scope, storage, checkRenderStop },
+      reference,
+      dispatch.taskArn,
+    );
   } finally {
     client.destroy();
   }
@@ -160,19 +190,31 @@ async function completionAfterStop(
   { store, context, scope, storage }: Omit<Request, "task">,
   reference: ReturnType<typeof taskReference.parse>,
   stoppedArn?: string,
-): Promise<StoragePutResult> {
-  // Re-read after shutdown. If storage is unavailable the owner can retry verification.
-  const result = await (
-    stoppedArn ? readRenderCompletion(storage, reference) : stoppedRenderReceipt(storage, reference)
-  ).catch(() => null);
-  if (result) return result;
+): Promise<Rendered> {
+  // Owner verification streams ranges; worker adoption materializes and hashes once.
+  const result = await readStoppedRender(storage, reference, true).catch(() => null);
+  if (result) return result.media;
   return parkFargateRender(store, context, scope, stoppedArn);
+}
+
+async function verifyNewDeployment(): Promise<ReturnType<typeof fargateSettings>> {
+  const settings = fargateSettings();
+  const client = new ECSClient({ region: settings.region, maxAttempts: 2 });
+  try {
+    return {
+      ...settings,
+      config: await new FargateRenderTransport(client).verifyWriter(settings.config),
+    };
+  } finally {
+    client.destroy();
+  }
 }
 
 async function retryNetwork<T>(request: () => Promise<T>): Promise<T> {
   try {
     return await request();
   } catch (error) {
+    if (error instanceof AssemblyInterrupted) throw error;
     if (
       error instanceof Error &&
       ["AccessDeniedException", "ClientException", "ValidationException"].includes(error.name)

@@ -231,3 +231,83 @@ it.skipIf(!process.env.DATABASE_URL)(
     }
   },
 );
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "indexes only the runnable prefix and detects an interrupted concurrent build before rollout",
+  async () => {
+    const adapter = await new PrismaPg({ connectionString: process.env.DATABASE_URL }).connect();
+    const db = await adapter.underlyingDriver().connect();
+    const schema = `text_runnable_${randomUUID().replaceAll("-", "")}`;
+    try {
+      await db.query(`
+        CREATE SCHEMA ${schema};
+        SET search_path TO ${schema};
+        CREATE TABLE text_recovery_work (
+          workspace_id uuid NOT NULL, attempt_id uuid NOT NULL, token uuid NOT NULL DEFAULT gen_random_uuid(),
+          last_probed_at timestamptz NOT NULL, PRIMARY KEY (workspace_id, attempt_id)
+        );
+        CREATE TABLE text_attempt_evidence (workspace_id uuid NOT NULL, attempt_id uuid NOT NULL, kind text NOT NULL);
+        CREATE INDEX evidence_by_attempt ON text_attempt_evidence(workspace_id, attempt_id, kind);
+        CREATE INDEX text_recovery_work_oldest ON text_recovery_work(workspace_id, last_probed_at, attempt_id);
+      `);
+      await db.query(await sql("20261205010000_park_dormant_text_recovery"));
+      const ids = await db.query<{ attempt_id: string }>(
+        `
+        WITH ints AS (SELECT n FROM generate_series(1, 12040) AS n), work AS (
+          INSERT INTO text_recovery_work(workspace_id, attempt_id, last_probed_at, dormant)
+          SELECT $1, gen_random_uuid(), '2026-01-01T00:00:00Z'::timestamptz + n * interval '1 second', n <= 12000
+          FROM ints RETURNING attempt_id, workspace_id, last_probed_at, dormant
+        ), evidence AS (
+          INSERT INTO text_attempt_evidence SELECT workspace_id, attempt_id, 'ARMED' FROM work
+        )
+        SELECT attempt_id FROM work WHERE NOT dormant ORDER BY last_probed_at, attempt_id
+      `,
+        [workspace],
+      );
+      const indexName = "text_recovery_work_runnable_oldest";
+      const build = await sql("20261205030000_index_runnable_text_recovery");
+      const validate = await sql("20261205040000_verify_runnable_text_recovery_index");
+      // A failed concurrent build leaves a same-name catalog entry, but it is unusable.
+      await expect(
+        db.query(
+          `CREATE UNIQUE INDEX CONCURRENTLY ${indexName} ON text_recovery_work(workspace_id)`,
+        ),
+      ).rejects.toMatchObject({ code: "23505" });
+      await db.query(build);
+      await expect(db.query(validate)).rejects.toThrow("invalid or mismatched");
+      await db.query("ROLLBACK");
+      await db.query(`DROP INDEX CONCURRENTLY ${indexName}`);
+      await db.query(build);
+      await db.query(validate);
+      await db.query(build);
+      await db.query(validate);
+      await db.query("ANALYZE text_recovery_work; ANALYZE text_attempt_evidence");
+      const selection = `SELECT w.attempt_id FROM text_recovery_work w
+        WHERE w.workspace_id = $1 AND w.dormant = $2 AND EXISTS (
+          SELECT 1 FROM text_attempt_evidence e WHERE e.workspace_id = w.workspace_id
+            AND e.attempt_id = w.attempt_id AND e.kind IN ('ARMED', 'NOT_DISPATCHED')
+        ) ORDER BY w.last_probed_at, w.attempt_id LIMIT $3`;
+      const plan = await db.query("EXPLAIN (FORMAT JSON) " + selection, [workspace, false, 20]);
+      const planJson = JSON.stringify(plan.rows);
+      expect(planJson).toContain(indexName);
+      expect(planJson).toMatch(/Index Cond.{0,200}dormant/u);
+      const result = await db.query(selection, [workspace, false, 20]);
+      expect(result.rows).toEqual(ids.rows.slice(0, 20));
+      const oldest = await db.query<{ attempt_id: string }>(
+        "SELECT attempt_id FROM text_recovery_work WHERE dormant ORDER BY last_probed_at LIMIT 1",
+      );
+      await db.query("UPDATE text_recovery_work SET token=gen_random_uuid() WHERE attempt_id=$1", [
+        oldest.rows[0]?.attempt_id,
+      ]);
+      expect((await db.query(selection, [workspace, false, 20])).rows).toEqual([
+        ...oldest.rows,
+        ...ids.rows.slice(0, 19),
+      ]);
+    } finally {
+      await db.query("ROLLBACK");
+      await db.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      db.release();
+      await adapter.dispose();
+    }
+  },
+);

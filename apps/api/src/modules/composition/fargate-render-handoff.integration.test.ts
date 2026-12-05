@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { FargateRenderTransport } from "../../render-task/fargate-render.js";
+import { reapRenderTasks } from "../../render-task/render-task-reaper.js";
 import * as claims from "../../render-task/run-render-claim.js";
-import { runStoredRenderTask } from "../../render-task/stored-render-task.js";
+import { readRenderCompletion, runStoredRenderTask } from "../../render-task/stored-render-task.js";
 import { recordAssemblyFailure } from "../orchestration/assembly-recovery.js";
 import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import { runsFixture } from "../runs/runs.fixture.js";
@@ -68,6 +69,7 @@ describe.skipIf(!process.env.DATABASE_URL)("stopped ECS render handoff", () => {
     expect(start).toHaveBeenCalledOnce();
     expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_RECONCILIATION_REQUIRED);
     await owner(check);
+    await retire();
     await replace();
     await t.engine.process(job);
     expect(start).toHaveBeenCalledTimes(2);
@@ -106,6 +108,7 @@ describe.skipIf(!process.env.DATABASE_URL)("stopped ECS render handoff", () => {
     await expect(t.engine.process(job)).resolves.toBeNull();
     expect(start).toHaveBeenCalledOnce();
     await owner(check);
+    await retire();
     await replace();
     await t.engine.process(job);
     expect(start).toHaveBeenCalledTimes(2);
@@ -114,7 +117,8 @@ describe.skipIf(!process.env.DATABASE_URL)("stopped ECS render handoff", () => {
   it.each(["arrives after listing", "never acknowledged"] as const)(
     "recovers the finished task when its receipt PUT %s",
     async (timing) => {
-      const { t, job, run, bindings, reference, start, retire, replace, owner } = await launched();
+      const { t, job, run, bindings, reference, start, retire, replace, owner, status } =
+        await launched();
       const put = t.storage.putObject.bind(t.storage);
       const entered = Promise.withResolvers<void>(),
         release = Promise.withResolvers<void>();
@@ -133,6 +137,9 @@ describe.skipIf(!process.env.DATABASE_URL)("stopped ECS render handoff", () => {
       try {
         await entered.promise;
         vi.mocked(t.storage.putObject).mockRestore();
+        status.mockRejectedValueOnce(
+          Object.assign(new Error("Coordinator denied"), { name: "AccessDenied" }),
+        );
         await t.engine.process(job);
         await retire();
         await expect(replace()).rejects.toThrow("receipt write outstanding");
@@ -164,6 +171,93 @@ describe.skipIf(!process.env.DATABASE_URL)("stopped ECS render handoff", () => {
     },
   );
 
+  it("leaves a stopped writer's in-flight publication open during reaper recovery and owner check", async () => {
+    const { t, job, run, bindings, reference, start, owner } = await launched();
+    const put = t.storage.putObject.bind(t.storage);
+    const entered = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    let publicationLanded = false;
+    const writes = vi.spyOn(t.storage, "putObject").mockImplementation(async (input) => {
+      if (input.objectKey.includes("/publication-") && !publicationLanded) {
+        entered.resolve();
+        await release.promise;
+        const saved = await put(input);
+        publicationLanded = true;
+        return saved;
+      }
+      if (publicationLanded) throw new Error("The stopped renderer cannot issue a new request");
+      return put(input);
+    });
+    const original = runStoredRenderTask(reference, bindings.renderer, t.storage).catch(
+      (error: unknown) => error,
+    );
+    try {
+      await entered.promise;
+      const before = writes.mock.calls.length;
+      await t.db.runRenderTask.update({
+        where: { attemptId: reference.attemptId },
+        data: { reapAfter: new Date(Date.now() - 1000) },
+      });
+      await expect(
+        reapRenderTasks(
+          t.db,
+          () => ({
+            status: async (): Promise<"stopped"> => "stopped",
+            stop: async (): Promise<void> => undefined,
+            activeTasks: async (): Promise<string[]> => [],
+          }),
+          t.context.workspaceId,
+        ),
+      ).resolves.toMatchObject({ closed: 1 });
+      await t.engine.process(job);
+      await expect(owner(check)).rejects.toThrow("No saved completion");
+      expect(writes).toHaveBeenCalledTimes(before);
+      expect(
+        await t.db.runRenderTask.findUnique({ where: { attemptId: reference.attemptId } }),
+      ).toMatchObject({ replacementAuthorizedActorId: null, replacementDecisionId: null });
+      release.resolve();
+      await original;
+      writes.mockRestore();
+      await owner(check);
+      await t.engine.process(job);
+      expect((await t.store.get(t.context, run.id)).state).toBe("CRITIC");
+      expect(start).toHaveBeenCalledOnce();
+      expect(bindings.renderer.renderFromAssets).toHaveBeenCalledOnce();
+    } finally {
+      release.resolve();
+      await original;
+    }
+  });
+
+  it("checks ECS when the final pointer is missing and adopts instead of retiring", async () => {
+    const { t, job, run, bindings, reference, start, status, owner } = await launched();
+    status.mockRejectedValueOnce(Object.assign(new Error("Denied"), { name: "AccessDenied" }));
+    await t.engine.process(job);
+    const where = { attemptId: reference.attemptId };
+    expect(await t.db.runRenderTask.findUnique({ where })).toMatchObject({ reapedAt: null });
+    await t.db.runRenderTask.update({ where, data: { cleanupBlockedAt: new Date() } });
+    status.mockResolvedValueOnce("pending");
+    await expect(owner(check)).rejects.toThrow("No saved completion yet");
+    status.mockResolvedValueOnce("unknown");
+    await expect(owner(check)).rejects.toThrow("not been confirmed stopped");
+    await runStoredRenderTask(reference, bindings.renderer, t.storage);
+    const prefix = `render-staging/${run.id}/${reference.attemptId}`;
+    await t.storage.deleteObject({
+      workspaceId: reference.workspaceId,
+      objectKey: `${prefix}/completion-${reference.inputChecksumSha256}-${reference.writer!.fence}.json`,
+    });
+    expect(await readRenderCompletion(t.storage, reference)).toBeNull();
+    status.mockClear();
+    await owner(check);
+    expect(status).toHaveBeenCalledOnce();
+    await t.engine.process(job);
+    expect((await t.store.get(t.context, run.id)).state).toBe("CRITIC");
+    expect(start).toHaveBeenCalledOnce();
+    expect(await t.db.runRenderTask.findUnique({ where })).toMatchObject({
+      replacementDecisionId: null,
+    });
+  });
+
   it.each(["damaged JSON", "missing receipt"])(
     "adopts a unique verified receipt behind a pointer with %s",
     async (mode) => {
@@ -174,7 +268,7 @@ describe.skipIf(!process.env.DATABASE_URL)("stopped ECS render handoff", () => {
       const digest = "f".repeat(64);
       await t.storage.putObject({
         workspaceId: reference.workspaceId,
-        objectKey: `${prefix}/completion-${reference.inputChecksumSha256}.json`,
+        objectKey: `${prefix}/completion-${reference.inputChecksumSha256}${reference.writer ? `-${reference.writer.fence}` : ""}.json`,
         contentType: "application/json",
         body: Buffer.from(
           mode === "damaged JSON"

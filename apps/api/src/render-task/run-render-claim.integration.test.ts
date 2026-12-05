@@ -7,6 +7,7 @@ import type { FargateRenderTransport } from "./fargate-render.js";
 import { reapRenderTasks } from "./render-task-reaper.js";
 import {
   admitFargateRender,
+  assertRenderLaunchAuthorized,
   attachFargateRender,
   claimAssemblyRender,
   settleAssemblyRender,
@@ -32,6 +33,12 @@ const aws = {
     subnets: ["subnet-aabb0011"],
     securityGroups: ["sg-aabb0011"],
     publicIp: false,
+    writer: {
+      protocol: "handoff-v1" as const,
+      taskDefinition: "arn:aws:ecs:ap-south-1:123456789012:task-definition/fixture:3",
+      container: "render",
+      image: `123456789012.dkr.ecr.ap-south-1.amazonaws.com/render@sha256:${"ab".repeat(32)}`,
+    },
   },
 };
 const arn = "arn:aws:ecs:ap-south-1:123456789012:task/render-fixture/123abc";
@@ -54,6 +61,32 @@ async function preparing(t: Tenant): Promise<{ run: Run; stageId: string }> {
 
 describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction", () => {
   const { tenant } = runsFixture();
+
+  it("rejects an unfenced new admission and rechecks an admitted launch after a stop", async () => {
+    const t = await tenant();
+    const { run, stageId } = await preparing(t);
+    const { scope } = await claimAssemblyRender(t.store, t.context, run, stageId, inputs);
+    const { writer: _ignored, ...legacy } = aws.config;
+    await expect(
+      admitFargateRender(t.store, t.context, scope, { ...aws, config: legacy }),
+    ).rejects.toThrow("writer is not verified");
+    expect(await t.db.runRenderTask.count({ where: { runId: run.id } })).toBe(0);
+    const dispatch = await admitFargateRender(t.store, t.context, scope, async () => aws);
+    await expect(
+      assertRenderLaunchAuthorized(t.store, t.context, scope, dispatch),
+    ).resolves.toBeUndefined();
+    await t.store.mutate(t.context, run.id, "stopped", async (db, current) => {
+      await db.videoRun.updateMany({
+        where: { id: current.id },
+        data: { pauseReason: "EMERGENCY_STOP" },
+      });
+      return { value: null, payload: {} };
+    });
+    await expect(
+      assertRenderLaunchAuthorized(t.store, t.context, scope, dispatch),
+    ).rejects.toThrow();
+    expect(await t.db.runRenderTask.count({ where: { runId: run.id } })).toBe(1);
+  });
 
   it("archives only the current result when stale and duplicate workers race", async () => {
     const t = await tenant();

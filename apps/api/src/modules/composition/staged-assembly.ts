@@ -1,15 +1,19 @@
-import { renderAccessDenied } from "../../render-task/fargate-render.js";
+import { renderAccessDenied, renderWriterForConfig } from "../../render-task/fargate-render.js";
 import { RENDER_SHUTDOWN_CONFIRMED } from "../runs/run-render-stage.js";
 import {
   ReceiptPublicationPending,
-  verifyStoppedRender,
+  readStoppedRender,
+  arbitrateRenderReplacement,
 } from "../../render-task/stored-render-task.js";
 import type { MediaReceipt } from "@reelforge/contracts";
 import { InvalidRenderOutput, readStagedRender } from "../../render-task/render-task-result.js";
+import { transitionRenderTask } from "../../render-task/render-handoff.js";
+import { referenceForWriter } from "../../render-task/render-task-protocol.js";
 import { runRenderTask } from "../../render-task/render-task.js";
 import {
   claimAssemblyRender,
   currentClaim,
+  dispatchSchema,
   parkFargateRender,
   type RenderClaimScope,
 } from "../../render-task/run-render-claim.js";
@@ -33,6 +37,7 @@ type Request = {
   run: Run;
   renderer: MediaRenderer;
   storage: StoragePort | undefined;
+  checkRenderStop: () => Promise<void>;
   inputs: Inputs;
   ordinals: number[];
 };
@@ -42,7 +47,7 @@ export async function stagedAssembly(request: Request): Promise<{
   rendered: Result;
   assertInputs: (db: Scoped) => Promise<void>;
 }> {
-  const { context, run, store, renderer, storage, inputs, ordinals } = request;
+  const { context, run, store, storage, inputs, ordinals } = request;
   if (!storage) throw new Error("Staged assembly requires shared media storage");
   const snapshot = await store.get(context, run.id);
   const db = store.scoped(context);
@@ -54,7 +59,8 @@ export async function stagedAssembly(request: Request): Promise<{
   const assertInputs = (db: Scoped): Promise<void> =>
     assertSavedInputs(db, run.id, ordinals, inputs);
   await assertInputs(db);
-  const { scope, task, fargateAdmitted, fargateParked } = await claimAssemblyRender(
+  const replacement = await checkReplacement({ ...request, run: snapshot }, storage, stage.id);
+  const claim = await claimAssemblyRender(
     store,
     context,
     snapshot,
@@ -67,26 +73,42 @@ export async function stagedAssembly(request: Request): Promise<{
       language: inputs.language,
       pace: inputs.pace,
     },
-    await checkReplacement({ ...request, run: snapshot }, storage, stage.id),
+    replacement,
   );
+  const rendered = await renderClaim(request, storage, claim, replacement);
+  return { scope: claim.scope, rendered, assertInputs };
+}
+
+type ReplacementResult = {
+  attemptId: string;
+  decisionId: string;
+  valid: boolean;
+  closed: boolean;
+  rendered?: Result;
+};
+
+async function renderClaim(
+  request: Request,
+  storage: StoragePort,
+  { scope, task, fargateAdmitted, fargateParked }: Awaited<ReturnType<typeof claimAssemblyRender>>,
+  replacement: ReplacementResult | null,
+): Promise<Result> {
+  if (replacement?.rendered && replacement.attemptId === scope.attemptId)
+    return replacement.rendered;
+  const { store, context, renderer, checkRenderStop } = request;
   try {
-    const result =
-      fargateAdmitted || process.env.RENDER_EXECUTOR === "fargate"
-        ? await fargateAssembly({ store, context, scope, task, storage })
-        : await runRenderTask(task, renderer, storage).catch((error: unknown) => {
-            throw localRenderFailure(error);
-          });
-    const rendered = await readStagedRender(storage, scope, result).catch((error: unknown) => {
-      if (
-        fargateParked ||
-        (fargateAdmitted &&
-          (error instanceof InvalidRenderOutput || error instanceof StorageObjectNotFoundError))
-      )
-        return parkFargateRender(store, context, scope);
-      throw error;
+    if (fargateAdmitted || process.env.RENDER_EXECUTOR === "fargate")
+      return await fargateAssembly({ store, context, scope, task, storage, checkRenderStop });
+    const receipt = await runRenderTask(task, renderer, storage).catch((error: unknown) => {
+      throw localRenderFailure(error);
     });
-    return { scope, rendered, assertInputs };
+    return await readStagedRender(storage, scope, receipt);
   } catch (error) {
+    if (
+      (error instanceof InvalidRenderOutput || error instanceof StorageObjectNotFoundError) &&
+      (fargateParked || fargateAdmitted)
+    )
+      return parkFargateRender(store, context, scope);
     if (error instanceof InvalidRenderOutput)
       throw new LocalAssemblyFailure(
         "LOCAL_RENDER_FAILED",
@@ -97,57 +119,122 @@ export async function stagedAssembly(request: Request): Promise<{
 }
 
 async function checkReplacement(
-  { store, context, run }: Request,
+  { store, context, run, checkRenderStop }: Request,
   storage: StoragePort,
   stageId: string,
-): Promise<{ attemptId: string; valid: boolean } | null> {
-  const referenceIdentity = {
-    workspaceId: context.workspaceId,
-    runId: run.id,
-    stageId,
-    verifyBeforeReplacement: true,
-    replacementAuthorizedActorId: { not: null },
-    reapedAt: { not: null },
-    adoptAfterExpiry: false,
-  };
+): Promise<ReplacementResult | null> {
   const grant = await store.db.runRenderTask.findFirst({
-    where: referenceIdentity,
-    select: { attemptId: true, inputChecksum: true, replacementAuthorizedActorId: true },
+    where: {
+      workspaceId: context.workspaceId,
+      runId: run.id,
+      stageId,
+      replacementDecisionId: { not: null },
+      replacementAuthorizedActorId: { not: null },
+      reapedAt: { not: null },
+      adoptAfterExpiry: false,
+    },
+    select: {
+      attemptId: true,
+      inputChecksum: true,
+      replacementAuthorizedActorId: true,
+      replacementDecisionId: true,
+      verifyBeforeReplacement: true,
+      legacyWritesClosed: true,
+      launch: true,
+    },
   });
-  if (!grant) return null;
-  const reference = {
-    workspaceId: context.workspaceId,
-    runId: run.id,
-    attemptId: grant.attemptId,
-    inputChecksumSha256: grant.inputChecksum,
-  };
+  if (!grant?.replacementAuthorizedActorId || !grant.replacementDecisionId) return null;
+  const { replacementAuthorizedActorId: actorId, replacementDecisionId: decisionId } = grant;
+  const writer = renderWriterForConfig(dispatchSchema.parse(grant.launch).config);
+  const reference = referenceForWriter(
+    {
+      workspaceId: context.workspaceId,
+      runId: run.id,
+      attemptId: grant.attemptId,
+      inputChecksumSha256: grant.inputChecksum,
+    },
+    writer,
+  );
+  await checkRenderStop();
+  const current = await store.get(context, run.id);
+  if (current.revision !== run.revision) throw new AssemblyInterrupted(0);
+  await currentClaim(store.scoped(context), current, { ...reference, stageId });
+  const outcome = await arbitrateOriginal(
+    storage,
+    reference,
+    decisionId,
+    grant.verifyBeforeReplacement,
+    grant.legacyWritesClosed,
+  );
+  if (outcome) return outcome;
+  return parkReplacement({ store, context, run }, { ...reference, stageId }, actorId, decisionId);
+}
+
+async function arbitrateOriginal(
+  storage: StoragePort,
+  reference: ReturnType<typeof referenceForWriter>,
+  decisionId: string,
+  verifyBeforeReplacement: boolean,
+  writesClosed: boolean,
+): Promise<ReplacementResult | null> {
+  // Only an exact, persisted owner decision can arbitrate with the stopped writer.
+  // Admission revalidates this same decision under the run lock after storage returns.
   for (let probe = 0; probe < 2; probe++) {
     try {
-      return { attemptId: grant.attemptId, valid: await verifyStoppedRender(storage, reference) };
+      const checked = { attemptId: reference.attemptId, decisionId };
+      if (verifyBeforeReplacement) {
+        const original = await readStoppedRender(storage, reference, writesClosed).catch(
+          (error: unknown) => {
+            if (writesClosed && error instanceof InvalidRenderOutput) return null;
+            throw error;
+          },
+        );
+        if (original) return { ...checked, valid: true, closed: false, rendered: original.media };
+      }
+      if (writesClosed) return { ...checked, valid: false, closed: true };
+      if (!reference.writer) break;
+      const winner = await arbitrateRenderReplacement(storage, reference, decisionId);
+      if (winner === "closed") return { ...checked, valid: false, closed: true };
+      const original = verifyBeforeReplacement
+        ? await readStoppedRender(storage, reference, true)
+        : null;
+      if (original) return { ...checked, valid: true, closed: false, rendered: original.media };
+      // A publication winner, even one missing a receipt, cannot be treated as an empty slot.
+      break;
     } catch (error) {
       if (renderAccessDenied(error) || error instanceof ReceiptPublicationPending) break;
     }
   }
+  return null;
+}
+
+async function parkReplacement(
+  { store, context, run }: Pick<Request, "store" | "context" | "run">,
+  reference: RenderClaimScope,
+  actorId: string,
+  decisionId: string,
+): Promise<never> {
   const { event } = await store.mutate(
     context,
     run.id,
     "render_shutdown_confirmed",
     async (db, current, tx) => {
       if (current.revision !== run.revision) throw new AssemblyInterrupted(0);
-      await currentClaim(db, current, { ...reference, stageId });
-      const held = await tx.runRenderTask.updateMany({
-        where: { ...referenceIdentity, ...grant },
-        data: { replacementAuthorizedActorId: null },
+      await currentClaim(db, current, reference);
+      const held = await transitionRenderTask(tx, reference, {
+        type: "park-replacement",
+        actorId,
+        decisionId,
       });
-      if (!held.count) throw new AssemblyInterrupted(0);
+      if (!held) throw new AssemblyInterrupted(0);
       await db.videoRun.updateMany({
         where: { id: run.id },
         data: { pauseReason: RENDER_SHUTDOWN_CONFIRMED },
       });
       return {
         value: null,
-        payload: { reason: RENDER_SHUTDOWN_CONFIRMED, attemptId: grant.attemptId },
-        stepId: stageId,
+        payload: { reason: RENDER_SHUTDOWN_CONFIRMED, attemptId: reference.attemptId },
+        stepId: reference.stageId,
       };
     },
   );

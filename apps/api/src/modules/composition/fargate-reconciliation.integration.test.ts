@@ -139,7 +139,9 @@ describe.skipIf(!process.env.DATABASE_URL)(
         expect(open).toHaveBeenCalledTimes(probes);
         await expect(
           t.control.resume(t.context, run.id, false, { checkOriginalRender: true }),
-        ).rejects.toThrow("No saved completion yet");
+        ).rejects.toThrow(
+          mode === "denied" ? "Check ECS permissions" : "not been confirmed stopped",
+        );
         expect((await t.store.get(t.context, run.id)).pauseReason).toBe(
           RENDER_RECONCILIATION_REQUIRED,
         );
@@ -161,7 +163,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         expect((await t.store.get(t.context, run.id)).state).toBe("CRITIC");
         expect(await bindings.assembly.artifacts(t.context, run)).toHaveLength(4);
         expect(start).toHaveBeenCalledOnce();
-        expect(status).toHaveBeenCalledTimes(mode === "denied" ? 1 : 3);
+        expect(status).toHaveBeenCalledTimes(mode === "denied" ? 2 : 4);
         expect(await t.db.runRenderTask.count({ where: { runId: run.id } })).toBe(1);
         expect(bindings.renderer.renderFromAssets).toHaveBeenCalledOnce();
       },
@@ -213,8 +215,14 @@ describe.skipIf(!process.env.DATABASE_URL)(
       ).rejects.toThrow("has not been confirmed stopped");
       expect(await t.db.runRenderTask.findUnique({ where })).toMatchObject({ reapedAt: null });
       await t.control.resume(t.context, run.id, false, { checkOriginalRender: true });
-      // A retry of the same Check HTTP body still must not authorize another render.
+      // A retry of the same Check HTTP body still must not retire or authorize another render.
       await t.control.resume(t.context, run.id, false, { checkOriginalRender: true });
+      expect((await t.store.get(t.context, run.id)).pauseReason).toBe(
+        RENDER_RECONCILIATION_REQUIRED,
+      );
+      await t.control.resume(t.context, run.id, false, {
+        retireOriginalRender: reference.attemptId,
+      });
       expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_SHUTDOWN_CONFIRMED);
       expect(await t.db.runRenderTask.findUnique({ where })).toMatchObject({
         taskArn: arn,

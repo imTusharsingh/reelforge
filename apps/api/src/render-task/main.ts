@@ -8,6 +8,12 @@ import { mediaRuntimeGate } from "../modules/composition/media-runtime.js";
 import { withStoredRenderDeadline } from "./stored-render-deadline.js";
 import { runStoredRenderTask } from "./stored-render-task.js";
 import { runRenderTask } from "./render-task.js";
+import {
+  handoffCommand,
+  handoffProtocol,
+  parseStoredRenderInvocation,
+  verifyRenderExecutor,
+} from "./render-task-protocol.js";
 
 async function readTask(path: string): Promise<unknown> {
   const handle = await open(path, "r");
@@ -31,6 +37,10 @@ function stopHungRender(): never {
 
 async function main(): Promise<void> {
   const path = process.argv[2];
+  if (path === "--check-render-writer" && process.argv.length === 3) {
+    process.stdout.write(`${handoffProtocol}\n`);
+    return;
+  }
   if (path === "--check-native") {
     await mediaRuntimeGate.activate();
     process.stdout.write("ReelFurnace native media is ready.\n");
@@ -46,18 +56,13 @@ async function main(): Promise<void> {
       return renderer.renderFromAssets(args);
     },
   };
-  const [workspaceId, runId, attemptId, inputChecksumSha256] = process.argv.slice(3);
   const result =
-    path === "--stored"
-      ? await withStoredRenderDeadline(
-          () =>
-            runStoredRenderTask(
-              { workspaceId, runId, attemptId, inputChecksumSha256 },
-              port,
-              storage,
-            ),
-          stopHungRender,
-        )
+    path === "--stored" || path === handoffCommand
+      ? await withStoredRenderDeadline(async () => {
+          const reference = parseStoredRenderInvocation(process.argv.slice(2));
+          await verifyRenderExecutor(reference, process.env.ECS_CONTAINER_METADATA_URI_V4);
+          return runStoredRenderTask(reference, port, storage);
+        }, stopHungRender)
       : await runRenderTask(await readTask(path), port, storage);
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }

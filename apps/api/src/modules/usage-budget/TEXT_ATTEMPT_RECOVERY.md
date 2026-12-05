@@ -119,12 +119,31 @@ node apps/api/dist/modules/usage-budget/text-attempt-ops.cli.js inventory-direct
 node apps/api/dist/modules/usage-budget/text-attempt-ops.cli.js inventory-director-copies --workspace <workspace-uuid> --apply
 ```
 
-Without `--apply`, it reports matches without changing storage. Pass the
+Without `--apply`, it reports matches without changing the database or storage. Pass the
 returned `next` UUID as `--after` until it returns null; replay the current
 page after interruption. Each page handles at most 50 director attempts.
 For result copies, retirement requires an exact match to projected evidence for
 the workspace, attempt and arm. Inventory can also retire recognized control
-records after checking that their reader and cleanup tokens have retired. Tracked, unmatched or quarantined copies stay in place.
+records after checking that their reader and cleanup tokens have retired.
+For an exact workspace, attempt, arm and collection with an `unwritten`
+control, apply can remove a matching still-unstarted preparation. It checks
+membership again in the database mutation; a promoted reader or pending
+cleanup still owns its control. Concurrent changes or expired storage versions
+can therefore change the applied counts. `preparations` counts distinct
+eligible preparation IDs on this page and is omitted at zero; `matched`
+counts objects or individual versions, not database preparations. Tracked,
+unmatched or quarantined copies stay in place.
+
+After a terminal observation commits, cleanup for an exact collection retains
+whether a result PUT might have been issued or only a control PUT was possible.
+A control-only cleanup never reads or seals the result slot. A marker arriving
+after that cleanup can be retired as an orphan by inventory. Access denial
+parks cleanup immediately; other failures park it after three attempts. After
+repairing permissions, preview the same workspace and page, then run
+`--apply` to wake the exact parked cleanup memberships on that page. This does
+not require a listed object for each cleanup. `cleanupRetries` reports distinct
+parked cleanup IDs eligible for wake (omitted at zero); no terminal evidence,
+ledger posting or provider submission is changed by this wake.
 Local matches are deleted; S3 versions are verified and tagged individually
 for the applied-copy lifecycle. The S3 operator role requires scoped
 `s3:ListBucketVersions`, `s3:GetObjectVersion` and

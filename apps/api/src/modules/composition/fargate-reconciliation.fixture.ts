@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { vi, type MockInstance } from "vitest";
-import type { FargateRenderTransport } from "../../render-task/fargate-render.js";
+import { FargateRenderTransport, fargateConfig } from "../../render-task/fargate-render.js";
 import { taskReference } from "../../render-task/stored-render-task.js";
 import type { runsFixture } from "../runs/runs.fixture.js";
 import type { Database } from "../runs/runs.types.js";
 import { setupAssembly } from "./media-assembly.fixture.js";
 
 export const arn = "arn:aws:ecs:ap-south-1:123456789012:task/test/aabb";
-export const config = {
+const deployment = {
   cluster: "arn:aws:ecs:ap-south-1:123456789012:cluster/test",
   taskDefinition: "arn:aws:ecs:ap-south-1:123456789012:task-definition/test:3",
   container: "render",
@@ -16,9 +16,23 @@ export const config = {
   publicIp: false,
 };
 
+export const config = {
+  ...deployment,
+  writer: {
+    protocol: "handoff-v1" as const,
+    taskDefinition: deployment.taskDefinition,
+    container: deployment.container,
+    image: `example.com/reelfurnace/render@sha256:${"b".repeat(64)}`,
+  },
+};
+
 export async function createRun(
   fixture: ReturnType<typeof runsFixture>,
 ): ReturnType<typeof setupAssembly> {
+  vi.spyOn(FargateRenderTransport.prototype, "verifyWriter").mockResolvedValue({
+    ...fargateConfig.parse(config),
+    writer: config.writer,
+  });
   vi.stubEnv("RENDER_EXECUTOR", "fargate");
   vi.stubEnv("RUN_QUEUE_BACKEND", "outbox");
   vi.stubEnv("STORAGE_DRIVER", "s3");

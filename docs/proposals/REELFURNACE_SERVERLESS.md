@@ -143,8 +143,14 @@ Browser -> static Studio -> same-origin HTTPS API
 3. For hosted rendering use `RENDER_EXECUTOR=fargate`, `STORAGE_DRIVER=s3`,
    `AWS_REGION`, and `RENDER_FARGATE_CONFIG` with the exact cluster ARN,
    revisioned task-definition ARN, container, subnet/security-group IDs and
-   explicit public-IP choice. Require the matching region, narrow IAM and
-   outbound access. Use `RENDER_TASK_REAPER_ENABLED=1` with a bounded
+   explicit public-IP choice. New launches also require the exact immutable
+   [render writer declaration](#render-writer-protocol-cutover). Give the
+   coordinator the read-only `ecs:DescribeTaskDefinition` permission in addition
+   to its existing narrow launch permissions. AWS does not support resource-level
+   restriction for this describe action; limit it to the intended region and
+   keep `RunTask` restricted to the intended revision. The coordinator only
+   requests the pinned revision. Require a
+   matching region, narrow IAM and outbound access. Use `RENDER_TASK_REAPER_ENABLED=1` with a bounded
    independently configured trigger and narrowly scoped task stop/list/read
    abilities. Observe real ECS cancellation and recovery before beta.
 4. For AWS S3 signed finals enable `STORAGE_S3_SIGNED_DOWNLOADS=1` only with
@@ -165,6 +171,51 @@ Browser -> static Studio -> same-origin HTTPS API
    Never expose the test stack as production or enable paid providers
    without explicit approval. There is no automatic data migration from
    the desktop local storage; verify copies/restores before any cutover.
+
+## Render writer protocol cutover
+
+Pause new render admissions. Keep old consumers, the reaper and their storage
+access available long enough to drain work already accepted. Inventory and
+reconcile the **actual** ECS tasks, not just queue messages. Verify exact task
+shutdown and adoption/settlement of original output; also account for
+outstanding writes after a stop. An old writer may finish a write after ECS
+reports shutdown. An empty prefix, negative listing, elapsed time or v1
+publication marker does not prove a legacy writer is fenced. Retain unknown
+legacy attempts and their evidence for scoped reconciliation instead of
+starting a successor or labelling them as having the new protocol.
+
+Apply the migrations in [the rollout checklist](../../README.md#pr-182-migration-and-credential-rollout).
+Build and verify the `render` target, publish it by immutable digest, and run
+`node apps/api/dist/render-task/main.js --check-render-writer` **from that
+exact image** in the trusted release pipeline. The new image prints
+`handoff-v1`; a legacy image does not support this command. Run the native
+preflight as well. Use that build's tested digest when making the deployment
+declaration, not a mutable tag, the old deployed image, or a Boolean opt-in.
+Register a new Fargate task-definition revision with the tested repository
+and digest in its renderer container `image`. Use no custom entrypoint, no
+container restart policy and no metadata-endpoint override. Fargate Linux
+platform 1.4.0 (pinned by the new invocation) supplies the local metadata endpoints. Set the
+`writer` field in the trusted `RENDER_FARGATE_CONFIG` release configuration:
+
+```json
+{
+  "protocol": "handoff-v1",
+  "taskDefinition": "arn:aws:ecs:ap-south-1:123456789012:task-definition/reelfurnace-render:7",
+  "container": "render",
+  "image": "123456789012.dkr.ecr.ap-south-1.amazonaws.com/reelfurnace-render@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
+```
+
+The coordinator describes the exact active task-definition revision and rejects
+an absent or mismatched declaration, a mutable image, a custom entrypoint, or
+an enabled restart policy before new admission. The new standalone command
+validates its fence and its running container's local metadata before it reads
+staging or renders. An existing admission keeps its original request and
+client token; recovery of that attempt must not depend on current launch
+configuration. Verify this compatibility with the current coordinator, task
+image, IAM and private storage in staging before reopening admissions. To roll
+back, pause and drain the new writer and its outstanding writes first; do not
+pair an old image with the new declaration or discard live fencing evidence.
 
 ## Queue cutover for an existing installation
 

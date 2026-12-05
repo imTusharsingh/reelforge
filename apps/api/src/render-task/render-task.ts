@@ -1,7 +1,11 @@
 import { NarratorPaceSchema } from "@reelforge/contracts";
 import { z } from "zod";
 import { sha256Hex } from "../modules/asset/storage/checksum.js";
-import type { StoragePort, StoragePutResult } from "../modules/asset/storage/storage.port.js";
+import {
+  StorageObjectNotFoundError,
+  type StoragePort,
+  type StoragePutResult,
+} from "../modules/asset/storage/storage.port.js";
 import type { MediaRenderer } from "../modules/composition/media-render.js";
 import { maxRenderReceiptBytes, renderResultSchema, stagingKey } from "./render-task-result.js";
 
@@ -58,7 +62,7 @@ export function renderTaskChecksum(task: RenderTask): string {
 export async function runRenderTask(
   input: unknown,
   renderer: Pick<MediaRenderer, "renderFromAssets">,
-  storage: Pick<StoragePort, "putObject">,
+  storage: Pick<StoragePort, "putObject" | "openObject">,
   authorizeReceipt?: (body: Buffer) => Promise<void>,
 ): Promise<StoragePutResult> {
   const task = renderTaskSchema.parse(input);
@@ -76,17 +80,16 @@ export async function runRenderTask(
   if (!video.length || video.length > 128 * 1024 * 1024 || !cover.length) {
     throw new Error("Render output size is unsupported");
   }
-  const write = async (body: Buffer, contentType: string): Promise<StoragePutResult> => {
-    const checksumSha256 = sha256Hex(body);
-    const objectKey = stagingKey(runId, attemptId, checksumSha256);
-    const result = await storage.putObject({ workspaceId, objectKey, contentType, body });
-    if (
-      result.objectKey !== objectKey ||
-      result.checksumSha256 !== checksumSha256 ||
-      result.byteSize !== body.length
-    )
-      throw new Error("Storage receipt does not match render output");
-    return result;
+  const write = (body: Buffer, contentType: string): Promise<StoragePutResult> => {
+    const digest = sha256Hex(body);
+    return writeImmutableRenderObject(
+      storage,
+      workspaceId,
+      stagingKey(runId, attemptId, digest),
+      body,
+      contentType,
+      digest,
+    );
   };
   const result = renderResultSchema.parse({
     schemaVersion: 1,
@@ -104,4 +107,52 @@ export async function runRenderTask(
   if (receipt.length > maxRenderReceiptBytes) throw new Error("Render receipt is too large");
   await authorizeReceipt?.(receipt);
   return write(receipt, "application/json");
+}
+
+/** A lost acknowledgment or a duplicate can only accept the identical immutable winner. */
+export async function writeImmutableRenderObject(
+  storage: Pick<StoragePort, "putObject" | "openObject">,
+  workspaceId: string,
+  objectKey: string,
+  body: Buffer,
+  contentType: string,
+  checksumSha256 = sha256Hex(body),
+): Promise<StoragePutResult> {
+  const expected = { objectKey, byteSize: body.length, checksumSha256 };
+  try {
+    const result = await storage.putObject({
+      workspaceId,
+      objectKey,
+      contentType,
+      body,
+      ifAbsent: true,
+    });
+    if (
+      result.objectKey !== expected.objectKey ||
+      result.checksumSha256 !== expected.checksumSha256 ||
+      result.byteSize !== expected.byteSize
+    )
+      throw new Error("Storage receipt does not match render output");
+    return expected;
+  } catch (error) {
+    if (!storage.openObject) throw error;
+    const reader = await storage.openObject({ workspaceId, objectKey }).catch((cause: unknown) => {
+      if (cause instanceof StorageObjectNotFoundError) throw error;
+      throw cause;
+    });
+    try {
+      if (reader.byteSize !== body.length) throw new Error("Immutable render object conflicts");
+      const chunkSize = 8 * 1024 * 1024;
+      for (let offset = 0; offset < body.length; offset += chunkSize) {
+        const expected = body.subarray(offset, offset + chunkSize);
+        const received = await reader.read(offset, expected.length);
+        if (received.length !== expected.length)
+          throw new Error("Incomplete immutable render object read");
+        if (!received.equals(expected)) throw new Error("Immutable render object conflicts");
+      }
+      return expected;
+    } finally {
+      await reader.close();
+    }
+  }
 }
