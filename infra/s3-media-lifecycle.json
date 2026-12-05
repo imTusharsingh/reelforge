@@ -17,22 +17,6 @@
       }
     },
     {
-      "ID": "render-staging",
-      "Status": "Enabled",
-      "Filter": {
-        "Tag": {
-          "Key": "rf-retention",
-          "Value": "render-staging"
-        }
-      },
-      "Expiration": {
-        "Days": 7
-      },
-      "NoncurrentVersionExpiration": {
-        "NoncurrentDays": 1
-      }
-    },
-    {
       "ID": "applied-director-copy",
       "Status": "Enabled",
       "Filter": { "Tag": { "Key": "rf-retention", "Value": "director-applied" } },

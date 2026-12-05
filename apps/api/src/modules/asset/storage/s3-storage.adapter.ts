@@ -41,11 +41,9 @@ export class S3StorageAdapter implements StoragePort {
   public async putObject(input: StoragePutInput): Promise<StoragePutResult> {
     if (!input.body.byteLength) throw new Error("Refusing to store an empty object");
     const checksumSha256 = sha256Hex(input.body);
-    const retention = input.objectKey.startsWith("runs/draft/")
-      ? "draft"
-      : input.objectKey.startsWith("render-staging/")
-        ? "render-staging"
-        : undefined;
+    // Unresolved render evidence is not ordinary cache: its only copy may
+    // arrive after the coordinator parks. Never give it a time-based TTL.
+    const retention = input.objectKey.startsWith("runs/draft/") ? "draft" : undefined;
     await this.client
       .send(
         new PutObjectCommand({

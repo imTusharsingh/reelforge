@@ -1,3 +1,4 @@
+import { runRenderTask } from "./render-task.js";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -60,6 +61,36 @@ describe("separate render receipt sources", () => {
     },
   );
 
+  it.each(["missing", "damaged"] as const)(
+    "replays a historical digest receipt without FFmpeg when the pointer is %s",
+    async (state) => {
+      const root = await mkdtemp(join(tmpdir(), "reelfurnace-legacy-replay-"));
+      try {
+        const storage = new LocalFilesystemStorageAdapter(root);
+        const historical = rendererFixture();
+        const ref = await storeRenderInput(storage, manifest);
+        const receipt = await runRenderTask(manifest, historical, storage);
+        const replay = rendererFixture();
+        const pointerKey = `render-staging/${runId}/${attemptId}/completion-${ref.inputChecksumSha256}.json`;
+        if (state === "damaged")
+          await storage.putObject({
+            workspaceId,
+            objectKey: pointerKey,
+            body: Buffer.from("bad"),
+            contentType: "application/json",
+          });
+        await expect(runStoredRenderTask(ref, replay, storage)).resolves.toEqual(receipt);
+        expect(replay.renderFromAssets).not.toHaveBeenCalled();
+        if (state === "damaged")
+          await expect(storage.getObject({ workspaceId, objectKey: pointerKey })).resolves.toEqual(
+            Buffer.from("bad"),
+          );
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.each([
     "malformed",
     "wrong digest",
@@ -74,10 +105,12 @@ describe("separate render receipt sources", () => {
       const ref = await storeRenderInput(storage, manifest);
       const receipt = await runStoredRenderTask(ref, renderer, storage);
       const prefix = `render-staging/${runId}/${attemptId}`;
-      await storage.deleteObject({
-        workspaceId,
-        objectKey: `${prefix}/completion-${ref.inputChecksumSha256}.json`,
-      });
+      if (mode !== "competing result") {
+        await storage.deleteObject({
+          workspaceId,
+          objectKey: `${prefix}/completion-${ref.inputChecksumSha256}.json`,
+        });
+      }
       const key = `${prefix}/publication-${ref.inputChecksumSha256}.json`;
       const bytes = await storage.getObject({ workspaceId, objectKey: receipt.objectKey });
       if (mode === "competing result") {

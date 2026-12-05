@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { buffer } from "node:stream/consumers";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { S3Client } from "@aws-sdk/client-s3";
@@ -78,11 +79,52 @@ describe("S3-compatible storage over HTTP", () => {
     await expect(readerProcess.getObject(other)).resolves.toEqual(body);
   });
 
-  it("assigns lifecycle retention only to drafts and render staging and never repeats deletes", async () => {
+  it.each([true, false])(
+    "retains late held render evidence after the old seven-day window (tagging: %s)",
+    async (tagging) => {
+      const target = new S3StorageAdapter(client, "fixtures", undefined, undefined, tagging);
+      const send = vi.spyOn(client, "send");
+      const { Rules } = JSON.parse(
+        await readFile(
+          new URL("../../../../../../infra/s3-media-lifecycle.json", import.meta.url),
+          "utf8",
+        ),
+      ) as {
+        Rules: Array<{
+          Status: string;
+          Filter: { Prefix?: string; Tag?: { Key: string; Value: string } };
+          Expiration?: { Days?: number };
+          NoncurrentVersionExpiration?: { NoncurrentDays: number };
+        }>;
+      };
+      const held = "render-staging/run/attempt";
+      for (const leaf of ["video", "cover", "digest", "publication", "completion", "input"]) {
+        const input = { ...location, objectKey: `${held}/${leaf}` };
+        await target.putObject({ ...input, body, contentType: "application/octet-stream" });
+        const command = send.mock.lastCall?.[0].input as { Tagging?: string };
+        for (const rule of Rules) {
+          if (rule.Status !== "Enabled") continue;
+          const byPrefix =
+            rule.Filter.Prefix !== undefined &&
+            `${location.workspaceId}/${input.objectKey}`.startsWith(rule.Filter.Prefix);
+          const byTag =
+            rule.Filter.Tag &&
+            command.Tagging === `${rule.Filter.Tag.Key}=${rule.Filter.Tag.Value}`;
+          if (byPrefix || byTag) {
+            expect(rule.Expiration?.Days).toBeUndefined();
+            expect(rule.NoncurrentVersionExpiration).toBeUndefined();
+          }
+        }
+        await expect(target.getObject(input)).resolves.toEqual(body);
+      }
+    },
+  );
+
+  it("assigns lifecycle retention only to drafts and leaves held staging untagged", async () => {
     const send = vi.spyOn(client, "send");
     for (const [objectKey, tag] of [
       ["runs/draft/clip", "draft"],
-      ["render-staging/attempt/video", "render-staging"],
+      ["render-staging/attempt/video", null],
       ["runs/final/video", null],
       ["runs/text-evidence/attempt/file", null],
     ] as const) {

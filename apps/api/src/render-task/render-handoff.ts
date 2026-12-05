@@ -1,8 +1,9 @@
+import { renderHandoffEffect } from "./render-handoff-policy.js";
 import {
   RENDER_RECONCILIATION_REQUIRED,
   RENDER_SHUTDOWN_CONFIRMED,
 } from "../modules/runs/run-render-stage.js";
-import type { Run, Scoped, Transaction } from "../modules/runs/runs.types.js";
+import type { Run, Transaction } from "../modules/runs/runs.types.js";
 import { json } from "../modules/runs/runs.types.js";
 import type { RenderClaimScope } from "./run-render-claim.js";
 import { renderWriterForConfig } from "./fargate-render.js";
@@ -17,12 +18,13 @@ type Event =
   | { type: "attach-arn"; taskArn: string }
   | ({ type: "retire" } & Adoption)
   | ({ type: "adopt"; observedStop?: boolean } & Adoption)
-  | ({ type: "grant"; taskArn: string; verifyBeforeReplacement: boolean } & Decision)
+  | ({ type: "grant"; taskArn: string | null; verifyBeforeReplacement: boolean } & Decision)
   | ({ type: "mark-closed" } & Decision)
   | ({ type: "park-replacement" } & Decision)
   | ({ type: "consume-grant"; adopt: boolean; verifyBeforeReplacement: boolean } & Decision)
   | { type: "park"; stoppedArn?: string }
   | { type: "block-cleanup"; taskArn: string | null }
+  | { type: "prove-no-dispatch"; provedThrough: Date }
   | ({ type: "legacy-proof"; writesClosed: boolean } & Adoption);
 
 type RenderIdentity = {
@@ -90,6 +92,8 @@ export async function transitionRenderTask(
       return park(tx, identity, event);
     case "block-cleanup":
       return blockCleanup(tx, identity, event);
+    case "prove-no-dispatch":
+      return proveNoDispatch(tx, identity, event.provedThrough);
     case "legacy-proof":
       return legacyProof(tx, identity, event);
   }
@@ -136,7 +140,10 @@ async function attachArn(
   // T2: retain a late ACK solely for cleanup if authorization changed.
   return !!(
     await tx.runRenderTask.updateMany({
-      where: { ...where, OR: [{ taskArn: null }, { taskArn: event.taskArn }] },
+      where: {
+        ...where,
+        OR: [{ taskArn: null, reapedAt: null }, { taskArn: event.taskArn }],
+      },
       data: { taskArn: event.taskArn },
     })
   ).count;
@@ -169,7 +176,15 @@ async function adopt(
   event: Extract<Event, { type: "adopt" }>,
 ): Promise<boolean> {
   // T3/T6: verified output, never restore revoked adoption authority.
-  if (!event.adoptAfterExpiry && !event.verifyBeforeReplacement) return false;
+  if (
+    renderHandoffEffect({
+      event: "adopt",
+      // The precise row/state is still guarded by the CAS below.
+      currentClaim: event.adoptAfterExpiry || event.verifyBeforeReplacement,
+      verifiedOriginal: true,
+    }) !== "adopt"
+  )
+    return false;
   if (
     event.observedStop &&
     !(await observeStop(tx, where, { type: "observe-stop", taskArn: event.taskArn }))
@@ -200,6 +215,7 @@ async function grant(
         ...where,
         ...stopped,
         taskArn: event.taskArn,
+        ...(event.taskArn === null && { legacyWritesClosed: true }),
         adoptAfterExpiry: false,
         verifyBeforeReplacement: event.verifyBeforeReplacement,
         replacementAuthorizedActorId: null,
@@ -316,6 +332,31 @@ async function blockCleanup(
   ).count;
 }
 
+async function proveNoDispatch(
+  tx: Journal,
+  where: RenderIdentity,
+  provedThrough: Date,
+): Promise<boolean> {
+  return !!(
+    await tx.runRenderTask.updateMany({
+      where: {
+        ...where,
+        taskArn: null,
+        reapedAt: null,
+        stopRequestedAt: { not: null },
+        reapAfter: { lte: provedThrough },
+      },
+      data: {
+        reapedAt: provedThrough,
+        adoptAfterExpiry: false,
+        verifyBeforeReplacement: false,
+        legacyWritesClosed: true,
+        ...clearDecision,
+      },
+    })
+  ).count;
+}
+
 async function legacyProof(
   tx: Journal,
   where: RenderIdentity,
@@ -341,7 +382,13 @@ export async function fenceInterruptedRender(
   run: Run,
   current: Pick<Run, "state" | "pauseReason">,
 ): Promise<void> {
-  if (run.state !== "ASSEMBLING" || (current.state === "ASSEMBLING" && !current.pauseReason))
+  if (
+    renderHandoffEffect({
+      event: "revoke",
+      interrupted:
+        run.state === "ASSEMBLING" && (current.state !== "ASSEMBLING" || !!current.pauseReason),
+    }) !== "revoke"
+  )
     return;
   const scope = { workspaceId: run.workspaceId, runId: run.id };
   await tx.runRenderTask.updateMany({
@@ -381,21 +428,6 @@ export async function insertRenderAdmission(
       reapAfter: new Date(admittedAt.getTime() + windowMs),
     },
   });
-}
-
-/** T1/T2/T6/T10: a stage claim is written only under its run mutation. */
-export async function writeStageRenderClaim(
-  db: Scoped,
-  id: string,
-  input: Record<string, unknown>,
-  claim: import("zod").infer<typeof import("./render-task-journal.js").claimSchema>,
-): Promise<boolean> {
-  return !!(
-    await db.videoRunStep.updateMany({
-      where: { id, state: "RUNNING", input: { equals: json(input) } },
-      data: { input: json({ ...input, standaloneRender: claim }) },
-    })
-  ).count;
 }
 
 export { claimRenderCleanup, type CleanupTarget } from "./render-handoff-reaper.js";

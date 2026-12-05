@@ -25,7 +25,10 @@ import {
 } from "../../render-task/stored-render-task.js";
 import { referenceForWriter } from "../../render-task/render-task-protocol.js";
 import type { StoragePort } from "../asset/storage/storage.port.js";
-import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
+import {
+  AssemblyInterrupted,
+  RenderReconciliationParked,
+} from "../orchestration/video-run.handlers.js";
 import type { RunsStore } from "../runs/runs.store.js";
 import type { Context } from "../runs/runs.types.js";
 import { LocalAssemblyFailure } from "./local-assembly-failure.js";
@@ -87,7 +90,11 @@ export async function fargateAssembly(request: Request): Promise<Rendered> {
       return parkFargateRender(store, context, scope);
     throw completion.error;
   }
-  if (completion.receipt) return readStagedRender(storage, reference, completion.receipt);
+  if (completion.receipt) {
+    const result = await readStoppedRender(storage, reference, true).catch(() => null);
+    if (result) return result.media;
+    return parkFargateRender(store, context, scope);
+  }
   if (expiring) {
     if (
       expiring.reconciliationBlockedAt ||
@@ -148,14 +155,7 @@ async function inspectRender({
     if (!dispatch.taskArn) {
       await storeRenderInput(storage, task, reference);
       await checkRenderStop();
-      const arn = await retryNetwork(async () => {
-        await assertRenderLaunchAuthorized(store, context, scope, dispatch);
-        return transport.start({
-          reference,
-          config: dispatch.config,
-          admittedAt: dispatch.admittedAt,
-        });
-      });
+      const arn = await dispatchAdmitted(store, context, scope, dispatch, transport, reference);
       await attachFargateRender(store, context, scope, arn);
       throw new AssemblyInterrupted(inspectEveryMs);
     }
@@ -180,6 +180,26 @@ async function inspectRender({
   } finally {
     client.destroy();
   }
+}
+
+async function dispatchAdmitted(
+  store: RunsStore,
+  context: Context,
+  scope: RenderClaimScope,
+  dispatch: ReturnType<typeof dispatchSchema.parse>,
+  transport: FargateRenderTransport,
+  reference: ReturnType<typeof taskReference.parse>,
+): Promise<string> {
+  return retryNetwork(async () => {
+    try {
+      await assertRenderLaunchAuthorized(store, context, scope, dispatch);
+    } catch (error) {
+      if (error instanceof LocalAssemblyFailure && error.code === "ASSEMBLY_BUDGET_OVERRUN")
+        return parkFargateRender(store, context, scope);
+      throw error;
+    }
+    return transport.start({ reference, config: dispatch.config, admittedAt: dispatch.admittedAt });
+  });
 }
 
 function expiredReconciliation(reapAfter: number): boolean {
@@ -214,7 +234,8 @@ async function retryNetwork<T>(request: () => Promise<T>): Promise<T> {
   try {
     return await request();
   } catch (error) {
-    if (error instanceof AssemblyInterrupted) throw error;
+    if (error instanceof AssemblyInterrupted || error instanceof RenderReconciliationParked)
+      throw error;
     if (
       error instanceof Error &&
       ["AccessDeniedException", "ClientException", "ValidationException"].includes(error.name)

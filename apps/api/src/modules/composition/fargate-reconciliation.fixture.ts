@@ -1,3 +1,12 @@
+import { isDeepStrictEqual } from "node:util";
+import {
+  ECSClient,
+  DescribeTaskDefinitionCommand,
+  RunTaskCommand,
+  DescribeTasksCommand,
+  ListTasksCommand,
+  StopTaskCommand,
+} from "@aws-sdk/client-ecs";
 import { randomUUID } from "node:crypto";
 import { vi, type MockInstance } from "vitest";
 import { FargateRenderTransport, fargateConfig } from "../../render-task/fargate-render.js";
@@ -37,6 +46,83 @@ export function configureFargate(): typeof config {
   vi.stubEnv("AWS_REGION", "ap-south-1");
   vi.stubEnv("RENDER_FARGATE_CONFIG", JSON.stringify(config));
   return config;
+}
+
+export function fakeEcs(): {
+  tasks: Map<string, { request: RunTaskCommand["input"]; taskArn: string; stopped: boolean }>;
+  deliveries: RunTaskCommand["input"][];
+  fault: { run: null | "before-commit" | "after-commit"; history: boolean };
+  send: MockInstance<ECSClient["send"]>;
+} {
+  vi.mocked(FargateRenderTransport.prototype.verifyWriter).mockRestore();
+  const tasks = new Map<
+    string,
+    { request: RunTaskCommand["input"]; taskArn: string; stopped: boolean }
+  >();
+  const deliveries: RunTaskCommand["input"][] = [];
+  const fault = { run: null as null | "before-commit" | "after-commit", history: true };
+  const send = vi.spyOn(ECSClient.prototype, "send").mockImplementation(async (command) => {
+    if (command instanceof DescribeTaskDefinitionCommand) {
+      if (command.input.taskDefinition !== config.taskDefinition)
+        throw new Error("Wrong task definition");
+      return {
+        taskDefinition: {
+          taskDefinitionArn: config.taskDefinition,
+          status: "ACTIVE",
+          containerDefinitions: [{ name: config.container, image: config.writer.image }],
+        },
+        $metadata: {},
+      };
+    }
+    if (command instanceof RunTaskCommand) {
+      const request = structuredClone(command.input);
+      deliveries.push(request);
+      const token = request.clientToken;
+      if (!token) throw new Error("Missing ECS client token");
+      const fail = fault.run;
+      fault.run = null;
+      if (fail === "before-commit") throw new Error("RunTask did not reach ECS");
+      let task = tasks.get(token);
+      if (task && !isDeepStrictEqual(task.request, request))
+        throw new Error("Changed ECS replay bytes");
+      if (!task) {
+        task = {
+          request,
+          taskArn: `${config.cluster.replace(":cluster/", ":task/")}/${token}`,
+          stopped: false,
+        };
+        tasks.set(token, task);
+      }
+      if (fail === "after-commit") throw new Error("RunTask reply lost after commit");
+      return { tasks: [{ taskArn: task.taskArn }], $metadata: {} };
+    }
+    if (command instanceof DescribeTasksCommand) {
+      return {
+        tasks: fault.history
+          ? [...tasks.values()]
+              .filter((task) => command.input.tasks?.includes(task.taskArn))
+              .map((task) => ({
+                taskArn: task.taskArn,
+                lastStatus: task.stopped ? "STOPPED" : "RUNNING",
+              }))
+          : [],
+        $metadata: {},
+      };
+    }
+    if (command instanceof ListTasksCommand) {
+      const task = command.input.startedBy && tasks.get(command.input.startedBy);
+      return { taskArns: task && !task.stopped ? [task.taskArn] : [], $metadata: {} };
+    }
+    if (command instanceof StopTaskCommand) {
+      const task = [...tasks.values()].find(
+        (candidate) => candidate.taskArn === command.input.task,
+      );
+      if (task) task.stopped = true;
+      return { task: task && { taskArn: task.taskArn, lastStatus: "STOPPED" }, $metadata: {} };
+    }
+    throw new Error("Unexpected fake ECS command");
+  });
+  return { tasks, deliveries, fault, send };
 }
 
 export async function createRun(

@@ -84,6 +84,7 @@ type ReplacementResult = {
   decisionId: string;
   valid: boolean;
   closed: boolean;
+  closingDecisionId?: string;
   rendered?: Result;
 };
 
@@ -165,9 +166,31 @@ async function checkReplacement(
     decisionId,
     grant.verifyBeforeReplacement,
     grant.legacyWritesClosed,
+    (id) => hadAuthorizedClose(store.scoped(context), run.id, stageId, grant.attemptId, id),
   );
   if (outcome) return outcome;
   return parkReplacement({ store, context, run }, { ...reference, stageId }, actorId, decisionId);
+}
+
+async function hadAuthorizedClose(
+  db: Scoped,
+  runId: string,
+  stageId: string,
+  attemptId: string,
+  winningDecisionId: string,
+): Promise<boolean> {
+  return !!(await db.runEvent.findFirst({
+    where: {
+      runId,
+      stepId: stageId,
+      type: "resumed",
+      AND: [
+        { payload: { path: ["replacementOf"], equals: attemptId } },
+        { payload: { path: ["decisionId"], equals: winningDecisionId } },
+      ],
+    },
+    select: { id: true },
+  }));
 }
 
 async function arbitrateOriginal(
@@ -176,6 +199,7 @@ async function arbitrateOriginal(
   decisionId: string,
   verifyBeforeReplacement: boolean,
   writesClosed: boolean,
+  wasAuthorized: (decisionId: string) => Promise<boolean>,
 ): Promise<ReplacementResult | null> {
   // Only an exact, persisted owner decision can arbitrate with the stopped writer.
   // Admission revalidates this same decision under the run lock after storage returns.
@@ -194,7 +218,14 @@ async function arbitrateOriginal(
       if (writesClosed) return { ...checked, valid: false, closed: true };
       if (!reference.writer) break;
       const winner = await arbitrateRenderReplacement(storage, reference, decisionId);
-      if (winner === "closed") return { ...checked, valid: false, closed: true };
+      if (winner.kind === "closed") {
+        if (
+          !winner.decisionId ||
+          (winner.decisionId !== decisionId && !(await wasAuthorized(winner.decisionId)))
+        )
+          break;
+        return { ...checked, valid: false, closed: true, closingDecisionId: winner.decisionId };
+      }
       const original = verifyBeforeReplacement
         ? await readStoppedRender(storage, reference, true)
         : null;

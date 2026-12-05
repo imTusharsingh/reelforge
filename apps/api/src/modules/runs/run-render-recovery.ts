@@ -1,3 +1,4 @@
+import { renderHandoffEffect } from "../../render-task/render-handoff-policy.js";
 import { randomUUID } from "node:crypto";
 import { referenceForWriter } from "../../render-task/render-task-protocol.js";
 import { transitionRenderTask } from "../../render-task/render-handoff.js";
@@ -227,7 +228,11 @@ async function confirmRenderRetirement(
 ): Promise<void> {
   const taskArn = await stoppedArn(runs, task);
   // Verify after proving shutdown, so a last-moment valid completion cannot be discarded.
-  if (task.adoptAfterExpiry && (await verifyOriginal(runs, task)) === "valid")
+  const original = task.adoptAfterExpiry && (await verifyOriginal(runs, task, true)) === "valid";
+  if (
+    renderHandoffEffect({ event: "retire", stopProven: true, verifiedOriginal: original }) !==
+    "retire"
+  )
     throw new ConflictException("The original render is complete. Check and adopt it instead.");
   const { stageId, attemptId } = renderTaskIdentity(task.scope);
   const reason = RENDER_SHUTDOWN_CONFIRMED;
@@ -262,7 +267,7 @@ async function authorizeRenderReplacement(
     run.pauseReason !== RENDER_SHUTDOWN_CONFIRMED ||
     task.scope.attemptId !== attemptId ||
     !task.reapedAt ||
-    !task.taskArn ||
+    (!task.taskArn && !task.legacyWritesClosed) ||
     task.adoptAfterExpiry
   )
     throw new ConflictException("Only the exact confirmed stopped render can be replaced.");
@@ -298,14 +303,16 @@ async function resumeStoppedRender(
     if (await unresolvedSubmissionHold(db, tx, current))
       throw new ConflictException("Reconcile existing provider work before replacing the render.");
     const taskArn = observedStoppedArn ?? task.taskArn;
-    if (!taskArn) throw new ConflictException("The original task identity is missing");
+    if (!taskArn && (adopt || !task.legacyWritesClosed))
+      throw new ConflictException("The original task identity is missing");
+    const decisionId = adopt ? undefined : randomUUID();
     const authorized = await transitionRenderTask(
       tx,
       task.scope,
       adopt
         ? {
             type: "adopt",
-            taskArn,
+            taskArn: taskArn!,
             adoptAfterExpiry: task.adoptAfterExpiry,
             verifyBeforeReplacement: task.verifyBeforeReplacement,
             observedStop: !!observedStoppedArn,
@@ -314,7 +321,7 @@ async function resumeStoppedRender(
             type: "grant",
             taskArn,
             actorId: context.userId,
-            decisionId: randomUUID(),
+            decisionId: decisionId!,
             verifyBeforeReplacement: task.verifyBeforeReplacement,
           },
     );
@@ -325,7 +332,7 @@ async function resumeStoppedRender(
       payload: {
         ...(adopt
           ? { adoptedOriginal: task.scope.attemptId }
-          : { replacementOf: task.scope.attemptId }),
+          : { replacementOf: task.scope.attemptId, decisionId: decisionId! }),
         from: "ASSEMBLING",
         to: "ASSEMBLING",
         actorId: context.userId,

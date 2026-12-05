@@ -188,6 +188,14 @@ describe.skipIf(!process.env.DATABASE_URL)("explicit ECS replacement recovery", 
         vi.mocked(t.storage.putObject).mockRestore();
         status.mockRejectedValueOnce(accessDenied());
         await t.engine.process(job);
+        await expect(
+          t.control.resume(t.context, run.id, false, {
+            retireOriginalRender: reference.attemptId,
+          }),
+        ).rejects.toThrow("The original render is complete");
+        // Keep the late-write race coverage by simulating a negative read at
+        // retirement, even though the actual verifier must reject this case.
+        vi.spyOn(t.artifacts, "hasVerifiedRenderCompletion").mockResolvedValueOnce(false);
         await t.control.resume(t.context, run.id, false, {
           retireOriginalRender: reference.attemptId,
         });

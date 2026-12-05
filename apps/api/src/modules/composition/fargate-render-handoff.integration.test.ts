@@ -53,6 +53,12 @@ describe.skipIf(!process.env.DATABASE_URL)("stopped ECS render handoff", () => {
     await t.engine.process(job);
     await retire();
     await replace();
+    const firstDecision = (
+      await t.db.runRenderTask.findUniqueOrThrow({
+        where: { attemptId: reference.attemptId },
+      })
+    ).replacementDecisionId;
+    expect(firstDecision).toBeTruthy();
     const admission = vi
       .spyOn(claims, "admitFargateRender")
       .mockRejectedValueOnce(new AssemblyInterrupted(null));
@@ -73,6 +79,17 @@ describe.skipIf(!process.env.DATABASE_URL)("stopped ECS render handoff", () => {
     await replace();
     await t.engine.process(job);
     expect(start).toHaveBeenCalledTimes(2);
+    const closure = (
+      await t.db.runEvent.findMany({
+        where: { runId: run.id, type: "render_task_claimed" },
+        orderBy: { sequence: "desc" },
+      })
+    ).find(
+      (entry) =>
+        entry.payload && typeof entry.payload === "object" && "closingDecisionId" in entry.payload,
+    );
+    expect(closure?.payload).toMatchObject({ closingDecisionId: firstDecision });
+    expect(closure?.payload).not.toMatchObject({ decisionId: firstDecision });
   });
 
   it("repairs an already persisted bare replacement left by the previous coordinator", async () => {
@@ -141,6 +158,10 @@ describe.skipIf(!process.env.DATABASE_URL)("stopped ECS render handoff", () => {
           Object.assign(new Error("Coordinator denied"), { name: "AccessDenied" }),
         );
         await t.engine.process(job);
+        await expect(retire()).rejects.toThrow("The original render is complete");
+        // Continue to exercise a publication appearing after a negative
+        // retirement observation, regardless of the sharper owner guard.
+        vi.spyOn(t.artifacts, "hasVerifiedRenderCompletion").mockResolvedValueOnce(false);
         await retire();
         await expect(replace()).rejects.toThrow("receipt write outstanding");
         if (timing === "arrives after listing") {

@@ -49,6 +49,18 @@ export type StagedRenderMedia = Awaited<ReturnType<MediaRenderer["renderFromAsse
 export type StagedRenderManifest = z.infer<typeof renderResultSchema>;
 type Reader = Pick<StoragePort, "openObject">;
 
+export function scopeDirectory({ runId, attemptId }: Pick<Scope, "runId" | "attemptId">): string {
+  return `render-staging/${runId}/${attemptId}`;
+}
+
+export function renderControlKey(
+  reference: Scope & { writer?: { fence: string } | undefined },
+  kind: "input" | "publication" | "completion",
+): string {
+  const fence = reference.writer ? `-${reference.writer.fence}` : "";
+  return `${scopeDirectory(reference)}/${kind}-${reference.inputChecksumSha256}${fence}.json`;
+}
+
 export function stagingKey(runId: string, attemptId: string, digest: string): string {
   return `render-staging/${runId}/${attemptId}/${digest}`;
 }
@@ -78,12 +90,12 @@ export async function readStagedRenderMedia(
   storage: Reader,
   expected: Scope,
   result: StagedRenderManifest,
+  verified?: Map<string, Promise<Buffer>>,
 ): Promise<StagedRenderMedia> {
   assertManifestScope(expected, result);
-  const [video, cover] = await Promise.all([
-    readPinned(storage, expected, result.video),
-    readPinned(storage, expected, result.cover),
-  ]);
+  const read = (receipt: z.infer<typeof pointer>): Promise<Buffer> =>
+    reuseVerification(verified, receipt, () => readPinned(storage, expected, receipt));
+  const [video, cover] = await Promise.all([read(result.video), read(result.cover)]);
   return {
     video,
     cover,
@@ -108,10 +120,30 @@ export async function verifyStagedRenderMedia(
   storage: Reader,
   expected: Scope,
   result: StagedRenderManifest,
+  verified?: Map<string, Promise<void>>,
 ): Promise<void> {
   assertManifestScope(expected, result);
-  await verifyPinnedInChunks(storage, expected, result.video);
-  await verifyPinnedInChunks(storage, expected, result.cover);
+  const verify = (receipt: z.infer<typeof pointer>): Promise<void> =>
+    reuseVerification(verified, receipt, () => verifyPinnedInChunks(storage, expected, receipt));
+  await verify(result.video);
+  await verify(result.cover);
+}
+
+function reuseVerification<T>(
+  cache: Map<string, Promise<T>> | undefined,
+  receipt: z.infer<typeof pointer>,
+  read: () => Promise<T>,
+): Promise<T> {
+  if (!cache) return read();
+  const key = JSON.stringify([receipt.objectKey, receipt.checksumSha256, receipt.byteSize]);
+  const verified = cache.get(key);
+  if (verified) return verified;
+  const result = read().catch((error: unknown) => {
+    cache.delete(key);
+    throw error;
+  });
+  cache.set(key, result);
+  return result;
 }
 
 export async function readRenderManifest(
@@ -119,19 +151,36 @@ export async function readRenderManifest(
   expected: Scope,
   untrustedReceipt: unknown,
 ): Promise<StagedRenderManifest> {
+  const { descriptor, bytes } = await readCheckedRenderReceipt(storage, expected, untrustedReceipt);
+  return parseScopedRenderManifest(expected, descriptor, bytes);
+}
+
+export async function readRenderReceiptBytes(
+  storage: Reader,
+  expected: Scope,
+  untrustedReceipt: unknown,
+): Promise<Buffer> {
+  return (await readCheckedRenderReceipt(storage, expected, untrustedReceipt)).bytes;
+}
+
+async function readCheckedRenderReceipt(
+  storage: Reader,
+  expected: Scope,
+  untrustedReceipt: unknown,
+): Promise<{ descriptor: z.infer<typeof pointer>; bytes: Buffer }> {
   const receipt = pointer
     .extend({
       byteSize: z.int().positive().max(maxRenderReceiptBytes),
     })
     .safeParse(untrustedReceipt);
   if (!receipt.success) throw new InvalidRenderOutput("Invalid staged render receipt");
-  const bytes = await withPinnedReader(storage, expected, receipt.data, async (reader) => {
+  return withPinnedReader(storage, expected, receipt.data, async (reader) => {
     const bytes = await reader.read(0, receipt.data.byteSize);
     if (bytes.byteLength !== receipt.data.byteSize)
       throw new Error("Incomplete staged render read");
-    return bytes;
+    assertChecksum(sha256Hex(bytes), receipt.data.checksumSha256);
+    return { descriptor: receipt.data, bytes };
   });
-  return parseScopedRenderManifest(expected, receipt.data, bytes);
 }
 
 /** Apply identical receipt checks to an independent copy, without reading the keyed receipt. */

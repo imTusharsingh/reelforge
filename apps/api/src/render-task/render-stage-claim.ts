@@ -1,7 +1,6 @@
 import type { z } from "zod";
 import { AssemblyInterrupted } from "../modules/orchestration/video-run.handlers.js";
-import type { Run, Scoped } from "../modules/runs/runs.types.js";
-import { writeStageRenderClaim } from "./render-handoff.js";
+import { json, type Run, type Scoped } from "../modules/runs/runs.types.js";
 import type { RenderClaimScope } from "./run-render-claim.js";
 import { type claimSchema, stageInput } from "./render-task-journal.js";
 
@@ -44,6 +43,9 @@ export async function writeClaim(
   stage: { id: string; input: z.infer<typeof stageInput> },
   claim: z.infer<typeof claimSchema>,
 ): Promise<void> {
-  if (!(await writeStageRenderClaim(db, stage.id, stage.input, claim)))
-    throw new AssemblyInterrupted(null);
+  const changed = await db.videoRunStep.updateMany({
+    where: { id: stage.id, state: "RUNNING", input: { equals: json(stage.input) } },
+    data: { input: json({ ...stage.input, standaloneRender: claim }) },
+  });
+  if (!changed.count) throw new AssemblyInterrupted(null);
 }

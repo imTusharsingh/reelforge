@@ -311,3 +311,68 @@ it.skipIf(!process.env.DATABASE_URL)(
     }
   },
 );
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "clears old render grants without blocking reads or clearing current decisions",
+  async () => {
+    const adapter = await new PrismaPg({ connectionString: process.env.DATABASE_URL }).connect();
+    const pool = adapter.underlyingDriver();
+    const setup = await pool.connect(),
+      migration = await pool.connect(),
+      reader = await pool.connect();
+    const schema = `render_grants_${randomUUID().replaceAll("-", "")}`;
+    try {
+      const script = (await sql("20261205020000_render_replacement_decisions")).replaceAll(
+        "'5s'",
+        "'15s'",
+      );
+      const [ddl, cleanup] = script.split(/(?<=COMMIT;)\s*(?=BEGIN;)/u);
+      expect(cleanup).toBeDefined();
+      await setup.query(`CREATE SCHEMA ${schema}; SET search_path TO ${schema};
+        CREATE TABLE run_render_tasks (id int PRIMARY KEY, replacement_authorized_actor_id uuid);
+        INSERT INTO run_render_tasks SELECT n, gen_random_uuid() FROM generate_series(1,12000) AS n;`);
+      await setup.query(ddl!);
+      await setup.query(`UPDATE run_render_tasks SET replacement_decision_id = gen_random_uuid() WHERE id = 2;
+        BEGIN; SELECT id FROM run_render_tasks WHERE id = 1 FOR UPDATE;`);
+      await migration.query(`SET search_path TO ${schema}`);
+      const {
+        rows: [session],
+      } = await migration.query("SELECT pg_backend_pid() AS pid");
+      const pending = migration.query(cleanup!);
+      try {
+        let blocked = false;
+        for (let attempts = 0; attempts < 50 && !blocked; attempts++) {
+          const {
+            rows: [activity],
+          } = await reader.query("SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1", [
+            session?.pid,
+          ]);
+          blocked = activity?.wait_event_type === "Lock";
+          if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        expect(blocked).toBe(true);
+        await reader.query(`SET search_path TO ${schema}; SET statement_timeout = 500`);
+        const { rows } = await reader.query("SELECT count(*)::int AS n FROM run_render_tasks");
+        expect(rows).toEqual([{ n: 12000 }]);
+      } finally {
+        await setup.query("COMMIT");
+        await pending;
+      }
+      await migration.query(script);
+      expect(
+        (
+          await reader.query(`SELECT id FROM run_render_tasks
+        WHERE replacement_authorized_actor_id IS NOT NULL ORDER BY id`)
+        ).rows,
+      ).toEqual([{ id: 2 }]);
+    } finally {
+      await setup.query("ROLLBACK");
+      await migration.query("ROLLBACK");
+      await setup.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      reader.release();
+      migration.release();
+      setup.release();
+      await adapter.dispose();
+    }
+  },
+);

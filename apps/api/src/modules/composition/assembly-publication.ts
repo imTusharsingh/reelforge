@@ -24,9 +24,16 @@ export type AssemblyPublication = {
 
 export async function publishAssembly(input: AssemblyPublication): Promise<Artifact[] | null> {
   const { access, context, run, rendered, staged } = input;
+  const preparedManifest = staged
+    ? await assemblyManifestBytes(input, access.runs.store.scoped(context))
+    : undefined;
+  const preparedDescriptor = preparedManifest
+    ? await access.artifacts.put(context, "manifest", preparedManifest, "application/json", true)
+    : undefined;
+  const immutable: [] | [true] = staged ? [true] : [];
   const artifacts = await Promise.all([
-    access.artifacts.put(context, "final", rendered.video, "video/mp4"),
-    access.artifacts.putCover(context, rendered.cover),
+    access.artifacts.put(context, "final", rendered.video, "video/mp4", ...immutable),
+    access.artifacts.putCover(context, rendered.cover, ...immutable),
     access.artifacts.put(
       context,
       "captions",
@@ -38,7 +45,10 @@ export async function publishAssembly(input: AssemblyPublication): Promise<Artif
   if (staged)
     return settleAssemblyRender(access.runs.store, context, staged.scope, async (db, current) => {
       await staged.assertInputs(db);
-      return archiveAssembly(input, artifacts, db, current);
+      return archiveAssembly(input, artifacts, db, current, {
+        bytes: preparedManifest!,
+        descriptor: preparedDescriptor!,
+      });
     });
   const result = await access.runs.store.mutate(
     context,
@@ -53,15 +63,38 @@ export async function publishAssembly(input: AssemblyPublication): Promise<Artif
 }
 
 async function archiveAssembly(
-  { access, context, run, brief, plan, receipts, rendered }: AssemblyPublication,
+  input: AssemblyPublication,
   artifacts: Artifact[],
   db: Scoped,
   current: Run,
+  prepared?: { bytes: Buffer; descriptor: Artifact },
 ): Promise<Artifact[] | null> {
+  const { access, context, run, receipts } = input;
   if (isRenderStage(run.state) && !(await hasOpenRenderStage(db, current, run.state)))
     throw new AssemblyInterrupted(null);
   if (await db.videoRunStep.findFirst({ where: { runId: run.id, key: "local:assembly" } }))
     return null;
+  const manifest = await assemblyManifestBytes(input, db);
+  if (prepared && !prepared.bytes.equals(manifest)) throw new AssemblyInterrupted(0);
+  const descriptor =
+    prepared?.descriptor ??
+    (await access.artifacts.put(context, "manifest", manifest, "application/json"));
+  const storageArtifacts = [...artifacts, descriptor];
+  const selectedShots = receipts
+    .filter((receipt) => receipt.key.startsWith("shot-"))
+    .map(({ key, checksumSha256, providerJobId }) => ({
+      key,
+      checksumSha256,
+      providerJobId: providerJobId ?? null,
+    }));
+  await saveAssemblyOutput(db, run, current.revision, storageArtifacts, selectedShots);
+  return storageArtifacts;
+}
+
+async function assemblyManifestBytes(
+  { context, run, brief, plan, receipts, rendered }: AssemblyPublication,
+  db: Scoped,
+): Promise<Buffer> {
   const prices = await publicationPrices(db, run.id, receipts);
   if (!prices) throw missingShotReceipt();
   const budget = await db.budgetEnvelope.findFirstOrThrow({ where: { runId: run.id } });
@@ -84,20 +117,5 @@ async function archiveAssembly(
     totalCostMinor: budget.spentMinor,
     videoChecksumSha256: createHash("sha256").update(rendered.video).digest("hex"),
   });
-  const descriptor = await access.artifacts.put(
-    context,
-    "manifest",
-    Buffer.from(JSON.stringify(manifest)),
-    "application/json",
-  );
-  const storageArtifacts = [...artifacts, descriptor];
-  const selectedShots = receipts
-    .filter((receipt) => receipt.key.startsWith("shot-"))
-    .map(({ key, checksumSha256, providerJobId }) => ({
-      key,
-      checksumSha256,
-      providerJobId: providerJobId ?? null,
-    }));
-  await saveAssemblyOutput(db, run, current.revision, storageArtifacts, selectedShots);
-  return storageArtifacts;
+  return Buffer.from(JSON.stringify(manifest));
 }

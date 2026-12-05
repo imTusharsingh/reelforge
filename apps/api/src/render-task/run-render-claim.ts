@@ -1,3 +1,9 @@
+import {
+  assertRenderSpend,
+  launchClaim,
+  preserveAssemblyBudgetHold,
+} from "./render-launch-guard.js";
+export { assertRenderLaunchAuthorized } from "./render-launch-guard.js";
 import { renderHandoffEffect } from "./render-handoff-policy.js";
 import {
   dispatchSchema,
@@ -7,7 +13,6 @@ import {
   type RenderDispatch,
   assertLiveTask,
   withJournalArn,
-  sameRenderDispatch,
 } from "./render-task-journal.js";
 export {
   dispatchSchema,
@@ -16,6 +21,7 @@ export {
   type RenderDispatch,
 } from "./render-task-journal.js";
 import { randomUUID } from "node:crypto";
+import { LocalAssemblyFailure } from "../modules/composition/local-assembly-failure.js";
 import { activeAssembly, currentClaim, writeClaim } from "./render-stage-claim.js";
 export { currentClaim } from "./render-stage-claim.js";
 import { insertRenderAdmission, transitionRenderTask } from "./render-handoff.js";
@@ -49,7 +55,13 @@ export type RenderClaimScope = Pick<Task, "workspaceId" | "runId" | "attemptId">
   };
 };
 
-type ReplacementCheck = { attemptId: string; decisionId: string; valid: boolean; closed: boolean };
+type ReplacementCheck = {
+  attemptId: string;
+  decisionId: string;
+  valid: boolean;
+  closed: boolean;
+  closingDecisionId?: string;
+};
 
 type ClaimedRender = {
   task: Task;
@@ -232,74 +244,39 @@ export async function admitFargateRender(
     ...(typeof settings === "function" ? await settings() : settings),
     admittedAt: new Date().toISOString(),
   });
-  if (!renderWriterForConfig(prepared.config))
+  if (
+    renderHandoffEffect({
+      event: "admit",
+      verifiedWriter: !!renderWriterForConfig(prepared.config),
+      spendAllowed: true,
+    }) !== "admit"
+  )
     throw new Error("Render writer is not verified for a new admission");
   const admission = await store.mutate(
     context,
     scope.runId,
     "render_task_launch_admitted",
     async (db, run, tx) => {
-      const { stage, claim } = await launchClaim(db, run, tx, scope);
-      if (claim.dispatch) {
-        const value = withJournalArn(claim.dispatch, await assertLiveTask(tx, scope));
-        return { value, payload: {}, stepId: stage.id };
+      const observed = await currentClaim(db, run, scope.replacement?.original ?? scope);
+      if (!scope.replacement && observed.claim.dispatch) {
+        const value = withJournalArn(observed.claim.dispatch, await assertLiveTask(tx, scope));
+        return { value, payload: {}, stepId: observed.stage.id };
       }
+      try {
+        await assertRenderSpend(db, tx, run);
+      } catch (error) {
+        if (!(error instanceof LocalAssemblyFailure) || error.code !== "ASSEMBLY_BUDGET_OVERRUN")
+          throw error;
+        return preserveAssemblyBudgetHold(db, run.id, observed.stage.id, error.code);
+      }
+      const { stage, claim } = await launchClaim(db, run, tx, scope);
       await insertRenderAdmission(tx, scope, prepared, renderLaunchWindowMs);
       await writeClaim(db, stage, { ...claim, dispatch: prepared });
       return { value: prepared, payload: {}, stepId: stage.id };
     },
   );
+  if (admission.value === null) throw new RenderReconciliationParked(admission.event);
   return admission.value;
-}
-
-async function launchClaim(
-  db: Scoped,
-  run: Run,
-  tx: Transaction,
-  scope: RenderClaimScope,
-): ReturnType<typeof currentClaim> {
-  const grant = scope.replacement;
-  if (!grant) return currentClaim(db, run, scope);
-  const { stage } = await currentClaim(db, run, grant.original);
-  if (
-    grant.revision !== run.revision ||
-    !(await transitionRenderTask(tx, grant.original, {
-      type: "consume-grant",
-      actorId: grant.actorId,
-      decisionId: grant.decisionId,
-      adopt: false,
-      verifyBeforeReplacement: grant.verify,
-    }))
-  )
-    throw new AssemblyInterrupted(0);
-  return {
-    stage,
-    claim: {
-      attemptId: scope.attemptId,
-      inputChecksumSha256: scope.inputChecksumSha256,
-      consumed: false,
-    },
-  };
-}
-
-/** T2: recheck the exact pinned admission after staging and immediately before each RunTask. */
-export async function assertRenderLaunchAuthorized(
-  store: Pick<RunsStore, "get" | "scoped" | "db">,
-  context: Context,
-  scope: RenderClaimScope,
-  dispatch: RenderDispatch,
-): Promise<void> {
-  if (context.workspaceId !== scope.workspaceId) throw new AssemblyInterrupted(null);
-  const run = await store.get(context, scope.runId);
-  const { claim } = await currentClaim(store.scoped(context), run, scope);
-  if (
-    !renderWriterForConfig(dispatch.config) ||
-    !sameRenderDispatch(claim.dispatch, dispatch) ||
-    claim.dispatch?.taskArn
-  )
-    throw new AssemblyInterrupted(15_000);
-  const saved = withJournalArn(dispatch, await assertLiveTask(store.db, scope));
-  if (saved.taskArn) throw new AssemblyInterrupted(15_000);
 }
 
 export async function attachFargateRender(
@@ -393,7 +370,13 @@ async function selectClaimLocked(
   checked: ReplacementCheck | null | undefined,
 ): Promise<{
   value: ClaimedRender | null;
-  payload: { replay?: boolean; reason?: string };
+  payload: {
+    replay?: boolean;
+    reason?: string;
+    replacementOf?: string;
+    decisionId?: string;
+    closingDecisionId?: string;
+  };
   stepId: string;
   eventType?: string;
 }> {
@@ -418,7 +401,15 @@ async function selectClaimLocked(
   const fargateAdmitted = !!scope.replacement || (reuse && !!previous?.dispatch);
   return {
     value: { task, scope, fargateAdmitted, fargateParked: reuse && parked },
-    payload: { replay: reuse },
+    payload: {
+      replay: reuse,
+      ...(scope.replacement &&
+        checked?.closingDecisionId && {
+          replacementOf: scope.replacement.original.attemptId,
+          decisionId: scope.replacement.decisionId,
+          closingDecisionId: checked.closingDecisionId,
+        }),
+    },
     stepId: stage.id,
   };
 }

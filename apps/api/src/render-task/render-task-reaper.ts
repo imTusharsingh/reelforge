@@ -1,3 +1,4 @@
+import { renderHandoffEffect } from "./render-handoff-policy.js";
 import type { Database } from "../modules/runs/runs.types.js";
 import {
   renderAccessDenied,
@@ -31,7 +32,11 @@ async function reapOne(
   try {
     const plan = dispatchSchema.parse(target.launch);
     const stoppedArn = await clean(db, target, plan, transport(plan.region));
-    if (stoppedArn)
+    if (
+      stoppedArn &&
+      renderHandoffEffect({ event: "observe", stopProven: true, verifiedOriginal: false }) ===
+        "record-stop"
+    )
       return await transitionRenderTask(db, target, {
         type: "observe-stop",
         taskArn: stoppedArn,

@@ -1,3 +1,4 @@
+import { writeImmutableRenderObject } from "../../render-task/render-task.js";
 import { verifyStagedRender } from "../../render-task/render-task-result.js";
 import { readRenderCompletion, verifyStoppedRender } from "../../render-task/stored-render-task.js";
 import { refreshAssemblyManifests } from "../composition/assembly-manifest-refresh.js";
@@ -54,6 +55,7 @@ export class RunsArtifacts {
     kind: Artifact["kind"],
     body: Buffer,
     contentType: string,
+    immutable = false,
   ): Promise<Artifact> {
     return this.storeArtifact(
       context,
@@ -61,11 +63,12 @@ export class RunsArtifacts {
       body,
       contentType,
       kind === "final" || kind === "manifest",
+      immutable,
     );
   }
-  public async putCover(context: Context, body: Buffer): Promise<Artifact> {
+  public async putCover(context: Context, body: Buffer, immutable = false): Promise<Artifact> {
     // Keep the persisted descriptor readable by older API replicas during rollout.
-    return this.storeArtifact(context, "refs", body, "image/jpeg", true);
+    return this.storeArtifact(context, "refs", body, "image/jpeg", true, immutable);
   }
   private async storeArtifact(
     context: Context,
@@ -73,6 +76,7 @@ export class RunsArtifacts {
     body: Buffer,
     contentType: string,
     permanent: boolean,
+    immutable: boolean,
   ): Promise<Artifact> {
     if (body.byteLength > maxDeliveryBytes)
       throw new PayloadTooLargeException("Run artifact exceeds 128 MiB");
@@ -89,6 +93,18 @@ export class RunsArtifacts {
       deliveryChunkHashes: deliveryChunkHashes(body),
       expiresAt,
     });
+    if (immutable) {
+      if (!permanent) throw new Error("Immutable assembly output must be permanent");
+      await writeImmutableRenderObject(
+        this.storage,
+        context.workspaceId,
+        objectKey,
+        body,
+        contentType,
+        checksumSha256,
+      );
+      return artifact;
+    }
     await this.storage.putObject({
       workspaceId: context.workspaceId,
       objectKey,

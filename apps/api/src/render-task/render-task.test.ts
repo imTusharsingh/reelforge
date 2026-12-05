@@ -240,9 +240,14 @@ describe("standalone render task", () => {
         "no publication fence",
       );
       const decisionId = randomUUID();
-      await expect(arbitrateRenderReplacement(storage, reference, decisionId)).resolves.toBe(
-        "closed",
-      );
+      await expect(arbitrateRenderReplacement(storage, reference, decisionId)).resolves.toEqual({
+        kind: "closed",
+        decisionId,
+      });
+      await expect(arbitrateRenderReplacement(storage, reference, randomUUID())).resolves.toEqual({
+        kind: "closed",
+        decisionId,
+      });
       const written = observed.mock.calls[0]?.[0];
       expect(written).toMatchObject({
         body: Buffer.from(JSON.stringify({ state: "closed", decisionId })),
@@ -255,7 +260,7 @@ describe("standalone render task", () => {
       };
       await expect(runStoredRenderTask(wrong, renderer, storage)).rejects.toThrow("writer fence");
       expect(renderer.renderFromAssets).not.toHaveBeenCalled();
-      expect(observed).toHaveBeenCalledOnce();
+      expect(observed).toHaveBeenCalledTimes(2);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

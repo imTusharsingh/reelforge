@@ -6,6 +6,11 @@ ALTER TABLE run_render_tasks
   ADD COLUMN IF NOT EXISTS replacement_publication_closed boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS legacy_writes_closed boolean NOT NULL DEFAULT false;
 
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
 -- An older grant never bound the owner decision to an enforceable publication closure.
 UPDATE run_render_tasks
 SET replacement_authorized_actor_id = NULL
