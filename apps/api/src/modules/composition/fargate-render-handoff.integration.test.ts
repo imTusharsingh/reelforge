@@ -350,7 +350,7 @@ describe.skipIf(!process.env.DATABASE_URL)("stopped ECS render handoff", () => {
     "The expired render has no saved completion. Reconcile the original task before starting another render.",
     "Unrelated local failure",
   ])("recovers only identifiable populated preview failures: %s", async (message) => {
-    const { t, run, job, reference, start, status, owner, replace } = await launched();
+    const { t, run, job, reference, start, status, owner, retire, replace } = await launched();
     await recordAssemblyFailure(
       t.runs,
       t.context,
@@ -372,7 +372,9 @@ describe.skipIf(!process.env.DATABASE_URL)("stopped ECS render handoff", () => {
     await expect(owner(check)).rejects.toThrow("not been confirmed stopped");
     expect(await t.runs.detail(t.context, run.id)).toMatchObject({ canCheckStoppedRender: true });
     await owner(check);
-    await owner(check);
+    expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_RECONCILIATION_REQUIRED);
+    await expect(owner(check)).rejects.toThrow("No saved completion");
+    await retire();
     expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_SHUTDOWN_CONFIRMED);
     expect(await t.db.videoRunStep.findFirst({ where: stage })).toMatchObject({
       state: "RUNNING",
@@ -382,7 +384,7 @@ describe.skipIf(!process.env.DATABASE_URL)("stopped ECS render handoff", () => {
       await t.db.runRenderTask.findUnique({ where: { attemptId: reference.attemptId } }),
     ).toMatchObject({
       adoptAfterExpiry: false,
-      verifyBeforeReplacement: false,
+      verifyBeforeReplacement: true,
       replacementAuthorizedActorId: null,
     });
     expect(start).toHaveBeenCalledOnce();

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import {
   StorageObjectAlreadyExistsError,
@@ -105,7 +106,28 @@ async function finishRead(
     if (end === "unwritten" && authorizationAttempted)
       await writeControl(scope, id, "unwritten")
         .catch(() => writeControl(scope, id, "unwritten"))
-        .catch((error: unknown) => reportSweepFailure(scope.step.id, error));
+        .catch((error: unknown) => {
+          reportSweepFailure(scope.step.id, error);
+          // Retain this completed, no-output read in its own process until the
+          // exact token can be finalized, rather than relying on foreign exit proof.
+          void retryUnwrittenFinalization(scope, id);
+        });
+  }
+}
+
+async function retryUnwrittenFinalization(scope: CollectionScope, id: string): Promise<void> {
+  const { access, context, step } = scope;
+  let waitMs = 1000;
+  for (;;) {
+    await delay(waitMs, undefined, { ref: false });
+    try {
+      // Either unacknowledged marker PUT could have committed. Queue its cleanup
+      // in the same exact-token update; this reader never issued a result PUT.
+      await finishDirectorCollection(access.runs.store.db, context, step, id, "control-only");
+      return;
+    } catch {
+      waitMs = Math.min(60_000, waitMs * 2);
+    }
   }
 }
 

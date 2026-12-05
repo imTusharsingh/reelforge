@@ -35,7 +35,8 @@ export async function verifyArchiveReclaim(
       key: "fixture-retained-output",
       state: "SUCCEEDED",
       input: {},
-      output: { storageArtifacts: [{ objectKey: keep }, { objectKey: oldShared }] },
+      output: { storageArtifacts: [{ objectKey: oldShared }] },
+      artifacts: [{ objectKey: keep }],
       idempotencyKey: randomUUID(),
     },
   });
@@ -48,6 +49,13 @@ export async function verifyArchiveReclaim(
   expect(candidates.map(({ object_key }) => object_key).sort()).toEqual(
     keys.filter((key) => key !== keep).sort(),
   );
+  await t.db.videoRun.update({
+    where: { id: run.id },
+    data: { state: "PUBLISHED", pauseReason: "PUBLISH_DRY_RUN" },
+  });
+  await expect(
+    t.db.$queryRawUnsafe(query, run.workspaceId, run.id, [...keys, oldShared]),
+  ).resolves.toEqual(candidates);
   for (const { object_key } of candidates)
     await t.storage.deleteObject({ workspaceId: run.workspaceId, objectKey: object_key });
   await expect(

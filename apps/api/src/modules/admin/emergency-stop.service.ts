@@ -41,14 +41,18 @@ function globalStopFromEnv(
 // Lock the scope even when a stop record has never existed. Shared send permits
 // for different runs may proceed together; each owner write is exclusive.
 function stopLockKey(workspaceId: string, scopeKey: string): string {
-  return `reelfurnace:emergency-stop:${workspaceId}:${scopeKey}`;
+  return `reelfurnace:emergency-stop:${workspaceId.toLowerCase()}:${scopeKey}`;
+}
+
+function channelStopKey(channelId: string): string {
+  return `channel:${channelId.toLowerCase()}`;
 }
 
 export async function assertRenderScopeNotStopped(
   tx: Transaction,
   run: Pick<Run, "workspaceId" | "channelId">,
 ): Promise<void> {
-  const keys = ["workspace", `channel:${run.channelId}`];
+  const keys = ["workspace", channelStopKey(run.channelId)];
   for (const key of keys)
     await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${stopLockKey(run.workspaceId, key)}, 0))`;
   if (
@@ -146,7 +150,7 @@ export class EmergencyStopService implements EmergencyStopPort {
     const global = globalStopFromEnv();
     if (global.stopped) return global;
     const keys = ["workspace"];
-    if (input.channelId) keys.push(`channel:${input.channelId}`);
+    if (input.channelId) keys.push(channelStopKey(input.channelId));
     const rows = await this.db.emergencyStop.findMany({
       where: { workspaceId: input.workspaceId, active: true, scopeKey: { in: keys } },
       select: { scope: true, reason: true },
@@ -195,15 +199,16 @@ export class EmergencyStopService implements EmergencyStopPort {
     if (!parsed.success)
       throw new BadRequestException(parsed.error.issues.map((issue) => issue.message).join("; "));
     const input = parsed.data;
-    const channelId = input.scope === "CHANNEL" ? (input.channelId ?? null) : null;
-    if (channelId !== null) {
+    let channelId: string | null = null;
+    if (input.channelId !== undefined) {
       const channel = await this.db.channel.findUnique({
-        where: { workspaceId_id: { workspaceId: context.workspaceId, id: channelId } },
+        where: { workspaceId_id: { workspaceId: context.workspaceId, id: input.channelId } },
         select: { id: true },
       });
       if (!channel) throw new NotFoundException("Channel not found");
+      channelId = channel.id;
     }
-    const scopeKey = channelId === null ? "workspace" : `channel:${channelId}`;
+    const scopeKey = channelId === null ? "workspace" : channelStopKey(channelId);
     const now = new Date();
     const result = await this.db.$transaction(
       async (tx) => {

@@ -6,11 +6,7 @@ import { renderLaunchWindowMs, renderWriterForConfig } from "./fargate-render.js
 import { renderTaskIdentity } from "./render-handoff.js";
 import { renderHandoffEffect } from "./render-handoff-policy.js";
 import type { proofSchema } from "./render-preview-proof.js";
-import {
-  dispatchSchema,
-  launchReplayFailedMessages,
-  legacyRenderFailure,
-} from "./render-task-journal.js";
+import { dispatchSchema } from "./render-task-journal.js";
 import type { RenderClaimScope } from "./run-render-claim.js";
 
 type VerifiedProof = z.infer<typeof proofSchema>;
@@ -64,29 +60,17 @@ export async function restoreAcceptanceOrigin(
   tx: Transaction,
   scope: RenderClaimScope,
 ): Promise<boolean> {
-  const stage = await tx.videoRunStep.findFirst({
-    where: {
-      id: scope.stageId,
-      workspaceId: scope.workspaceId,
-      runId: scope.runId,
-      state: "FAILED",
-    },
-    select: { error: true },
-  });
-  const parsed = legacyRenderFailure.safeParse(stage?.error);
-  if (
-    !parsed.success ||
-    !launchReplayFailedMessages.some((message) => message === parsed.data.message)
-  )
-    return false;
-  // Archived STOPPED proof is required by the caller. Restore only the origin
-  // erased by the known failed-replay diagnostics, never an owner disposition.
+  // Called only after exactJournal validated a supported, failed diagnostic and
+  // the caller independently confirmed STOPPED. A reaper confirmation or a
+  // write-drain proof says nothing about whether the original output is usable.
   return !!(
     await tx.runRenderTask.updateMany({
       where: {
         ...renderTaskIdentity(scope),
-        reapedAt: null,
         replacementAuthorizedActorId: null,
+        replacementDecisionId: null,
+        replacementPublicationClosed: false,
+        verifyBeforeReplacement: false,
         legacyWritesClosed: false,
       },
       data: { adoptAfterExpiry: true },

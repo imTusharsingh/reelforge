@@ -86,11 +86,12 @@ async function reopenStage(
   scope: RenderClaimScope,
   proof: Stop,
 ): Promise<string> {
-  if (!(await transitionRenderTask(tx, scope, { type: "legacy-proof", ...proof })))
+  const adoptAfterExpiry = proof.adoptAfterExpiry || (await restoreAcceptanceOrigin(tx, scope));
+  if (
+    !(await transitionRenderTask(tx, scope, { type: "legacy-proof", ...proof, adoptAfterExpiry }))
+  )
     throw new ConflictException("The original render changed");
-  const reason = proof.adoptAfterExpiry
-    ? RENDER_RECONCILIATION_REQUIRED
-    : RENDER_SHUTDOWN_CONFIRMED;
+  const reason = adoptAfterExpiry ? RENDER_RECONCILIATION_REQUIRED : RENDER_SHUTDOWN_CONFIRMED;
   await reopenFailedAssembly(tx, run, scope, reason);
   return reason;
 }
@@ -240,10 +241,9 @@ async function persistProof(tx: Transaction, proof: VerifiedProof): Promise<void
   )
     throw new ConflictException("The original render changed");
   const writesClosed = proof.source !== "ecs-terminal-record";
-  const restored = failed && !writesClosed && (await restoreAcceptanceOrigin(tx, scope));
   const stop = {
     taskArn: proof.taskArn,
-    adoptAfterExpiry: restored || row.adoptAfterExpiry,
+    adoptAfterExpiry: row.adoptAfterExpiry,
     verifyBeforeReplacement: row.verifyBeforeReplacement,
     writesClosed,
   };
