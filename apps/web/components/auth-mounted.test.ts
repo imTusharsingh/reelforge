@@ -6,6 +6,11 @@ import { api, ApiError } from "../lib/api";
 import { AuthForm } from "./auth-form";
 import { AuthWorkspace } from "./auth-workspace";
 import { useNotify } from "./ui/notifications";
+const navigation = vi.hoisted(() => ({ pathname: "/publishing", replace: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  usePathname: (): string => navigation.pathname,
+  useRouter: (): { replace: typeof navigation.replace } => ({ replace: navigation.replace }),
+}));
 vi.mock("./app-shell", () => ({
   AppShell: ({
     children,
@@ -69,6 +74,8 @@ async function submit(): Promise<void> {
   );
 }
 beforeEach(() => {
+  navigation.pathname = "/publishing";
+  navigation.replace.mockClear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   container = document.createElement("div");
   document.body.append(container);
@@ -100,11 +107,22 @@ describe("authentication and Channel Brief setup", () => {
     await click("Create an account");
     expect(container.textContent).not.toContain("Sign-in notice");
     await fill("display-name", "Creator");
+    expect(container.querySelector<HTMLInputElement>("#password")!.value).toBe("");
+    await fill("password", "long-password-2026");
     await submit();
     expect(register).toHaveBeenCalledOnce();
-    register.mockRejectedValue(new ApiError(409, "Already registered"));
+    const signupGuidance =
+      "Try signing in, resetting your password, or using a different email address.";
+    register.mockRejectedValue(new ApiError(409, signupGuidance, "REGISTRATION_UNAVAILABLE"));
     await submit();
-    expect(container.textContent).toContain("Already registered");
+    expect(container.textContent).toContain("Couldn’t create an account");
+    expect(container.textContent).toContain(signupGuidance);
+    await click("Forgot password?");
+    expect(container.querySelector("h1")?.textContent).toBe("Reset password");
+    await click("Back to sign in");
+    expect(container.querySelector("h1")?.textContent).toBe("Welcome back.");
+    await click("Create an account");
+    await fill("password", "long-password-2026");
     register.mockRejectedValue(new Error("unsafe"));
     await submit();
     expect(container.textContent).toContain("Something went wrong");
@@ -120,6 +138,7 @@ describe("authentication and Channel Brief setup", () => {
     await fill("password", "long-password-2026");
     await submit();
     expect([...container.querySelectorAll("form input,form select")].map((el) => el.id)).toEqual([
+      "setup-channel-name",
       "setup-niche",
       "setup-audience",
       "setup-language",
@@ -185,9 +204,66 @@ describe("authentication and Channel Brief setup", () => {
     await click("Switch workspace");
     await click("Set up a new channel");
     expect([...container.querySelectorAll("form input,form select")].map((el) => el.id)).toEqual([
+      "setup-channel-name",
       "setup-niche",
       "setup-audience",
       "setup-language",
     ]);
+  });
+});
+
+describe("public entry and auth routes", () => {
+  it("shows the public home only when the root session is cleanly anonymous", async () => {
+    navigation.pathname = "/";
+    vi.stubGlobal("matchMedia", (query: string): Partial<MediaQueryList> => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
+    vi.spyOn(api, "listWorkspaces").mockRejectedValue(new ApiError(401, "anonymous"));
+    await mount(createElement(AuthWorkspace, null, "Private studio content"));
+    expect(container.querySelector("h1")?.getAttribute("aria-label")).toBe("Make ideas move.");
+    expect(container.querySelector('a[href="/sign-in"]')?.textContent).toBe("Sign in");
+    expect(container.querySelector('a[href="/create-account"]')?.textContent).toBe(
+      "Create an account",
+    );
+    expect(container.textContent).not.toContain("Private studio content");
+    expect(container.querySelector("form")).toBeNull();
+  });
+
+  it("does not mask transport errors as an anonymous homepage", async () => {
+    navigation.pathname = "/";
+    const list = vi.spyOn(api, "listWorkspaces").mockRejectedValue(new TypeError("offline"));
+    await mount(createElement(AuthWorkspace, null, "Private studio content"));
+    expect(container.textContent).toContain("Could not restore your session");
+    expect(container.textContent).not.toContain("Private studio content");
+    expect(container.querySelector('a[href="/create-account"]')).toBeNull();
+    list.mockResolvedValue([{ id: "workspace", name: "Science", role: "OWNER" }]);
+    await click("Retry workspace load");
+    expect(container.textContent).toContain("Private studio content");
+  });
+
+  it("opens registration directly and replaces the auth URL after workspace selection", async () => {
+    navigation.pathname = "/create-account";
+    const list = vi.spyOn(api, "listWorkspaces").mockRejectedValue(new ApiError(401, "anonymous"));
+    vi.spyOn(api, "register").mockResolvedValue({ userId: "user" });
+    await mount(createElement(AuthWorkspace, null, "Private studio content"));
+    await fill("display-name", "Creator");
+    await fill("email", "creator@example.com");
+    await fill("password", "long-password-2026");
+    list.mockResolvedValue([{ id: "workspace", name: "Science", role: "OWNER" }]);
+    await submit();
+    expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/");
+    expect(container.textContent).not.toContain("Private studio content");
+    navigation.pathname = "/";
+    await mount(createElement(AuthWorkspace, null, "Private studio content"));
+    expect(container.textContent).toContain("Private studio content");
   });
 });

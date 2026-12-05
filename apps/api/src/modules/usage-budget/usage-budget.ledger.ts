@@ -40,6 +40,7 @@ export type LedgerRow = Readonly<{
   currency: string | null;
   createdAt: Date;
   stepKey?: string | null;
+  videoRunId?: string | null;
   sceneKind: string | null;
   sceneMediaJobId: string | null;
   scriptId: string | null;
@@ -56,6 +57,7 @@ export type LedgerFilter = Readonly<{
   workflowRunId?: string;
   providerRequestId?: string;
   videoRunId?: string;
+  videoRunIds?: readonly string[];
 }>;
 
 type RawLedgerRow = {
@@ -73,6 +75,7 @@ type RawLedgerRow = {
   currency: string | null;
   created_at: Date | string;
   step_key: string | null;
+  video_run_id: string | null;
   scene_kind: string | null;
   scene_media_job_id: string | null;
   script_id: string | null;
@@ -111,7 +114,11 @@ export const providerCreditMinor = Prisma.sql`(SELECT COALESCE(SUM(c.amount_mino
     AND c.currency = pr.currency AND c.channel_id IS NOT DISTINCT FROM pr.channel_id)`;
 
 export async function readLedgerRows(db: LedgerReader, filter: LedgerFilter): Promise<LedgerRow[]> {
+  if (filter.videoRunIds?.length === 0) return [];
   const where = ledgerConditions(filter);
+  const batch = filter.videoRunIds
+    ? Prisma.sql`AND step.run_id IN (${Prisma.join(filter.videoRunIds.map((id) => Prisma.sql`${id}::uuid`))})`
+    : Prisma.empty;
   const rows = await db.$queryRaw<RawLedgerRow[]>(Prisma.sql`
     WITH ledger AS (
       SELECT pr.id::text AS id,
@@ -128,6 +135,7 @@ export async function readLedgerRows(db: LedgerReader, filter: LedgerFilter): Pr
              pr.currency,
              pr.created_at,
              step.key AS step_key,
+             step.run_id::text AS video_run_id,
              scene.kind AS scene_kind,
              scene.job_id AS scene_media_job_id,
              COALESCE(scene.script_id, script_step.result_ref) AS script_id,
@@ -165,6 +173,7 @@ export async function readLedgerRows(db: LedgerReader, filter: LedgerFilter): Pr
         LIMIT 1
       ) script_step ON TRUE
       WHERE pr.workspace_id = ${filter.workspaceId}::uuid
+        ${batch}
         ${filter.providerRequestId ? Prisma.sql`AND pr.id = ${filter.providerRequestId}::uuid` : Prisma.empty}
         ${
           filter.providerRequestId
@@ -179,7 +188,11 @@ export async function readLedgerRows(db: LedgerReader, filter: LedgerFilter): Pr
     )
     SELECT * FROM ledger ${where}
     ORDER BY ledger.created_at ASC, ledger.id ASC`);
-  return rows.map((row) => ({
+  return rows.map(toLedgerRow);
+}
+
+function toLedgerRow(row: RawLedgerRow): LedgerRow {
+  return {
     id: row.id,
     channelId: row.channel_id,
     correlationId: row.correlation_id,
@@ -194,11 +207,12 @@ export async function readLedgerRows(db: LedgerReader, filter: LedgerFilter): Pr
     currency: row.currency === null ? null : row.currency.trim().toUpperCase(),
     createdAt: row.created_at instanceof Date ? row.created_at : new Date(row.created_at),
     stepKey: row.step_key,
+    videoRunId: row.video_run_id,
     sceneKind: row.scene_kind,
     sceneMediaJobId: row.scene_media_job_id,
     scriptId: row.script_id,
     workflowRunId: row.workflow_run_id,
-  }));
+  };
 }
 
 const KEYWORDS: ReadonlyArray<readonly [UsageCategoryValue, readonly string[]]> = [

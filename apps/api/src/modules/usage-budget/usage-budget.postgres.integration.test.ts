@@ -189,6 +189,53 @@ suite("M18 usage, budget and billing on PostgreSQL", () => {
     ).rejects.toMatchObject({ code: "BUDGET_CURRENCY_MISMATCH" });
   });
 
+  it("waits for an in-flight first budget before admitting a call", async () => {
+    if (!db || !secondDb) return;
+    const t = await tenant();
+    const created = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const inspecting = Promise.withResolvers<void>();
+    const writer = secondDb.$extends({
+      query: {
+        usageBudget: {
+          async create({ args, query }) {
+            const result = await query(args);
+            created.resolve();
+            await release.promise;
+            return result;
+          },
+        },
+      },
+    });
+    const reader = db.$extends({
+      query: {
+        async $queryRaw({ args, query }): Promise<unknown> {
+          if (String(args.sql).includes("FOR NO KEY UPDATE")) inspecting.resolve();
+          return query(args);
+        },
+      },
+    });
+    const first = service(writer as unknown as typeof db).upsertBudget(t.owner, {
+      currency: "USD",
+      dailyLimitMinor: 10,
+      reason: "first cap",
+    });
+    await Promise.race([created.promise, first]);
+    const admission = service(reader as unknown as typeof db).reserve(t.workspaceId, {
+      idempotencyKey: "first-cap",
+      category: "LLM",
+      currency: "USD",
+      amountMinor: 11,
+    });
+    try {
+      await Promise.race([inspecting.promise, admission.catch(() => undefined)]);
+    } finally {
+      release.resolve();
+    }
+    await first;
+    await expect(admission).rejects.toBeInstanceOf(BudgetExhaustedError);
+  });
+
   it("lets exactly one of two concurrent reservations at the limit win", async () => {
     if (!db || !secondDb) return;
     const t = await tenant();
@@ -378,7 +425,13 @@ suite("M18 usage, budget and billing on PostgreSQL", () => {
       dailyLimitMinor: 1000,
       reason: "fixture",
     });
-    const body = { idempotencyKey: "same-key", category: "LLM", currency: "USD", amountMinor: 700 };
+    const body = {
+      idempotencyKey: "same-key",
+      category: "LLM",
+      currency: "USD",
+      amountMinor: 700,
+      correlationId: randomUUID(),
+    };
     const [a, b] = await Promise.all([
       service(db).reserve(t.workspaceId, body),
       service(secondDb).reserve(t.workspaceId, body),
@@ -391,6 +444,25 @@ suite("M18 usage, budget and billing on PostgreSQL", () => {
     await expect(
       service().reserve(t.workspaceId, { ...body, amountMinor: 1 }),
     ).rejects.toBeInstanceOf(ConflictException);
+    await expect(
+      service().reserve(t.workspaceId, { ...body, correlationId: randomUUID() }),
+    ).rejects.toMatchObject({ response: { code: "IDEMPOTENCY_KEY_REUSED" } });
+  });
+
+  it("replays a reservation using the book snapshot of the caller's transaction", async () => {
+    if (!db) return;
+    const t = await tenant();
+    await service().upsertBudget(t.owner, {
+      currency: "USD",
+      dailyLimitMinor: 500,
+      reason: "fixture",
+    });
+    const body = { idempotencyKey: "tx-replay", category: "LLM", currency: "USD", amountMinor: 42 };
+    await db.$transaction(async (tx) => {
+      const created = await service().reserve(t.workspaceId, body, tx);
+      const replay = await service().reserve(t.workspaceId, body, tx);
+      expect(replay).toEqual({ ...created, replayed: true });
+    });
   });
 
   it("hard-stops with BUDGET_EXHAUSTED from ledger spend and honors OWNER adjustments", async () => {

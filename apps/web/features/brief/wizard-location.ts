@@ -1,17 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  OnboardingInputSchema,
-  type OnboardingInput,
-  type BriefInput,
-} from "../../../../packages/contracts/src/channel-brief";
+import type { BriefInput } from "../../../../packages/contracts/src/channel-brief";
+import { parseWizardDraft, type WizardInput } from "./wizard-input";
 import { BudgetPolicySchema } from "../../../../packages/contracts/src/foundations";
 
 const steps = ["audience", "voice", "confirm"];
 type Budget = BriefInput["budgetPolicy"];
 export function useWizardLocation(
   scope: string | undefined,
-  input: OnboardingInput,
-  setInput: (value: OnboardingInput) => void,
+  input: WizardInput,
+  setInput: (value: WizardInput) => void,
   budget: Budget,
   setBudget: (value: Budget) => void,
 ): { step: number; setStep: (step: number) => void } {
@@ -23,13 +20,13 @@ export function useWizardLocation(
       if (!history.state?.briefWizardId)
         history.replaceState({ ...history.state, briefWizardId: crypto.randomUUID() }, "");
       const state = history.state?.briefWizard;
-      const saved = OnboardingInputSchema.safeParse(state?.input);
+      const saved = parseWizardDraft(state?.input);
       const policy = BudgetPolicySchema.safeParse(state?.budget);
       const requested = steps.indexOf(new URL(location.href).searchParams.get("step") ?? "");
       const matches = state?.scope === (scope ?? "new");
-      if (matches && saved.success) setInput(saved.data);
+      if (matches && saved) setInput(saved);
       if (matches && policy.success) setBudget(policy.data);
-      const current = matches && saved.success ? Math.max(0, requested) : 0;
+      const current = matches && saved ? Math.max(0, requested) : 0;
       restored.current = false;
       update(current);
       if (current !== requested) {
@@ -46,7 +43,7 @@ export function useWizardLocation(
     };
   }, [scope]);
   useEffect(() => {
-    document.title = `${["Audience", "Voice and cadence", "Confirm"][step]} · Channel setup · ReelForge`;
+    document.title = `${["Audience", "Voice and cadence", "Confirm"][step]} · Channel setup · ReelFurnace`;
   }, [step]);
   useEffect(() => {
     if (!restored.current) {

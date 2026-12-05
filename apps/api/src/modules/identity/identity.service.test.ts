@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BadRequestException, UnauthorizedException } from "@nestjs/common";
+import { Prisma } from "@reelforge/database";
 import type { Principal } from "./identity.types.js";
 import * as authCrypto from "./auth.crypto.js";
 import { IdentityService } from "./identity.service.js";
@@ -64,6 +65,22 @@ function createDb(overrides: Record<string, unknown> = {}): TestDatabase {
 }
 
 describe("IdentityService C5 account", () => {
+  it("does not present an unrelated Prisma uniqueness error as a signup conflict", async () => {
+    const error = new Prisma.PrismaClientKnownRequestError("Session collision", {
+      code: "P2002",
+      clientVersion: "test",
+      meta: {
+        driverAdapterError: { cause: { constraint: { index: "sessions_token_hash_key" } } },
+      },
+    });
+    const create = vi.fn().mockRejectedValue(error);
+    const db = createDb({ tx: { user: { create } } });
+    await expect(
+      new IdentityService(db as never).register("new@example.invalid", "test-password"),
+    ).rejects.toBe(error);
+    expect(db._tx.authEvent.create).not.toHaveBeenCalled();
+  });
+
   it("me returns profile without secrets", async () => {
     const db = createDb();
     const service = new IdentityService(db as never);

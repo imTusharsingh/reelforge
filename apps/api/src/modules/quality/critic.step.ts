@@ -1,4 +1,4 @@
-import { completedRedos, shotReshoots } from "../runs/shot-reshoots.js";
+import { completedRedos, isLegacyEmptyReedit, shotReshoots } from "../runs/shot-reshoots.js";
 import { assemblyStageOutput } from "../composition/assembly-receipts.js";
 import { ConflictException } from "@nestjs/common";
 import type { ModuleRef } from "@nestjs/core";
@@ -11,6 +11,7 @@ import { RunsService } from "../runs/runs.service.js";
 import { json, type Context, type Json, type Run, type Step } from "../runs/runs.types.js";
 import { envelopeRoom } from "../usage-budget/run-envelope.js";
 import { criticReservationCents } from "./critic-text-port.js";
+import { assemblyInputsChanged } from "./critic-assembly-inputs.js";
 import type { RunCritic } from "./run-critic.js";
 
 export class CriticStep implements StepHandler {
@@ -93,9 +94,9 @@ export class CriticStep implements StepHandler {
     db: ReturnType<RunsService["store"]["scoped"]>,
     attempts: Step[],
     requests: Awaited<ReturnType<typeof shotReshoots>>,
-    redo: { shots: string[]; reedit: boolean },
+    redo: { shots: string[] },
   ): Promise<void> {
-    if (!redo.shots.length && !redo.reedit) return;
+    if (!redo.shots.length) return;
     const budget = await db.budgetEnvelope.findFirstOrThrow({ where: { runId: run.id } });
     const control = this.modules.get(RunsControl, { strict: false });
     for (const shot of redo.shots) {
@@ -113,14 +114,6 @@ export class CriticStep implements StepHandler {
       await control.reshoot(context, run.id, ordinal, previous.id);
       throw new ConflictException("Critic deferred while V3 processes the reshoot");
     }
-    if (
-      redo.reedit &&
-      !attempts.some((item) => item.key === "REEDIT") &&
-      envelopeRoom(budget, criticReservationCents())
-    ) {
-      await control.reedit(context, run.id);
-      throw new ConflictException("Critic deferred while V3 processes the re-edit");
-    }
   }
 
   private async refreshAssembly(
@@ -134,12 +127,12 @@ export class CriticStep implements StepHandler {
     const cached = await db.videoRunStep.findFirst({
       where: { runId: run.id, key: "local:assembly" },
     });
-    const latestChange = Math.max(
-      ...completed.map((item) =>
-        (item.key === "REEDIT" ? item.createdAt : (item.finishedAt ?? item.createdAt)).getTime(),
-      ),
-    );
-    if (cached && cached.createdAt.getTime() < latestChange) {
+    const changed = completed.filter((step) => !isLegacyEmptyReedit(step));
+    if (
+      cached &&
+      changed.length &&
+      (await assemblyInputsChanged(this.modules, db, context, run, cached, changed))
+    ) {
       const archived = await runs.store.mutate(
         context,
         run.id,

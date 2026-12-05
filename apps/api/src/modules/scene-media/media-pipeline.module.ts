@@ -1,3 +1,4 @@
+import { EarlyNarration } from "../composition/early-narration.js";
 import { ConfigService } from "../config/config.service.js";
 import { PromptService } from "../config/prompt.service.js";
 import { PlanningPromptService } from "../config/planning-prompt.service.js";
@@ -13,9 +14,10 @@ import { RunPlanning } from "../orchestration/video-run.planning.js";
 import { RunOutputs } from "../orchestration/video-run.outputs.js";
 import { json } from "../runs/runs.types.js";
 import type { StepHandler } from "../orchestration/video-run.handlers.js";
+import { probeHeldDirector, recoverDirectorBackground } from "./director-background.js";
 import { MediaAccess } from "./media-access.js";
 import { MediaAccounts } from "./media-accounts.js";
-import { recoverTextEvidence } from "../usage-budget/text-attempt-delivery.js";
+import { recoverTextEvidence } from "../usage-budget/text-attempt-recovery.js";
 import { MediaJobs } from "./media-jobs.js";
 import { MediaPorts } from "./media-ports.js";
 import { MediaFrames } from "./media-frames.js";
@@ -36,6 +38,7 @@ export class MediaBindings {
     private readonly jobs: MediaJobs,
     private readonly planning: MediaPlanning,
     private readonly assembly: MediaAssembly,
+    private readonly narration: EarlyNarration,
   ) {}
   public onModuleInit(): void {
     const module = this.access.modules;
@@ -43,16 +46,26 @@ export class MediaBindings {
     generation.resolvePorts = (...args): ReturnType<NonNullable<RunGeneration["resolvePorts"]>> =>
       this.resolveVideoPorts(...args);
     generation.recoverKeyframe = async (context, step): Promise<number | null> =>
-      this.jobs.recoverKeyframe(context, step, (await this.ports.get(context)).image);
+      this.jobs.recoverKeyframe(
+        context,
+        step,
+        (await this.ports.forAdmittedStep(context, step)).image,
+      );
+    this.access.runs.probeHeldDirector = (context, runId, stepId): Promise<void> =>
+      probeHeldDirector(this.access, this.ports, context, runId, stepId);
     const planning = module.get(RunPlanning, { strict: false });
     planning.collectAdmittedReference = async (context, step): Promise<number | null> =>
       this.jobs.collectReference(
         context,
         step,
-        (await this.ports.get(context, "collection")).image,
+        (await this.ports.forAdmittedStep(context, step)).image,
       );
-    planning.recoverTextJournal = (context): Promise<void> =>
-      recoverTextEvidence(this.access, context);
+    planning.recoverTextJournal = async (context, archived): Promise<void> => {
+      await recoverTextEvidence(this.access, context, archived);
+      if (!archived) await recoverDirectorBackground(this.access, this.ports, context);
+    };
+    planning.admitNarration = (context, run, brief): Promise<void> =>
+      this.narration.check(context, run, brief);
     planning.collectAdmittedAudio = (context, run): Promise<number | null> =>
       this.assembly.collectAdmittedAudio(context, run);
     planning.handlers = {
@@ -90,7 +103,7 @@ export class MediaBindings {
       : await this.frames.prepare(context, run, shot);
     if (!options) return null;
     const [ports, videoState] = await Promise.all([
-      this.ports.get(context, admitted ? "collection" : shot),
+      this.ports.get(context, run, admitted ? "collection" : shot),
       admitted ? undefined : this.ports.videoState(context.workspaceId),
     ]);
     const routed = (
@@ -133,6 +146,7 @@ export class MediaBindings {
     MediaFrames,
     MediaPlanning,
     MediaAssembly,
+    EarlyNarration,
     MediaRenderer,
     LocalWordAligner,
     SpawnProcessRunner,

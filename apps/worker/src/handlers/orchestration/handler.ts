@@ -15,7 +15,8 @@ export class OrchestrationWorkerHandler {
   ) {}
 
   public async tick(): Promise<void> {
-    await this.runtime.videoRuns?.recover();
+    if (this.runtime.recoverSettlements) await this.runtime.recoverSettlements();
+    else await this.runtime.videoRuns?.recover();
   }
 
   public async start(): Promise<void> {
@@ -37,7 +38,10 @@ export class OrchestrationWorkerHandler {
       }
       if (this.running)
         await new Promise<void>((resolve) => {
-          this.timer = setTimeout(resolve, this.options.tickIntervalMs ?? 15_000);
+          this.timer = setTimeout(
+            resolve,
+            this.options.tickIntervalMs ?? (this.runtime.recoverSettlements ? 300_000 : 15_000),
+          );
           this.wake = resolve;
         });
       this.timer = undefined;

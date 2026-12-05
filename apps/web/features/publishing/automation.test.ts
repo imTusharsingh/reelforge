@@ -13,8 +13,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: (): URLSearchParams => new URLSearchParams(window.location.search),
 }));
 vi.mock("../../components/studio-link", () => ({
-  StudioLink: ({ href, children }: { href: string; children: ReactNode }): ReactNode =>
-    createElement("a", { href }, children),
+  StudioLink: (props: object): ReactNode => createElement("a", props),
 }));
 const uuid = "11111111-1111-4111-8111-111111111111";
 const slot = {
@@ -83,6 +82,19 @@ const reloadDetails = "Reload publishing details";
 const getTitle = (): string | undefined => host.querySelector("input")?.value;
 
 describe("V9 automatic calendar and prefilled composer with fake HTTP", () => {
+  it("groups the two empty-schedule actions as separate button-style links", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json([])),
+    );
+    await renderInWorkspace(createElement(AutomationCalendar));
+    const links = Array.from(host.querySelectorAll(".rf-empty .rf-action-row a"));
+    expect(links.map((link) => [link.getAttribute("href"), link.textContent])).toEqual([
+      ["/publishing/accounts", "Check YouTube connection"],
+      ["/approvals", "Open review queue"],
+    ]);
+    expect(links.every((link) => link.classList.contains("rf-button"))).toBe(true);
+  });
   it("shows the channel-zone slot and packaged title", async () => {
     vi.stubGlobal(
       "fetch",
@@ -248,7 +260,63 @@ it("retries only the read if the details refresh fails after reconciliation", as
   expect(button(reconcile)).toBeUndefined();
   expect(host.textContent).toContain("Publishing details unavailable");
   await act(async () => button(reloadDetails)!.click());
-  expect(host.textContent).toContain("WAITING");
+  expect(host.textContent).toContain("Waiting");
   expect(button(reconcile)).toBeUndefined();
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+});
+
+it("labels a queued native slot as simulation only before it completes", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        ...slot,
+        status: "QUEUED",
+        scheduledPostId: null,
+        lastError: null,
+        package: {
+          source: "video_run",
+          videoChecksumSha256: "f".repeat(64),
+          title: "Native Short",
+          description: "Original story",
+          tags: ["science"],
+          coverFrameTimestampMs: 1000,
+          containsSyntheticMedia: true,
+        },
+      }),
+    ),
+  );
+  await navigateTo(uuid);
+  expect(getTitle()).toBe("Native Short");
+  expect(host.textContent).toContain("Dry-run slot. This Short will not be uploaded or published.");
+  expect(host.textContent).not.toContain("Private until");
+});
+
+it("calls completed native slots dry runs rather than scheduled YouTube uploads", async () => {
+  const simulation = {
+    ...slot,
+    status: "DRY_RUN",
+    scheduledPostId: null,
+    lastError: null,
+    package: {
+      source: "video_run",
+      videoChecksumSha256: "a".repeat(64),
+      title: "Offline simulation",
+      description: "This does not upload",
+      tags: [],
+      coverFrameTimestampMs: 0,
+      containsSyntheticMedia: true,
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url) => Response.json(String(url).endsWith(uuid) ? simulation : [simulation])),
+  );
+  await renderInWorkspace(createElement(AutomationCalendar));
+  expect(host.textContent).toContain("Studio Short · No upload");
+  expect(host.textContent).toContain("Dry run complete");
+  await navigateTo(uuid);
+  expect(host.textContent).toContain("Dry run complete");
+  expect(host.textContent).toContain("Nothing was uploaded or published.");
+  expect(host.textContent).not.toContain("Private until the scheduled slot.");
 });

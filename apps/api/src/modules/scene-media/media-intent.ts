@@ -1,5 +1,13 @@
+import { canRollback, readAdmission } from "../usage-budget/run-admission-state.js";
 import type { Prisma } from "@reelforge/database";
-import { json, type Run, type Scoped, type Step, type Transaction } from "../runs/runs.types.js";
+import {
+  json,
+  type Context,
+  type Run,
+  type Scoped,
+  type Step,
+  type Transaction,
+} from "../runs/runs.types.js";
 import { appendTextEvidence } from "../usage-budget/text-attempt-store.js";
 import { prepareTextData } from "../usage-budget/text-attempt-runtime.js";
 
@@ -57,4 +65,13 @@ export async function prepareMediaIntent(
       where: { id: budget.id, revision: budget.revision },
       data: { reservedMinor: budget.reservedMinor + cost, revision: budget.revision + 1 },
     });
+}
+
+export async function canRetryMediaIntent(
+  tx: Transaction,
+  context: Context,
+  previous: Step,
+): Promise<boolean> {
+  const admission = await readAdmission(tx, context, previous);
+  return canRollback(admission) || admission.evidence === "released-nondispatch";
 }

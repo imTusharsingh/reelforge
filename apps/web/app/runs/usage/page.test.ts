@@ -21,7 +21,8 @@ it("explains incompatible currency without formatting it as a dollar cap", async
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string): Promise<Response> => {
-      if (!url.includes("/usage/budgets?")) return Response.json([]);
+      if (!url.includes("/usage/budgets?"))
+        return Response.json({ page: 1, pageSize: 8, total: 0, runs: [] });
       const euro = {
         channelId: euroChannelId,
         name: "Euro channel",
@@ -41,12 +42,23 @@ it("explains incompatible currency without formatting it as a dollar cap", async
   const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(UsagePage)));
-    const rows = [...host.querySelectorAll("p")].map((node) => node.textContent);
-    expect(rows.filter((row) => row?.includes("Euro channel"))).toEqual([
-      "Euro channel · Paid runs require USD budgets. Incompatible currency: EUR",
+    const rows = [...host.querySelectorAll(".rf-panel")];
+    const euro = rows.filter((panel) => panel.querySelector("h3")?.textContent === "Euro channel");
+    const dollar = rows.find(
+      (panel) => panel.querySelector("h3")?.textContent === "Dollar channel",
+    );
+    expect(euro).toHaveLength(1);
+    expect(euro[0]?.querySelector("p")?.textContent).toBe(
+      "Paid runs require USD budgets. This channel uses EUR.",
+    );
+    expect(euro[0]?.querySelector("dl")).toBeNull();
+    expect([...dollar!.querySelectorAll("dt,dd")].map((node) => node.textContent)).toEqual([
+      "Daily cap",
+      "$0.75",
+      "Monthly cap",
+      "$2.00",
     ]);
-    expect(rows).toContain("Dollar channel · Effective daily cap $0.75 · Monthly cap $2.00");
-    expect(host.textContent).not.toContain("Channel caps could not be loaded");
+    expect(host.textContent).not.toContain("Channel limits unavailable");
   } finally {
     await act(async () => root.unmount());
     host.remove();

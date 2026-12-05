@@ -1,0 +1,37 @@
+{
+  "Rules": [
+    {
+      "ID": "draft",
+      "Status": "Enabled",
+      "Filter": {
+        "Tag": {
+          "Key": "rf-retention",
+          "Value": "draft"
+        }
+      },
+      "Expiration": {
+        "Days": 14
+      },
+      "NoncurrentVersionExpiration": {
+        "NoncurrentDays": 1
+      }
+    },
+    {
+      "ID": "applied-director-copy",
+      "Status": "Enabled",
+      "Filter": { "Tag": { "Key": "rf-retention", "Value": "director-applied" } },
+      "Expiration": { "Days": 1 },
+      "NoncurrentVersionExpiration": { "NoncurrentDays": 1 }
+    },
+    {
+      "ID": "expired-delete-markers",
+      "Status": "Enabled",
+      "Filter": {
+        "Prefix": ""
+      },
+      "Expiration": {
+        "ExpiredObjectDeleteMarker": true
+      }
+    }
+  ]
+}

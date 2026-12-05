@@ -10,6 +10,7 @@ import {
   type PlanningRequest,
   type PlanningManifest,
   type PlanningScript,
+  type ShotSpec,
 } from "@reelforge/contracts";
 import type { Scoped } from "../runs/runs.types.js";
 import type { Database, WorkspaceContext } from "../identity/identity.types.js";
@@ -19,7 +20,11 @@ import {
   type Scriptwriter,
   type Director,
 } from "./planning-agents.js";
-import { ArtDirectorService, type ArtDirector } from "../character/art-director.service.js";
+import {
+  ArtDirectorService,
+  type ArtDirector,
+  type ArtBudgetPhase,
+} from "../character/art-director.service.js";
 import { REFERENCE_LIBRARY, type ReferenceLibrary } from "../reference-library/planning.ports.js";
 import { pinPlanningShots } from "./planning-shots.js";
 
@@ -49,6 +54,7 @@ const resultSchema = z.object({
   }),
 });
 type Result = { script: PlanningScript; manifest: PlanningManifest };
+type ArtAdmission = (shots: readonly ShotSpec[], phase: ArtBudgetPhase) => Promise<void>;
 
 /** Callable by V3/V5 step handlers. This service never changes VideoRun state. */
 @Injectable()
@@ -63,6 +69,7 @@ export class PlanningService {
   public async plan(
     context: WorkspaceContext,
     value: PlanningRequest,
+    admitArt?: ArtAdmission,
   ): Promise<{ script: PlanningScript; manifest: PlanningManifest }> {
     const request = PlanningRequestSchema.parse(value);
     if (context.role === "VIEWER" || request.brief.workspaceId !== context.workspaceId)
@@ -88,7 +95,10 @@ export class PlanningService {
         const claim = randomUUID();
         const saved = await this.claim(context, request, claim, assertLocked);
         if (saved) return saved;
-        const result = await this.generate(context, request);
+        const result = await this.generate(context, request, async (shots, phase) => {
+          await assertLocked();
+          await admitArt?.(shots, phase);
+        });
         await this.db.$transaction(async (tx) => {
           await assertLocked();
           await this.persist(scopedTransaction(tx, context), request, claim, result);
@@ -133,7 +143,11 @@ export class PlanningService {
     });
   }
 
-  private async generate(context: WorkspaceContext, request: PlanningRequest): Promise<Result> {
+  private async generate(
+    context: WorkspaceContext,
+    request: PlanningRequest,
+    admitArt: ArtAdmission,
+  ): Promise<Result> {
     const voice = request.brief.narratorVoice;
     if (!voice) throw new Error("Channel narrator voice required");
     const written = await this.writer.write(context, request);
@@ -143,7 +157,9 @@ export class PlanningService {
       written.script,
       written.prompt.version,
     );
-    const designed = await this.art.design(context, request, directed.shots);
+    const designed = await this.art.design(context, request, directed.shots, (phase) =>
+      admitArt(directed.shots, phase),
+    );
     const shots = await pinPlanningShots(context, request, designed.shots, this.library);
     const manifest: PlanningManifest = {
       schemaVersion: "1.0",

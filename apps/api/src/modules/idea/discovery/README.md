@@ -5,7 +5,9 @@ It does not dispatch on boot. It consumes
 the latest V7 Channel Brief through the existing workspace guard and uses V2's
 `ProvidersRuntime` grounded `TextPort`; there is no alternate text adapter.
 
-Runtime configuration uses the V2 provider models/keys and budget services.
+The text model and credential come from the workspace settings through V2. Each
+scan captures one connector and keeps its exact model in the paid ledger, saved
+ideas, and approval snapshot even if Settings changes during the scan.
 `DISCOVERY_TEXT_ESTIMATE_USD` must be a positive operator-supplied per-call budget
 estimate. Billed cost remains unknown unless supplied by the provider; an estimate
 is never reported as actual cost. `YOUTUBE_DATA_API_KEY` optionally enables public

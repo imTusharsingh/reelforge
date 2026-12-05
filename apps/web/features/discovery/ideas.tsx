@@ -9,13 +9,19 @@ import { LearnedChanges } from "../insights/learned-changes";
 import type { Channel } from "../publishing/model";
 import { useResource } from "../../components/ui/use-resource";
 import { PageHeading } from "../../components/ui/page-heading";
+import { useActiveWorkspace } from "../../components/studio-workspace-context";
+import { useGenerationKeys } from "../../components/studio-resources";
+import { GenerationKeyNotice } from "../brief/generation-keys";
 
 export function Ideas(): JSX.Element {
+  const workspace = useActiveWorkspace();
+  const keys = useGenerationKeys(workspace.id);
   return (
     <section className="rf-stack">
       <PageHeading label="04 / Research" title="Ideas & discovery">
         Explore ranked topics and source material from your channel’s latest discovery scan.
       </PageHeading>
+      <GenerationKeyNotice keys={keys} owner={workspace.role === "OWNER"} discovery />
       <ChannelPicker>
         {(channel) => <ChannelIdeas key={channel.id} channel={channel} />}
       </ChannelPicker>

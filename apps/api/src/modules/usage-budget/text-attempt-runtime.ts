@@ -1,3 +1,4 @@
+import { requireFoldedArtCharges } from "./text-admission-lock.js";
 import { InvalidCompletedScript, isScriptRepair } from "../script/script-repair.js";
 import { redactString } from "@reelforge/observability";
 import { randomUUID } from "node:crypto";
@@ -37,6 +38,11 @@ export type PaidTextResult<T = unknown> = {
   providerJobId: string | null;
   usage: Record<string, unknown>;
 };
+export class DirectorSubmitted extends Error {
+  public constructor(public readonly googleId: string) {
+    super("Director accepted in background");
+  }
+}
 export type PaidTextInvocation<T> = (onBodySent: () => Promise<void>) => Promise<PaidTextResult<T>>;
 
 export async function dispatchPaidText<T>(
@@ -110,6 +116,7 @@ async function authorizeTextArm(
       });
       const decoded = preparedInput.safeParse(prepared?.data);
       const prior = await readTextAttempt(tx, current);
+      if (current.key === "media:text:art-director") await requireFoldedArtCharges(tx, run);
       await assertCriticRevision(db, tx, run, current);
       if (
         !decoded.success ||
@@ -234,7 +241,7 @@ async function observeInvocation<T>(
     throw new ConflictException("Text response dispatch key does not match its attempt");
   const observation = result
     ? completedObservation(step, result)
-    : failureObservation(step, failure);
+    : textFailureObservation(step, failure);
   const retired: TextObservation = {
     kind: "SENDER_RETIRED",
     data: { dispatchKey: step.idempotencyKey, ...(observation && { after: observation.kind }) },
@@ -259,7 +266,7 @@ async function observeInvocation<T>(
   throw failure ?? new ConflictException("Text submission outcome is unresolved");
 }
 
-function completedObservation<T>(step: Step, result: PaidTextResult<T>): TextObservation {
+export function completedObservation<T>(step: Step, result: PaidTextResult<T>): TextObservation {
   return {
     kind: "SUCCEEDED",
     data: json({
@@ -272,8 +279,10 @@ function completedObservation<T>(step: Step, result: PaidTextResult<T>): TextObs
   };
 }
 
-function failureObservation(step: Step, failure: unknown): TextObservation | null {
+export function textFailureObservation(step: Step, failure: unknown): TextObservation | null {
   const dispatchKey = step.idempotencyKey;
+  if (failure instanceof DirectorSubmitted && failure.googleId !== dispatchKey)
+    return { kind: "DIRECTOR_ACCEPTED", data: { dispatchKey, googleId: failure.googleId } };
   if (failure instanceof InvalidCompletedText && failure.dispatchKey === dispatchKey)
     return {
       kind: "SUCCEEDED",

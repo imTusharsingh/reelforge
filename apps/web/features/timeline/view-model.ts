@@ -45,16 +45,33 @@ export function pauseLabel(reason: string): string {
           "Final provider charges exceed the budget for delivering this Short.",
         ASSEMBLY_ARTIFACT_TOO_LARGE: "The video exceeds the 128 MiB delivery limit.",
         ASSEMBLY_SHOT_RECEIPT_MISSING: "A shot is missing its playable video receipt.",
+        ASSEMBLY_MANIFEST_INVALID:
+          "The saved assembly manifest is missing or invalid. The existing shots and their charges are preserved.",
         ASSEMBLY_INPUTS_MISSING: "The saved plan or narrator is missing.",
+        RENDER_WRITER_UPGRADE_REQUIRED:
+          "The cloud render image can’t read this run’s saved inputs. Deploy the handoff-v2 render writer, then resume. Saved clips and audio are kept.",
+        RENDER_RECONCILIATION_REQUIRED:
+          "ReelFurnace couldn’t confirm the original cloud render. Check the ECS task and its permissions. An owner can check for the original result without starting another render.",
+        RENDER_SHUTDOWN_CONFIRMED:
+          "The original cloud render is retired. An owner can start a replacement from the saved inputs. The replacement may incur another render charge.",
         LOCAL_RENDER_FAILED: "Local rendering failed. Check the input media and local tools.",
         LOCAL_RENDER_RETRIES_EXHAUSTED: "Local rendering stopped after two retries.",
         CAPTIONS_UNREADABLE: "The rendered captions aren’t readable. Try shorter narration.",
+        NARRATION_TOO_SHORT: "Narration ends too early for the planned shots.",
+        NARRATION_TOO_LONG: "The narration is too long for the planned shots.",
+        NARRATION_INPUT_CHANGED:
+          "Saved narration does not match the pinned Short. Start a new Short.",
         NARRATION_PACE_UNSUPPORTED: "The saved narrator pace isn’t supported.",
         NARRATION_LANGUAGE_UNSUPPORTED: "The saved narration language isn’t supported.",
         BUDGET_CAP: "Budget cap reached. Review spend before resuming.",
+        PROVIDER_INVALID: "A provider returned an invalid result. Check Run usage for any charges.",
+        PROVIDER_INVALID_OUTPUT:
+          "A provider returned a result ReelFurnace couldn’t use. Check Run usage for any charges.",
         PROVIDER_INVALID_AUDIO:
           "The provider returned unusable audio. Open the failed audio step for its media type and byte size.",
         PROVIDER_REFUSED: "Provider refused this content. Review the prompt.",
+        PUBLISHING_PACKAGE_INVALID:
+          "Publishing is blocked because the approved video or its saved package is missing or invalid.",
         HUMAN_REJECTED: "You rejected this Short. Publishing is blocked.",
         EMERGENCY_STOP: "Emergency stop is active.",
       } as Record<string, string>
@@ -68,6 +85,12 @@ export function canSettleTerminalText(run: RunSummary): boolean {
 export function runPauseLabel(detail: RunDetailView): string {
   const reason = detail.run.pauseReason;
   if (!reason || reason === "PUBLISH_DRY_RUN") return "";
+  if (recoverableAssemblyBudgetHold(detail))
+    return "Final provider charges exceed the budget. Saved work is kept. Reconcile the charges, then resume this run.";
+  if (reason === "BUDGET_CAP" && detail.run.state === "SCRIPTING")
+    return "Even the shortest supported cut exceeds this Short’s approved cap. Start a new Short with a shorter target or a higher cap.";
+  if (reason === "BUDGET_CAP" && detail.run.state === "SHOT_PLANNING")
+    return "The shot plan exceeds this Short’s approved maximum. No clips were started. Completed narration is saved.";
   if (reason.startsWith("RECONCILE_REQUIRED: provider submission outcome unknown")) {
     const step = detail.steps.find((step) => reason.includes(step.id));
     const estimate =
@@ -105,6 +128,39 @@ export function latestCritic(detail: RunDetailView): ReturnType<typeof criticRep
 }
 export function dollars(minor: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(minor / 100);
+}
+
+export function recoverableAssemblyBudgetHold(
+  detail: Pick<RunDetailView, "run" | "steps">,
+): boolean {
+  return (
+    detail.run.state === "ASSEMBLING" &&
+    detail.run.pauseReason === "ASSEMBLY_BUDGET_OVERRUN" &&
+    detail.steps.some((step) => step.key === "ASSEMBLING" && step.state === "RUNNING")
+  );
+}
+
+export function recoverableRenderWriterHold(detail: Pick<RunDetailView, "run" | "steps">): boolean {
+  return (
+    detail.run.state === "ASSEMBLING" &&
+    detail.run.pauseReason === "RENDER_WRITER_UPGRADE_REQUIRED" &&
+    detail.steps.some((step) => step.key === "ASSEMBLING" && step.state === "RUNNING")
+  );
+}
+
+export function runStateLabel(run: RunSummary): string {
+  if (run.pauseReason === "PUBLISH_DRY_RUN") return "Dry run";
+  if (run.pauseReason === "ASSEMBLY_BUDGET_OVERRUN") return "Budget hold";
+  if (run.pauseReason === "RENDER_RECONCILIATION_REQUIRED") return "Awaiting reconciliation";
+  if (run.pauseReason === "RENDER_SHUTDOWN_CONFIRMED") return "Render paused";
+  if (run.pauseReason === "PUBLISHING_PACKAGE_INVALID") return "Publishing blocked";
+  return run.state === "SCHEDULED" && run.publishingSlotReserved === false
+    ? "Approved · awaiting slot"
+    : stateLabel(run.state);
+}
+
+export function stepRunStopped(state: RunSummary["state"]): boolean {
+  return state === "FAILED" || state === "CANCELED";
 }
 
 export function stateLabel(state: string): string {

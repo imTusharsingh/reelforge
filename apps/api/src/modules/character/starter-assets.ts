@@ -2,7 +2,7 @@ import type { AssetMediaType } from "../asset/asset.types.js";
 
 /**
  * Project-authored starter artwork. These are deterministic placeholder PNGs
- * created for ReelForge and released under CC0-1.0. They are embedded in code
+ * created for ReelFurnace and released under CC0-1.0. They are embedded in code
  * rather than downloaded at runtime, so creating a starter character performs a
  * real local storage write of known bytes and never calls an external provider.
  */
@@ -17,7 +17,7 @@ export type StarterAssetDefinition = Readonly<{
 }>;
 
 const RIGHTS = {
-  rightsHolder: "ReelForge project authors",
+  rightsHolder: "ReelFurnace project authors (formerly ReelForge)",
   licenseType: "CC0-1.0",
   licenseTerms: "Dedicated to the public domain under CC0 1.0 Universal.",
 } as const;

@@ -86,6 +86,14 @@ describe("mobile approval UI on fake transport", () => {
         }),
       ),
     );
+    const headings = Array.from(host.querySelectorAll("h2"), (heading) => heading.textContent);
+    expect(headings).toEqual(["Ready for your decision", "Publishing details"]);
+    expect(host.querySelector(".rf-review video")).not.toBeNull();
+    expect(host.querySelector(".rf-review button")?.textContent).toBe("Approve Short");
+    expect(
+      Array.from(host.querySelectorAll("summary"), (summary) => summary.textContent),
+    ).toContain("Critic checks");
+    expect(host.querySelectorAll("details[open]")).toHaveLength(0);
     expect(host.textContent).toContain(packaging.title);
     expect(host.textContent).toContain(packaging.description);
     expect(host.textContent).toContain(packaging.tags[0]);
@@ -94,7 +102,32 @@ describe("mobile approval UI on fake transport", () => {
       "/api/v1/runs/cover",
     );
   });
-  it("blocks missing gate approval, permits rejection, and hides viewer actions", async () => {
+  it("keeps Review help collapsed until opened and available to reopen", async () => {
+    await act(async () =>
+      root.render(
+        createElement(ApprovalPanel, {
+          detail: detail(),
+          workspaceId,
+          editable: false,
+          refresh: vi.fn(),
+        }),
+      ),
+    );
+    const help = host.querySelector<HTMLDetailsElement>(".rf-review-policy")!;
+    const toggle = help.querySelector("summary")!;
+    expect(toggle.textContent).toBe("How reviewing works");
+    expect(help.open).toBe(false);
+    await act(async () => toggle.click());
+    expect(help.open).toBe(true);
+    expect(help.textContent).toContain("Viewers can watch and read the checks");
+    expect(help.textContent).toContain("policy, rights, technical, budget, and permission");
+    expect(help.textContent).toContain("does not publish the Short immediately");
+    await act(async () => toggle.click());
+    expect(help.open).toBe(false);
+    await act(async () => toggle.click());
+    expect(help.open).toBe(true);
+  });
+  it("blocks missing gate approval and explains disabled viewer actions", async () => {
     const data = detail();
     data.steps = [];
     await act(async () =>
@@ -108,7 +141,12 @@ describe("mobile approval UI on fake transport", () => {
       ),
     );
     expect(host.querySelector("button")?.disabled).toBe(true);
-    expect(host.textContent).toContain("unavailable");
+    expect(host.textContent).toContain(
+      "Approval is blocked because the required critic checks are unavailable.",
+    );
+    expect(
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Reject Short")?.disabled,
+    ).toBe(false);
     await act(async () =>
       root.render(
         createElement(ApprovalPanel, {
@@ -119,8 +157,57 @@ describe("mobile approval UI on fake transport", () => {
         }),
       ),
     );
-    expect(host.querySelector("button")).toBeNull();
+    const actions = [...host.querySelectorAll(".rf-review .rf-actions button")];
+    expect(actions.map((button) => button.textContent)).toEqual(["Approve Short", "Reject Short"]);
+    expect(actions.every((button) => button instanceof HTMLButtonElement && button.disabled)).toBe(
+      true,
+    );
+    expect(host.textContent).toContain(
+      "A workspace editor or owner must approve or reject this Short.",
+    );
   });
+  it.each([
+    {
+      pause: "BUDGET_CAP",
+      rights: true,
+      score: true,
+      disabled: true,
+      message: "until the run’s pause is resolved",
+    },
+    { pause: null, rights: false, score: true, disabled: true, message: "required checks: rights" },
+    {
+      pause: null,
+      rights: true,
+      score: false,
+      disabled: false,
+      message: "Ready for your decision",
+    },
+  ])(
+    "explains decision eligibility with pause=$pause, rights=$rights, and score=$score",
+    async ({ pause, rights, score, disabled, message }) => {
+      const data = detail();
+      data.run.pauseReason = pause;
+      data.steps[0]!.output = {
+        result: {
+          recommendation: "REJECT",
+          summary: "Review required",
+          gates: { policy: true, rights, technical: true, budget: true, permission: true, score },
+        },
+      };
+      await act(async () =>
+        root.render(
+          createElement(ApprovalPanel, {
+            detail: data,
+            workspaceId,
+            editable: true,
+            refresh: vi.fn(),
+          }),
+        ),
+      );
+      expect(host.querySelector("button")?.disabled).toBe(disabled);
+      expect(host.textContent).toContain(message);
+    },
+  );
   it("updates a mounted timeline on named SSE without a page refresh", async () => {
     const fetcher = vi.fn().mockImplementation(async () => Response.json(detail()));
     vi.stubGlobal("fetch", fetcher);

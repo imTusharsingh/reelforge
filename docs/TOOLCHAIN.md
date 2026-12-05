@@ -1,4 +1,4 @@
-# ReelForge build tooling
+# ReelFurnace build tooling
 
 Use the repository's pinned Node and pnpm versions. Existing entry points remain
 `pnpm build`, `pnpm lint`, `pnpm format`, `pnpm format:check`, `pnpm typecheck`,
@@ -20,7 +20,7 @@ and `pnpm test`.
   are runtime tools and are unchanged.
 - Keep Vitest and Playwright. The pinned Vitest/Vite stack already uses Oxc and
   Rolldown for transformation and bundling. An indirect esbuild dependency in
-  Vite's lockfile is not a ReelForge build or script.
+  Vite's lockfile is not a ReelFurnace build or script.
 - Biome 2.6.9 preserved the spacing fixture too. Its default parser rejects the
   Nest parameter decorators; opt-in works. Oxfmt was closer to the previous format
   on this codebase, and Oxlint carries the existing lint rules without maintaining

@@ -75,7 +75,7 @@ export function sanitizeContentFilename(
 
 export function contentDisposition(disposition: "inline" | "attachment", filename: string): string {
   const asciiFallback = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  const encoded = encodeURIComponent(filename).replace(
+  const encoded = encodeURIComponent(filename.toWellFormed()).replace(
     /['()*]/g,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
@@ -174,8 +174,15 @@ export async function readMediaBody(
     `"sha256-${input.checksumSha256}"`,
     options.ifRangeHeader,
   );
-  if (!input.storage.openObject) return { body: await readVerifiedStorageObject(input) };
-  const reader = await input.storage.openObject(input).catch((error: unknown) => {
+  const { signal } = options;
+  signal?.throwIfAborted();
+  if (!input.storage.openObject) {
+    const body = await readVerifiedStorageObject(input);
+    signal?.throwIfAborted();
+    return { body };
+  }
+  const reader = await input.storage.openObject(input, signal).catch((error: unknown) => {
+    signal?.throwIfAborted();
     if (error instanceof StorageObjectNotFoundError)
       throw new NotFoundException(`${input.label} content is not available`);
     throw new ServiceUnavailableException("Media storage could not be opened", { cause: error });
@@ -183,9 +190,10 @@ export async function readMediaBody(
   const invalid = (): ConflictException =>
     new ConflictException(`${input.label} content failed integrity validation`);
   try {
+    signal?.throwIfAborted();
     if (reader.byteSize !== input.byteSize) throw invalid();
     if (options.head || range.kind === "unsatisfiable") return { body: Buffer.alloc(0) };
-    return await readVerifiedChunks(input, reader, range, hashes, invalid);
+    return await readVerifiedChunks(input, reader, range, hashes, invalid, signal);
   } finally {
     await reader.close();
   }
@@ -197,6 +205,7 @@ async function readVerifiedChunks(
   range: Exclude<RangeResult, { kind: "unsatisfiable" }>,
   hashes: unknown,
   invalid: () => ConflictException,
+  signal?: AbortSignal,
 ): Promise<ReadMediaResult> {
   const start = range.kind === "partial" ? range.start : 0;
   const end = range.kind === "partial" ? range.end : input.byteSize - 1;
@@ -218,6 +227,7 @@ async function readVerifiedChunks(
     const offset = index * chunkBytes;
     const length = Math.min(chunkBytes, input.byteSize - offset);
     const bytes = await reader.read(offset, length);
+    signal?.throwIfAborted();
     if (bytes.byteLength !== length) throw invalid();
     const digest = sha256Hex(bytes);
     if (legacy) legacyHashes.push(digest);
@@ -268,6 +278,7 @@ export async function readVerifiedStorageObject(input: {
 }
 
 export type MediaResponseOptions = Readonly<{
+  allowStorageRedirect?: boolean | undefined;
   download?: boolean | undefined;
   head?: boolean | undefined;
   rangeHeader?: string | undefined;
@@ -334,21 +345,4 @@ export function sendMediaContent(
   response.status(200);
   response.setHeader("Content-Length", String(content.byteSize));
   response.end(content.body);
-}
-
-let activeDeliveries = 0;
-export function claimMediaDelivery(response: Response): () => void {
-  if (activeDeliveries >= 4)
-    throw new ServiceUnavailableException("Media delivery is busy. Retry shortly.");
-  activeDeliveries++;
-  let released = false;
-  const release = (): void => {
-    if (released) return;
-    released = true;
-    activeDeliveries--;
-    response.off("finish", release);
-    response.off("close", release);
-  };
-  response.once("finish", release);
-  return release;
 }

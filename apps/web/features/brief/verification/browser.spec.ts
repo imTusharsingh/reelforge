@@ -7,7 +7,21 @@ async function accessible(page: Page): Promise<void> {
 }
 async function register(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByRole("button", { name: "Create an account", exact: true }).click();
+  await expect(page).toHaveTitle("ReelFurnace");
+  await expect(
+    page.getByRole("banner").getByRole("img", { name: "ReelFurnace", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Make ideas move." })).toBeVisible();
+  await accessible(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
+  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Back to ReelFurnace" }).click();
+  await page.getByRole("link", { name: "Create an account", exact: true }).click();
+  await expect(page).toHaveURL(/\/create-account$/);
   await page.getByLabel("Display name").fill("V7 creator");
   await page.getByLabel("Email address").fill(`v7-${crypto.randomUUID()}@example.com`);
   await page.getByLabel("Password", { exact: true }).fill("V7-test-password-2026");
@@ -18,7 +32,6 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
   let workspaceId = "",
     channelId = "",
     runCalls = 0;
-  const configured = { gemini: false, xai: false };
   page.on("response", (response) => {
     if (response.status() !== 202 || !response.url().endsWith("/api/v1/runs")) return;
     const body = response.request().postDataJSON() as { workspaceId: string };
@@ -29,60 +42,200 @@ test("sign-up, queued run, approval, schedule and accessible settings", async ({
     if (response.request().method() !== "POST" || !response.url().endsWith("/briefs")) return;
     channelId = response.url().split("/").at(-2) ?? "";
   });
-  await page.route("**/api/v1/workspaces/*/providers/keys", (route) =>
-    route.fulfill({ json: configured }),
-  );
-  await page.route("**/api/v1/workspaces/*/providers/*/key", async (route) => {
-    const provider = route.request().url().split("/").at(-2);
-    if (route.request().method() === "PUT" && (provider === "gemini" || provider === "xai")) {
-      configured[provider] = true;
-      await route.fulfill({ status: 204, body: "" });
-    } else await route.fulfill({ json: configured });
-  });
   await page.route("**/api/v1/workspaces/*/providers/health", (route) =>
     route.fulfill({ json: [{ ...capability, workspaceId }] }),
   );
-  await register(page);
-  await accessible(page);
-  expect(await page.locator("form input,form select").count()).toBe(3);
-  await page.getByLabel("Niche or topic").fill("Science explainers");
-  await page.getByLabel("Audience", { exact: true }).fill("Curious adults");
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByLabel("Narrator voice").selectOption("Puck");
-  await page.getByRole("button", { name: "Continue" }).click();
+  await completeFirstSetup(page);
+  expect(runCalls).toBe(0);
+  await configureGemini(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "New Short", exact: true }).click();
   const queued = page.waitForResponse(
     (response) => response.status() === 202 && new URL(response.url()).pathname === "/api/v1/runs",
   );
-  await page.getByRole("button", { name: "Create channel and start first Short" }).click();
+  await page.getByRole("button", { name: "Queue Short", exact: true }).click();
   const { id: runId } = (await (await queued).json()) as { id: string };
-  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Creator studio" })).toBeVisible();
   expect(runCalls).toBe(1);
   await page.goto(`/channels/${channelId}`);
   await page.getByRole("link", { name: "Open Channel Brief" }).click();
   await expect(page.getByRole("heading", { name: "Channel Brief", exact: true })).toBeVisible();
   await expect(page.locator('option[value="L3"]')).toBeDisabled();
   await accessible(page);
-  await page.getByLabel("Topic", { exact: true }).fill("Space exploration");
+  await checkBriefLayout(page);
   await page.getByRole("button", { name: "Save new version" }).click();
-  await expect(page.getByText("Saved immutable Brief version 2.")).toBeVisible();
+  await expect(page.getByText("Channel brief saved.")).toBeVisible();
   await reviewAndSchedule(page, { workspaceId, channelId, runId }, accessible);
   await settings(page);
 });
 
+async function completeFirstSetup(page: Page): Promise<void> {
+  await register(page);
+  await accessible(page);
+  expect(await page.locator("form input,form select").count()).toBe(4);
+  await page.getByLabel("Channel name").fill("ReelForge Testing");
+  await page.getByLabel("Niche or topic").fill("Science explainers");
+  await page.getByLabel("Audience", { exact: true }).fill("Curious adults");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("Narrator voice").selectOption("Puck");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByText("Channel name: ReelForge Testing", { exact: true })).toBeVisible();
+  await expect(page.getByText("Niche or topic: Science explainers", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Create channel and start first Short" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Create channel", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Optional: Connect AI providers" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Google Gemini" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "xAI", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await enterStudio(page);
+  await page.getByRole("button", { name: "Skip tour" }).click();
+  await page.getByRole("button", { name: /Switch workspace:/ }).click();
+  await expect(page.getByRole("heading", { name: "Choose your workspace" })).toBeVisible();
+  await page.getByRole("button", { name: "ReelForge Testing", exact: true }).click();
+  await enterStudio(page);
+}
+
+test("fresh workspace switching and responsive sidebar", async ({ page }) => {
+  await completeFirstSetup(page);
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Provider keys" })).toBeVisible();
+  await checkSidebar(page);
+});
+
+async function enterStudio(page: Page): Promise<void> {
+  await expect(page.getByRole("heading", { name: "Creator studio" })).toBeVisible();
+  await expect(page).toHaveURL("/");
+}
+
+async function checkBriefLayout(page: Page): Promise<void> {
+  const topic = page.locator("textarea#brief-topic");
+  const expandedTopic = "Space exploration for curious viewers. ".repeat(7).trim();
+  await topic.fill(expandedTopic);
+  await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Schedule and budget", exact: true }).click();
+  await expect(page.locator("#brief-section-schedule")).toBeFocused();
+  await expect(topic).toHaveValue(expandedTopic);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
+}
+
 async function settings(page: Page): Promise<void> {
   await page.goto("/account");
-  await expect(page.getByRole("heading", { name: "Account", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Profile and security", exact: true }),
+  ).toBeVisible();
   await page.goto("/channels");
   await expect(page.getByRole("heading", { name: "Channels", exact: true })).toBeVisible();
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Provider keys" })).toBeVisible();
+  const models = page.getByRole("region", { name: "Provider models" });
+  await expect(models.getByRole("combobox")).toHaveCount(6);
+  await expect(models.getByRole("button", { name: "Save models" })).toBeDisabled();
   await accessible(page);
-  await page.getByLabel("New gemini API key").fill("fixture-key-not-a-live-credential");
-  await page.getByRole("button", { name: "Save gemini key" }).click();
-  await expect(page.getByLabel("New gemini API key")).toHaveValue("");
+  await page.getByRole("link", { name: "View model capabilities and rates" }).click();
+  const catalog = page.getByRole("region", { name: "Model capabilities and rates" });
+  await expect(
+    catalog.getByRole("heading", { name: capability.modelId, exact: true }),
+  ).toBeVisible();
+  await expect(catalog.getByText("$0.069504", { exact: true })).toBeVisible();
+  await expect(
+    catalog.getByText(/does not test credentials or check live provider status/),
+  ).toBeVisible();
+  expect(
+    await catalog.evaluate((panel) => panel.scrollWidth - panel.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await accessible(page);
+  await checkSidebar(page);
+}
+
+async function configureGemini(page: Page): Promise<void> {
+  const inertKey = "AIza" + "aB1".repeat(12);
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Provider keys" })).toBeVisible();
+  const gemini = page.getByRole("region", { name: "Google Gemini" });
+  const input = gemini.getByLabel("New Google Gemini API key");
+  await input.fill(inertKey);
+  await gemini.getByRole("button", { name: "Save key", exact: true }).click();
+  await expect(input).toHaveValue("");
   await expect(page.getByText("Configured", { exact: true })).toBeVisible();
-  expect(await page.content()).not.toContain("fixture-key-not-a-live-credential");
-  await page.goto("/settings/providers");
-  await expect(page.getByRole("table")).toBeVisible();
+  expect(await page.content()).not.toContain(inertKey);
+  const replacement = gemini.getByLabel("Replacement Google Gemini API key");
+  await expect(replacement).toHaveAttribute("placeholder", /Saved key/);
+  const draft = "AIza" + "bC2".repeat(12);
+  await replacement.fill(draft);
+  await gemini.getByRole("button", { name: "Show key", exact: true }).click();
+  await expect(replacement).toHaveAttribute("type", "text");
+  await gemini.getByRole("button", { name: "Hide key", exact: true }).click();
+  await expect(replacement).toHaveAttribute("type", "password");
+  await gemini.getByRole("button", { name: "Save key", exact: true }).click();
+  const confirmation = page.getByRole("dialog", { name: "Replace the Google Gemini API key?" });
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole("button", { name: "Confirm replacement" }).click();
+  await expect(confirmation).not.toBeVisible();
+  await expect(replacement).toHaveValue("");
+  await expect(replacement).toHaveAttribute("placeholder", /Saved key/);
+}
+
+async function checkSidebar(page: Page): Promise<void> {
+  if (page.viewportSize()!.width <= 820) {
+    const sidebar = page.locator("aside.rf-sidebar");
+    const settings = sidebar.getByRole("link", { name: "Settings" });
+    const toggle = sidebar.locator(".rf-sidebar-toggle");
+    const content = page.locator("#main-content");
+    const main = (await content.boundingBox())!;
+    await expect(sidebar).toHaveCSS("width", "56px");
+    await expect(settings).toBeVisible();
+    await expect(settings.locator(".rf-nav-label")).toBeHidden();
+    await expect(toggle).toHaveAccessibleName("Expand sidebar");
+    const button = (await toggle.boundingBox())!;
+    expect(button.y + button.height).toBeGreaterThan(page.viewportSize()!.height - 20);
+    await toggle.click();
+    await expect(sidebar).toHaveCSS("width", "232px");
+    await expect(settings.locator(".rf-nav-label")).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Studio navigation" })).toHaveCount(0);
+    expect((await content.boundingBox())!.x).toBe(main.x);
+    expect((await content.boundingBox())!.width).toBe(main.width);
+    expect((await sidebar.boundingBox())!.x).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect(sidebar).toHaveCSS("width", "56px");
+    await expect(toggle).toBeFocused();
+    await toggle.click();
+    await expect(sidebar).toHaveCSS("width", "232px");
+    await page.mouse.click(page.viewportSize()!.width - 10, 120);
+    await expect(sidebar).toHaveCSS("width", "56px");
+    await toggle.click();
+    await sidebar.getByRole("link", { name: "Schedule" }).click();
+    await expect(page.getByRole("heading", { name: "Publishing schedule" })).toBeVisible();
+    await expect(sidebar).toHaveCSS("width", "56px");
+    await accessible(page);
+    return;
+  }
+
+  const nav = page.getByRole("navigation", { name: "Studio navigation" });
+  const schedule = nav.getByRole("link", { name: "Schedule" });
+  const sidebar = page.locator("aside.rf-sidebar");
+  await expect(sidebar.getByText("Workspace", { exact: true })).toHaveCount(0);
+  const expandedTop = (await schedule.boundingBox())!.y;
+  const collapse = sidebar.getByRole("button", { name: "Collapse sidebar" });
+  expect((await collapse.boundingBox())!.y).toBeGreaterThan(expandedTop);
+  await collapse.click();
+  await expect(sidebar.locator(".rf-sidebar-toggle-label")).toBeHidden();
+  expect((await schedule.boundingBox())!.y).toBe(expandedTop);
+  await expect(page.locator(".rf-sidebar")).toHaveCSS("width", "72px");
+  await expect(schedule.locator(".rf-nav-label")).toBeHidden();
+  await schedule.hover();
+  await expect(schedule.locator(".rf-nav-label")).toBeVisible();
+  await schedule.click();
+  await expect(page.getByRole("heading", { name: "Publishing schedule" })).toBeVisible();
+  await expect(schedule).toHaveAttribute("aria-current", "page");
+  await page.reload();
+  const expand = sidebar.getByRole("button", { name: "Expand sidebar" });
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".rf-sidebar")).toHaveCSS("width", "72px");
   await accessible(page);
+  await expand.click();
+  await expect(page.locator(".rf-sidebar")).toHaveCSS("width", "232px");
 }

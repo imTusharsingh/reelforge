@@ -21,9 +21,9 @@ function Schedule({ workspaceId }: { workspaceId: string }): JSX.Element {
   const { data: slots, error, loading, retry } = useResource(load, 30000);
   return (
     <section className="rf-stack">
-      <PageHeading label="03 / Delivery" title="Publishing schedule">
-        Approved Shorts fill the next available channel slot. YouTube keeps them private until the
-        scheduled time.
+      <PageHeading label="03 / Delivery" title="Publishing schedule" tourAnchor="schedule">
+        Review reserved slots and delivery status. Studio Shorts can use dry-run slots only. Legacy
+        renders with live uploads enabled stay private on YouTube until the scheduled time.
       </PageHeading>
       {error && (
         <Alert
@@ -41,8 +41,18 @@ function Schedule({ workspaceId }: { workspaceId: string }): JSX.Element {
       {!slots && !error && <Skeleton label="Loading publishing schedule…" />}
       {slots?.length === 0 && (
         <EmptyState title="No automatic publishing slots yet">
-          <p>Approved Shorts appear here when a publishing slot is reserved.</p>
-          <StudioLink href="/approvals">Open review queue</StudioLink>
+          <p>
+            Approval alone does not reserve a time. Check the YouTube connection, saved cadence, and
+            publishing settings.
+          </p>
+          <div className="rf-action-row" style={{ justifyContent: "center" }}>
+            <StudioLink className="rf-button rf-button--secondary" href="/publishing/accounts">
+              Check YouTube connection
+            </StudioLink>
+            <StudioLink className="rf-button rf-button--secondary" href="/approvals">
+              Open review queue
+            </StudioLink>
+          </div>
         </EmptyState>
       )}
       {slots && slots.length > 0 && (
@@ -84,7 +94,7 @@ function ScheduleSlot({ slot }: { slot: AutoSlotView }): JSX.Element {
         <h2>
           <StudioLink href={`/publishing/new?autoSlot=${slot.id}`}>{slot.package.title}</StudioLink>
         </h2>
-        <p>YouTube Shorts</p>
+        <p>{"source" in slot.package ? "Studio Short · No upload" : "YouTube Shorts"}</p>
         {slot.lastError && (
           <p>
             {slot.lastError === "RECONNECT_YOUTUBE"
@@ -94,7 +104,7 @@ function ScheduleSlot({ slot }: { slot: AutoSlotView }): JSX.Element {
         )}
       </div>
       <Badge tone={slot.lastError ? "warning" : "neutral"}>
-        {slot.status === "DRY_RUN" ? "Dry run" : stateLabel(slot.status)}
+        {slot.status === "DRY_RUN" ? "Dry run complete" : stateLabel(slot.status)}
       </Badge>
     </Card>
   );

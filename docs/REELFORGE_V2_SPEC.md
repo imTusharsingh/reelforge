@@ -230,7 +230,7 @@ interface VideoGenPort {
 
 - Existing M04 StoragePort (local driver today; S3-compatible adapter added in T2 for hosting), content-addressed by checksum
 - Artifacts: refs, keyframes, clips, narration, music, captions, final, manifest
-- Drafts kept 14 days, finals and manifests kept forever
+- Drafts expire after 14 days. Final videos, their rendered covers, and manifests do not auto-expire. Older cover records stored as draft references retain their original expiry; this does not restore missing thumbnails.
 - Signed URLs for the web; no provider URLs stored
 
 #### Observability
@@ -313,7 +313,7 @@ stateDiagram-v2
 | Keyframes and refs | Nano Banana 2.1 | $0.0336 per 1K image | Character consistency across turns |
 | Agents (text) | Gemini 3.8 Flash | $0.75 / $3.75 per 1M in/out until 2026-12-31; $1.50 / $7.50 after | Price doubles 2027-01-01; Search grounding 5,000 free/month, then $14 per 1,000, 1,500/day cap |
 | Lip-sync (avatar format only) | sync.so sync-3 | $0.133 per second (not re-checked) | Not needed by default: Omni and Grok Imagine make speech natively |
-| Retire | gpt-4.1-mini, gpt-4o-mini-tts | EOL 2027-01-14 and 2027-01-06 | Keep OpenAI only as text fallback on a current model |
+| Retire | gpt-4.1-mini, gpt-4o-mini-tts | EOL 2027-01-14 and 2027-01-06 | Retired; the supported text adapter is Gemini, with no OpenAI fallback |
 
 ### YouTube constraints that shape the design
 
@@ -451,7 +451,7 @@ Also drop: the still-image scene path as a production default (kept for keyframe
 | Render profile | 1080×1920, 24 fps (Omni's native rate), H.264; any input scaled/cropped to fit | 1024×1536 rejection |
 | Retry UX | Interrupted saves reconcile automatically in the background; the banner is info-only | Reconcile banner blocks retry |
 | Execution | Every generation step is an async job with SSE progress | 'Response interrupted' |
-| Providers | One secret: GEMINI_API_KEY (env, or pasted once in Settings and stored encrypted). Health page shows a capability matrix | Manual config |
+| Providers | A workspace owner adds a Gemini key in Settings; it is stored encrypted. Health shows a capability matrix. | Manual config |
 | Autonomy and cadence | L2, 1 Short/day at 18:00 channel timezone, English narration, AI disclosure on | — |
 
 ## Roadmap: 12 requirements
@@ -526,7 +526,7 @@ Critical path: V1 → V2/V3 → V5 → V6 → T1 full runs → T2. V9 is off the
 - Bug 3: render rejects 1024×1536 (scale/crop any input)
 - Bug 4: reconcile banner blocks retry (background reconcile, info-only banner)
 - Bug 5: empty hook/CTA (hook 1–20 words, CTA 1–15 words)
-- Remove the dead OpenAiVideoProvider (apps/api/src/modules/openai); OpenAI text becomes a configurable fallback
+- Remove the dead OpenAiVideoProvider. The initial plan allowed a transitional OpenAI text fallback; it is retired in the current runtime.
 - Every new table workspace-scoped through the ADR-003 guard
 - Strangler setup: pipeline.v2 flag (off by default) so VideoRun is built alongside the old flow
 - DEPRECATIONS.md inventory + @deprecated markers on every superseded module, endpoint, screen and table, each with its replacing and removing requirement
@@ -883,7 +883,7 @@ All 35 modules M00–M34 are mapped to a requirement in the Module map's Require
 | Module | What gets deprecated | Replaced by | Deleted in |
 | --- | --- | --- | --- |
 | M08 / api openai module | Dead OpenAiVideoProvider (openai.adapters.ts) | V2 Omni adapter | V1 |
-| M08 / api openai module | OpenAI image and TTS adapters, gpt-4.1-mini / gpt-4o-mini-tts defaults | V2 Gemini adapters | V2 |
+| M08 / API provider module | OpenAI text fallback, image and TTS adapters, and legacy model defaults | V2 Gemini adapters | V2 |
 | M03 | Genre as a required choice | V1 seeded format templates | V1 |
 | M05 | Manual prompt-snapshot setup path | V1 seeded prompt pack | V1 |
 | M07 | Per-scene character-voice requirement and old script fields | V1 narrator + V4 shot list | Code in V4; columns in T2 (ADR + migration) |

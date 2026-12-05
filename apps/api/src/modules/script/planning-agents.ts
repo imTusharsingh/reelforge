@@ -1,10 +1,10 @@
+import { directorShotSchema, materializeDirectorShots } from "./director-shots.js";
 import { validatePlanningShots } from "./planning-validation.js";
 import { screenPlanningContent as screen, validatePlanningAccess } from "./planning-guardrails.js";
 import { Inject, Injectable } from "@nestjs/common";
 import {
   PlanningRequestSchema,
   PlanningScriptSchema,
-  PlanningShotsSchema,
   narrationWordLimit,
   validatePlanningScript,
   type PlanningRequest,
@@ -51,6 +51,11 @@ export class ScriptwriterService implements Scriptwriter {
       request.brief.targetDurationSeconds,
       request.brief.narratorVoice?.pace,
     );
+    const timing =
+      request.brief.formatKey === "explainer"
+        ? `At the configured narration pace, aim for the last spoken word at ${request.brief.targetDurationSeconds - 2} seconds, leaving about 2 seconds of outro. If the read would be short, add a useful explanation or concrete example, not filler or written-out pauses.
+`
+        : "";
     const validate = (
       value: unknown,
       version?: PlanningPromptReceipt["version"],
@@ -70,7 +75,7 @@ export class ScriptwriterService implements Scriptwriter {
       onPromptUsed: (receipt) => {
         usedPrompt = receipt;
       },
-      prompt: `${prompt.prompt}\nUse at most ${maxWords} words for the entire narration, including the hook and CTA.\n${JSON.stringify({ request, formatTemplate })}`,
+      prompt: `${prompt.prompt}\nUse at most ${maxWords} words for the entire narration, including the hook and CTA.\n${timing}${JSON.stringify({ request, formatTemplate })}`,
     });
     return { script: validate(output, usedPrompt.version), prompt: usedPrompt };
   }
@@ -93,24 +98,22 @@ export class DirectorService implements Director {
     screen(request, JSON.stringify(script));
     const prompt = await this.prompts.capture(context, request.brief.channelId, "director");
     let usedPrompt = prompt.receipt;
-    const shots = PlanningShotsSchema.parse(
-      await this.text.generate({
-        workspaceId: context.workspaceId,
-        runId: request.runId,
-        idempotencyKey: `${request.runId}:director`,
-        modelId: planningModels.text,
-        schema: PlanningShotsSchema,
-        validateOutput: (value): void => {
-          validatePlanningShots(value, request, script);
-        },
-        promptVersion: prompt.receipt,
-        onPromptUsed: (receipt) => {
-          usedPrompt = receipt;
-        },
-        prompt: `${prompt.prompt}\n${JSON.stringify({ request, script })}`,
-      }),
-    );
-    validatePlanningShots(shots, request, script);
-    return { shots, prompt: usedPrompt };
+    const owner = { runId: request.runId, workspaceId: request.brief.workspaceId };
+    const validate = (output: unknown, version = prompt.receipt.version): ShotSpec[] =>
+      validatePlanningShots(materializeDirectorShots(output, owner, version), request, script);
+    const output = await this.text.generate({
+      workspaceId: context.workspaceId,
+      runId: request.runId,
+      idempotencyKey: `${request.runId}:director`,
+      modelId: planningModels.text,
+      schema: directorShotSchema(prompt.receipt.version),
+      validateOutput: validate,
+      promptVersion: prompt.receipt,
+      onPromptUsed: (receipt) => {
+        usedPrompt = receipt;
+      },
+      prompt: `${prompt.prompt}\n${JSON.stringify({ request, script })}`,
+    });
+    return { shots: validate(output, usedPrompt.version), prompt: usedPrompt };
   }
 }

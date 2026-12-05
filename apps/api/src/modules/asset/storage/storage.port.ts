@@ -12,11 +12,20 @@ export class StorageObjectNotFoundError extends Error {
   }
 }
 
+/** Conditional publication lost to an already-committed object. */
+export class StorageObjectAlreadyExistsError extends Error {
+  public constructor() {
+    super("Storage object already exists");
+    this.name = "StorageObjectAlreadyExistsError";
+  }
+}
+
 export type StoragePutInput = Readonly<{
   workspaceId: string;
   objectKey: string;
   body: Buffer;
   contentType: string;
+  ifAbsent?: boolean;
 }>;
 
 export type StoragePutResult = Readonly<{
@@ -25,21 +34,60 @@ export type StoragePutResult = Readonly<{
   checksumSha256: string;
 }>;
 
-/**
- * Storage port for the asset library. The local adapter is the only runtime
- * adapter implemented in M04. A future S3-compatible adapter must implement the
- * same contract and must fail clearly when it cannot perform a real write.
- */
 export type StorageReader = {
   byteSize: number;
   read(offset: number, length: number): Promise<Buffer>;
   close(): Promise<void>;
 };
 
+export type VersionedDownload = Readonly<{
+  workspaceId: string;
+  objectKey: string;
+  checksumSha256: string;
+  byteSize: number;
+  expiresInSeconds: number;
+}>;
+
+export type DirectUpload = {
+  uploadId: string;
+  workspaceId: string;
+  byteSize: number;
+  contentType: string;
+};
+export type DirectUploadPort = {
+  prepare(input: DirectUpload): Promise<{ url: string; fields: Record<string, string> }>;
+  read(input: DirectUpload): Promise<Buffer>;
+  remove(input: DirectUpload): Promise<void>;
+};
+
+export type DirectorCopy = {
+  objectKey: string;
+  read(): Promise<Buffer>;
+  retire(): Promise<void>;
+};
+
 export interface StoragePort {
-  openObject?(input: { workspaceId: string; objectKey: string }): Promise<StorageReader>;
+  readonly expiresRunDrafts?: boolean;
+  readonly directUpload?: DirectUploadPort | undefined;
+  signedVersionedDownload?(input: VersionedDownload): Promise<string | undefined>;
+  /** Content-addressed objects small enough to be receipts in this exact staging directory. */
+  listRenderReceipts?(
+    input: { workspaceId: string; objectKey: string },
+    maxBytes: number,
+  ): AsyncIterable<StoragePutResult>;
+  openObject?(
+    input: { workspaceId: string; objectKey: string },
+    signal?: AbortSignal,
+  ): Promise<StorageReader>;
   /** Publish a complete object atomically and remove temporary bytes on failure. */
   putObject(input: StoragePutInput): Promise<StoragePutResult>;
+  /** Retire verified, applied director copies without discarding versioned bytes blindly. */
+  retireDirectorCopy?(input: { workspaceId: string; objectKey: string }): Promise<void>;
+  /** Inventory one arm’s collection directory, with per-version read and retirement. */
+  listDirectorCopies?(input: {
+    workspaceId: string;
+    objectKey: string;
+  }): AsyncIterable<DirectorCopy>;
   getObject(input: { workspaceId: string; objectKey: string }): Promise<Buffer>;
   deleteObject(input: { workspaceId: string; objectKey: string }): Promise<void>;
 }

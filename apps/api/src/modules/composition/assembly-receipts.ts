@@ -1,3 +1,6 @@
+import { ConflictException } from "@nestjs/common";
+import type { Transaction } from "../runs/runs.types.js";
+import { pinnedBudget } from "../usage-budget/run-envelope.js";
 import { assemblyOutput, replaceManifest } from "./assembly-archive.js";
 import { deriveTextAttempt } from "../usage-budget/text-attempt-store.js";
 import { remoteTextId } from "../usage-budget/text-evidence.js";
@@ -14,6 +17,7 @@ import {
   type Artifact,
   type Json,
   type Scoped,
+  type Run,
   type Step,
 } from "../runs/runs.types.js";
 
@@ -292,9 +296,48 @@ export async function assertCurrentAssemblyCost(db: Scoped, runId: string): Prom
   if (budget) assertAssemblyCost(budget.spentMinor);
 }
 
+/** A new ECS task creates spend; recovery and reads of existing tasks do not. */
+export async function assertAssemblyDispatchBudget(db: Scoped, run: Run): Promise<void> {
+  const budget = await db.budgetEnvelope.findFirst({
+    where: { runId: run.id },
+    select: { spentMinor: true, reservedMinor: true, hardCapMinor: true },
+  });
+  if (
+    !budget ||
+    budget.spentMinor + budget.reservedMinor >
+      Math.min(budget.hardCapMinor, pinnedBudget(run).hardCapMinor)
+  )
+    throw new LocalAssemblyFailure(
+      "ASSEMBLY_BUDGET_OVERRUN",
+      "Reconcile the run’s approved budget and outstanding charges before dispatching a render.",
+    );
+}
+
 export function artifactTooLarge(): LocalAssemblyFailure {
   return new LocalAssemblyFailure(
     "ASSEMBLY_ARTIFACT_TOO_LARGE",
     "The assembled video exceeds the 128 MiB delivery limit. Use smaller source media before making a new Short.",
   );
+}
+
+export async function assertAssemblyBudgetResumable(
+  db: Scoped,
+  run: Run,
+  tx: Transaction,
+): Promise<void> {
+  if (run.pauseReason !== "ASSEMBLY_BUDGET_OVERRUN") return;
+  const journal = await tx.runRenderTask.findMany({
+    where: { workspaceId: run.workspaceId, runId: run.id },
+    select: { taskArn: true },
+  });
+  // Adopting an accepted task buys nothing; it only needs the delivery limit. Every
+  // RunTask path (admission, successor admission, locked send) re-checks the dispatch budget.
+  const accepted = journal.some(({ taskArn }) => taskArn !== null);
+  await (
+    !accepted && (process.env.RENDER_EXECUTOR === "fargate" || journal.length)
+      ? assertAssemblyDispatchBudget(db, run)
+      : assertCurrentAssemblyCost(db, run.id)
+  ).catch(() => {
+    throw new ConflictException("Reconcile the final charges before resuming assembly.");
+  });
 }

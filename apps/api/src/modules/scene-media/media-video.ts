@@ -23,6 +23,7 @@ import {
   type VideoReceipt,
   type ShotBilling,
 } from "../orchestration/video-run.handlers.js";
+import { runProviderModels } from "../openai/run-provider-models.js";
 import type { Context, Run } from "../runs/runs.types.js";
 import { StorageObjectNotFoundError } from "../asset/storage/storage.port.js";
 import { MediaJobs, MediaChecksumMismatch } from "./media-jobs.js";
@@ -36,7 +37,7 @@ export class RoutedMediaVideo implements VideoGenPort {
     private readonly native: NativeVideoPort,
     private readonly jobs: MediaJobs,
     private readonly context: Context,
-    _run: Run,
+    private readonly run: Pick<Run, "inputSnapshot">,
     private readonly options: VideoOptions = {},
     private readonly limiter: ProviderLimiter = new ProviderLimiter(),
     private readonly trim?: (body: Buffer, from: number) => Promise<Buffer>,
@@ -45,7 +46,6 @@ export class RoutedMediaVideo implements VideoGenPort {
     private readonly recordOutcome?: RecordVideoOutcome,
     private readonly frameCount = Number(!!options.firstFrame) + Number(!!options.lastFrame),
   ) {
-    void _run;
     this.providerId = native.capabilities().providerId;
     this.modelId = native.capabilities().modelId;
   }
@@ -56,8 +56,7 @@ export class RoutedMediaVideo implements VideoGenPort {
     const estimate = this.native.estimate(shot);
     return reservationCents({
       ...estimate,
-      microUsd:
-        estimate.microUsd + (this.providerId === "xai" ? this.frameCount * imageSurcharge() : 0),
+      microUsd: estimate.microUsd + this.frameCount * this.inputImagePrice(),
     });
   }
   public async submit(shot: ShotSpec, key: string): Promise<{ providerJobId: string }> {
@@ -157,11 +156,13 @@ export class RoutedMediaVideo implements VideoGenPort {
     return videoPricingSchema.parse({
       modelId: cap.modelId,
       microUsdPerSecond: cap.pricePerSecond["720p"],
-      inputImageMicroUsd:
-        this.providerId === "xai"
-          ? (shot.references.length + this.frameCount) * imageSurcharge()
-          : 0,
+      inputImageMicroUsd: (shot.references.length + this.frameCount) * this.inputImagePrice(),
     });
+  }
+  private inputImagePrice(): number {
+    return this.providerId === "xai"
+      ? imageSurcharge(runProviderModels(this.run.inputSnapshot))
+      : 0;
   }
   public async collectReceipt(
     id: string,

@@ -8,7 +8,7 @@ import { withReceiptBudget } from "../usage-budget/run-shot-receipt.js";
 import type { VideoGenPort } from "./video-run.handlers.js";
 import { refusalRewrite } from "./video-run.refusal.js";
 
-export async function claimPendingShot(
+async function claimPendingShot(
   db: Scoped,
   step: Step,
   provider: VideoGenPort,

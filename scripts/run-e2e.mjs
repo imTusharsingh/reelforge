@@ -75,6 +75,7 @@ try {
     REDIS_URL: `redis://127.0.0.1:${redisPort}/0`,
     REELFORGE_E2E: "1",
     E2E_STORAGE_ROOT: storage,
+    PROVIDER_KEY_ENCRYPTION_KEY: randomBytes(32).toString("base64url"),
     SOCIAL_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString("base64url"),
     PUBLISH_SESSION_ENCRYPTION_KEY: randomBytes(32).toString("base64url"),
   };

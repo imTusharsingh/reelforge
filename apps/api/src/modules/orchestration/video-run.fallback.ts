@@ -1,8 +1,10 @@
+import { persistWake } from "../runs/wake/wake-queue.js";
 import { type ProviderFailure } from "@reelforge/ai-providers";
 import { ConflictException, Injectable } from "@nestjs/common";
 import { ShotSpecSchema } from "@reelforge/contracts";
 import { clearResolvedSubmissionHold, keyframeKey } from "../runs/run-outcomes.js";
 import { RunsService } from "../runs/runs.service.js";
+import { runProviderModels } from "../openai/run-provider-models.js";
 import type { Context, Run, Scoped, Step } from "../runs/runs.types.js";
 import { audioCosts, imageCallCents, textCallCents } from "../scene-media/media-prices.js";
 import { fallbackEstimate, pinnedBudget } from "../usage-budget/run-envelope.js";
@@ -32,7 +34,7 @@ export class RunFallback {
         if (current.state === "CANCELED" || current.state === "NEEDS_HUMAN")
           return { value: false, payload: { admissionClosed: true } };
         const budget = await db.budgetEnvelope.findFirstOrThrow({ where: { runId: run.id } });
-        const estimate = await this.estimate(db, run, step, budget);
+        const estimate = await this.estimate(db, current, step, budget);
         if (!estimate) return { value: false, payload: { fallbackUnavailable: true } };
         await this.paid.settleRejectedRequest(tx, context, step, failure);
         await db.budgetEnvelope.updateMany({
@@ -52,19 +54,16 @@ export class RunFallback {
             finishedAt: new Date(),
           },
         });
-        const shot = ShotSpecSchema.parse(failed.input);
-        await db.videoRunStep.create({
-          data: {
-            workspaceId: context.workspaceId,
-            runId: run.id,
-            key: failed.key,
-            attempt: failed.attempt + 1,
-            idempotencyKey: `${run.id}:${shot.ordinal}:${failed.attempt + 1}`,
-            input: shot,
-          },
-        });
+        const replacement = await fallbackShot(db, current, failed);
+        if (this.runs.store.useWakeOutbox)
+          await persistWake(
+            tx,
+            this.runs.job(context, run.id, replacement.id),
+            current.revision + 1,
+            0,
+          );
         await clearResolvedSubmissionHold(db, tx, current, step.id);
-        const warning = estimate.baseEstimateMinor > pinnedBudget(run).targetMinor;
+        const warning = estimate.baseEstimateMinor > pinnedBudget(current).targetMinor;
         return { value: true, payload: { ...estimate, warning } };
       },
     );
@@ -114,10 +113,25 @@ export class RunFallback {
         remaining.map((s) => ShotSpecSchema.parse(s.input)),
         overhead,
         pinnedBudget(run).hardCapMinor,
+        runProviderModels(run.inputSnapshot),
       );
     } catch (error) {
       if (!(error instanceof ConflictException)) throw error;
       return null;
     }
   }
+}
+
+async function fallbackShot(db: Scoped, run: Run, failed: Step): Promise<Step> {
+  const shot = ShotSpecSchema.parse(failed.input);
+  return db.videoRunStep.create({
+    data: {
+      workspaceId: run.workspaceId,
+      runId: run.id,
+      key: failed.key,
+      attempt: failed.attempt + 1,
+      idempotencyKey: `${run.id}:${shot.ordinal}:${failed.attempt + 1}`,
+      input: shot,
+    },
+  });
 }

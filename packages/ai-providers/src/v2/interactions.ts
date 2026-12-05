@@ -39,6 +39,20 @@ export class Interactions {
       : this.http.json("interactions", request, key);
   }
 
+  public async submitPaidText(
+    body: Json,
+    dispatchKey: string,
+    onBodySent: () => Promise<void>,
+  ): Promise<string> {
+    const response = await this.http.paidJson(
+      "interactions",
+      { ...body, background: true, store: true },
+      dispatchKey,
+      onBodySent,
+    );
+    return requiredString(response.id);
+  }
+
   public async submit(body: Json, idemKey: string): Promise<{ providerJobId: string }> {
     if (!idemKey.trim()) throw new ProviderFailure("INVALID", false);
     const response = await this.http.json(

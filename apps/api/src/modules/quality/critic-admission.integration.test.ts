@@ -56,7 +56,7 @@ function critic(
     return { output: rubric, providerJobId: "critic-job", usage: {} };
   });
   const ports = {
-    get: async () => ({
+    forRun: async () => ({
       text: {
         completePaid: async (
           _spec: unknown,

@@ -12,8 +12,21 @@ import type { MediaJobs } from "../scene-media/media-jobs.js";
 import type { MediaPlanning } from "../scene-media/media-planning.js";
 import type { MediaProbe } from "./media-probe.js";
 import { CriticEvidence } from "./critic-evidence.js";
+import { narrationPacingFailure } from "../composition/narration-timing.js";
 
 describe("V5 evidence for V6", () => {
+  it("flags an excessive explainer tail without affecting a short outro or other formats", () => {
+    const words = [{ text: "facts", start: 20, end: 20.6 }];
+    expect(narrationPacingFailure("explainer", 30, words)).toContain("20.6s");
+    expect(
+      narrationPacingFailure("explainer", 30, [{ text: "facts", start: 28, end: 29 }]),
+    ).toBeUndefined();
+    expect(narrationPacingFailure("story", 30, words)).toBeUndefined();
+    for (const format of ["story", "explainer", "top-3"] as const)
+      expect(
+        narrationPacingFailure(format, 30, [{ text: "last", start: 29.7, end: 30.2 }]),
+      ).toContain("last word");
+  });
   it.each([true, false])(
     "loads V5 evidence with separate rendered captions %s",
     async (withCaptions) => {
@@ -90,6 +103,7 @@ describe("V5 evidence for V6", () => {
       const result = await service.load(context, run, request.brief);
       expect(result.final.toString()).toBe("final");
       expect(result.clips).toHaveLength(shots.length);
+      expect(result.pacingFailure).toContain("45.0s Short");
       expect(inspect).toHaveBeenCalledTimes(shots.length);
       expect(inspect).toHaveBeenCalledWith(Buffer.from("clip"), withCaptions ? 0 : null);
       expect(bytes).toHaveBeenCalledWith(context, expect.objectContaining({ objectKey: "final" }));

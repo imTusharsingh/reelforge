@@ -13,8 +13,78 @@ import { captionMinimumTicks } from "./phrase-captions.js";
 import { mediaExecutable, mediaRuntimeGate } from "./media-runtime.js";
 import { MediaRenderer } from "./media-render.js";
 
-const transcript =
-  "Imagine a tiny satellite circling the Earth every ninety minutes. From its window mountains look like wrinkles and rivers shine like ribbons. Each sunrise sweeps across the horizon in seconds. The satellite carries a camera that helps scientists track storms watch forests and learn how our planet changes over time.";
+const opening =
+  "Imagine a tiny satellite circling the Earth every ninety minutes. From its window mountains look like wrinkles and rivers shine like ribbons.";
+const ending =
+  "Each sunrise sweeps across the horizon in seconds. The satellite carries a camera that helps scientists track storms watch forests and learn how our planet changes over time.";
+const transcript = opening + " " + ending;
+
+async function synthesizeNarration(
+  root: string,
+  speed: number,
+  withPause: boolean,
+): Promise<number | undefined> {
+  const exec = promisify(execFile);
+  const voice = join(root, "voice.wav");
+  if (!withPause) {
+    await exec("espeak", ["-v", "en", "-s", String(speed), "-w", voice, transcript]);
+    return undefined;
+  }
+
+  const first = join(root, "first.wav");
+  const last = join(root, "last.wav");
+  const pause = 2.2;
+  for (const [path, text] of [
+    [first, opening],
+    [last, ending],
+  ] as const) {
+    await exec("espeak", ["-v", "en", "-s", String(speed), "-w", path, text]);
+  }
+
+  await exec(mediaExecutable("ffmpeg"), [
+    "-nostdin",
+    "-v",
+    "error",
+    "-y",
+    "-i",
+    first,
+    "-f",
+    "lavfi",
+    "-t",
+    String(pause),
+    "-i",
+    "anullsrc=r=22050:cl=mono",
+    "-i",
+    last,
+    "-filter_complex",
+    "[0:a][1:a][2:a]concat=n=3:v=0:a=1",
+    "-ar",
+    "22050",
+    voice,
+  ]);
+  const { stdout } = await exec(mediaExecutable("ffprobe"), [
+    "-v",
+    "error",
+    "-show_entries",
+    "format=duration",
+    "-of",
+    "csv=p=0",
+    first,
+  ]);
+  return Number(stdout.trim()) + pause / 2;
+}
+
+async function assertPauseFrame(
+  rendered: string,
+  cues: Awaited<ReturnType<MediaRenderer["render"]>>["cues"],
+  midpoint: number,
+): Promise<void> {
+  expect(cues.every((cue) => cue.end <= midpoint || cue.start > midpoint)).toBe(true);
+  expect(await captionPixels(rendered, midpoint)).toEqual({ white: 0, lime: 0, limeX: 0 });
+  const last = cues.at(-1)!;
+  expect(last.text).toMatch(/over time\.$/u);
+  expect((await captionPixels(rendered, (last.start + last.end) / 2)).white).toBeGreaterThan(200);
+}
 
 const bandWidth = 1080;
 const bandHeight = 180;
@@ -120,11 +190,14 @@ describe.skipIf(process.env.RF_ALIGNMENT_RENDER_TEST !== "1")("offline caption r
     }
   }, 35000);
 
-  it.each([175, 115])(
-    "renders readable phrase captions on the 30-second Short at %i wpm",
-    async (speed) => {
+  it.each([
+    { speed: 175, withPause: false },
+    { speed: 115, withPause: false },
+    { speed: 175, withPause: true },
+  ])(
+    "renders readable phrase captions at $speed wpm (extended pause: $withPause)",
+    async ({ speed, withPause }) => {
       const root = await mkdtemp(join(tmpdir(), "caption-render-test-"));
-      const exec = promisify(execFile);
       const runner = new SpawnProcessRunner();
       const ffmpeg = async (args: string[]): Promise<void> => {
         const result = await runner.run({
@@ -135,7 +208,6 @@ describe.skipIf(process.env.RF_ALIGNMENT_RENDER_TEST !== "1")("offline caption r
       };
       try {
         const clip = join(root, "clip.mp4");
-        const voice = join(root, "voice.wav");
         const music = join(root, "music.wav");
         await ffmpeg([
           "-f",
@@ -151,7 +223,7 @@ describe.skipIf(process.env.RF_ALIGNMENT_RENDER_TEST !== "1")("offline caption r
           "yuv420p",
           clip,
         ]);
-        await exec("espeak", ["-v", "en", "-s", String(speed), "-w", voice, transcript]);
+        const pauseMidpoint = await synthesizeNarration(root, speed, withPause);
         await ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:duration=30", music]);
         const storage: StoragePort = {
           getObject: async ({ objectKey }) => readFile(join(root, objectKey)),
@@ -196,7 +268,7 @@ describe.skipIf(process.env.RF_ALIGNMENT_RENDER_TEST !== "1")("offline caption r
         expect(result.words.map((word) => word.text)).toEqual(transcript.split(" "));
         expect(result.cues.map((cue) => cue.text).join(" ")).toBe(transcript);
         expect(result.cues.length).toBeLessThan(20);
-        expect(result.cues.at(-1)?.end).toBeLessThan(speed === 175 ? 19 : 28);
+        expect(result.cues.at(-1)?.end).toBeLessThan(speed === 115 ? 28 : withPause ? 22 : 19);
         for (const [index, cue] of result.cues.entries()) {
           expect(Math.round(cue.end * 100) - Math.round(cue.start * 100)).toBeGreaterThanOrEqual(
             captionMinimumTicks(cue.text),
@@ -206,7 +278,9 @@ describe.skipIf(process.env.RF_ALIGNMENT_RENDER_TEST !== "1")("offline caption r
         const rendered = join(root, "rendered.mp4");
         await writeFile(rendered, result.video);
         await assertCaptionFrames(rendered, result);
-        if (speed === 175 && process.env.RF_ALIGNMENT_OUTPUT) {
+        if (pauseMidpoint !== undefined)
+          await assertPauseFrame(rendered, result.cues, pauseMidpoint);
+        if (speed === 175 && !withPause && process.env.RF_ALIGNMENT_OUTPUT) {
           await writeFile(process.env.RF_ALIGNMENT_OUTPUT, result.video, { flag: "wx" });
           await writeFile(
             `${process.env.RF_ALIGNMENT_OUTPUT}.json`,

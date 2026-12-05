@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { randomBytes } from "node:crypto";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -29,7 +30,11 @@ export default defineConfig({
       command: "exec node node_modules/vitest/vitest.mjs run --config e2e/server.config.ts",
       url: "http://127.0.0.1:3301/api/v1/health",
       timeout: 120_000,
-      env: { NODE_ENV: "test", WEB_APP_ORIGIN: "http://127.0.0.1:3300" },
+      env: {
+        NODE_ENV: "test",
+        WEB_APP_ORIGIN: "http://127.0.0.1:3300",
+        PROVIDER_KEY_ENCRYPTION_KEY: randomBytes(32).toString("base64url"),
+      },
     },
     {
       command:

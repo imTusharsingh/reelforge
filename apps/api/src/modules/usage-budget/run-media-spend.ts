@@ -20,13 +20,19 @@ export async function settledMediaSpend(
   db: Scoped,
   runId: string,
   planningOnly = false,
+  bookIntoEnvelope = true,
 ): Promise<number> {
   const prefixes = planningOnly ? ["media:text:", "media:reference:"] : ["shot-", "media:"];
+  const scope = [
+    ...prefixes.map((startsWith) => ({ key: { startsWith } })),
+    // Early narration settles before the fitted shot envelope exists.
+    ...(planningOnly ? [{ key: "media:narration" }] : []),
+  ];
   const steps = await db.videoRunStep.findMany({
     where: {
       runId,
       AND: [
-        { OR: prefixes.map((startsWith) => ({ key: { startsWith } })) },
+        { OR: scope },
         {
           OR: [
             { state: { in: ["SUCCEEDED", "FAILED", "SKIPPED"] } },
@@ -44,7 +50,7 @@ export async function settledMediaSpend(
       textProjection: { select: { netMinor: true } },
     },
   });
-  await markAccounted(db, steps);
+  if (bookIntoEnvelope) await markAccounted(db, steps);
   return steps.reduce(
     (total, step) => total + (step.textProjection?.netMinor ?? step.costMinor ?? 0),
     0,

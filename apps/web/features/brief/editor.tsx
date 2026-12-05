@@ -1,5 +1,13 @@
 "use client";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type JSX } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type JSX,
+  type ReactNode,
+} from "react";
 import {
   BriefInputSchema,
   StoredBriefInputShape,
@@ -7,12 +15,13 @@ import {
   type BriefInput,
 } from "../../../../packages/contracts/src/channel-brief";
 import { ProductionFields } from "./production-fields";
-import { Alert, Button, Panel, StateMessage } from "../../components/ui/primitives";
+import { Alert, Badge, Button, Panel, StateMessage } from "../../components/ui/primitives";
 import { useActiveWorkspace } from "../../components/studio-workspace-context";
 import { draftEdited, registerDraft } from "../../components/studio-navigation";
 import { ensureCsrfToken } from "../../lib/csrf";
 import { BriefClient } from "./client";
 import { IdentityFields, JsonField, ScheduleBudget, StyleFields } from "./fields";
+import styles from "./editor.module.css";
 
 const seed = (): BriefInput =>
   defaultBrief({
@@ -48,6 +57,7 @@ function Editor({
 type EditorState = {
   channelId: string;
   editable: boolean;
+  dirty: boolean;
   value: BriefInput;
   setValue: (value: BriefInput) => void;
   version: number;
@@ -62,7 +72,7 @@ type EditorState = {
 };
 type EditorScope = { workspaceId: string; channelId: string; editable: boolean };
 function useEditorState({ workspaceId, channelId, editable }: EditorScope): EditorState {
-  const { value, edit, accept, reset } = useBriefDraft(channelId);
+  const { value, dirty, edit, accept, reset } = useBriefDraft(channelId);
   const [formVersion, setFormVersion] = useState(0);
   const [version, setVersion] = useState(0);
   const [offerL3, setOfferL3] = useState(false);
@@ -84,7 +94,7 @@ function useEditorState({ workspaceId, channelId, editable }: EditorScope): Edit
       );
       accept(value);
       setVersion(saved.version);
-      setMessage(`Saved immutable Brief version ${saved.version}.`);
+      setMessage("Channel brief saved.");
     } catch {
       setError(
         "Brief was not saved. Check the fields and reload if another editor saved a version.",
@@ -97,7 +107,11 @@ function useEditorState({ workspaceId, channelId, editable }: EditorScope): Edit
     channelId,
     editable,
     value,
-    setValue: edit,
+    dirty,
+    setValue: (next): void => {
+      setMessage("");
+      edit(next);
+    },
     formVersion,
     discard: (): void => {
       reset();
@@ -116,6 +130,7 @@ function useEditorState({ workspaceId, channelId, editable }: EditorScope): Edit
 }
 function useBriefDraft(channelId: string): {
   value: BriefInput;
+  dirty: boolean;
   edit: (value: BriefInput) => void;
   reset: () => void;
   accept: (value: BriefInput) => void;
@@ -137,54 +152,141 @@ function useBriefDraft(channelId: string): {
     if (!dirty) return;
     return registerDraft(`brief:${channelId}`, () => accept(saved.current));
   }, [accept, channelId, dirty]);
-  return { value, edit, accept, reset: () => accept(saved.current) };
+  return { value, dirty, edit, accept, reset: () => accept(saved.current) };
 }
-function EditorView({
-  editable,
-  value,
-  setValue,
-  version,
-  offerL3,
-  loaded,
-  message,
-  error,
-  busy,
-  submit,
-  discard,
-  formVersion,
-}: ReturnType<typeof useEditorState>): JSX.Element {
+const sections = [
+  {
+    id: "direction",
+    title: "Channel direction",
+    description: "Who you make Shorts for, and what they should cover.",
+  },
+  {
+    id: "schedule",
+    title: "Schedule and budget",
+    description: "Set your publishing cadence and spending limits.",
+  },
+  {
+    id: "style",
+    title: "Style and guardrails",
+    description: "Define the look of your Shorts and what they should avoid.",
+  },
+  {
+    id: "production",
+    title: "Voice and video",
+    description: "Choose how your Shorts sound and how they are rendered.",
+  },
+] as const;
+
+function EditorView(state: EditorState): JSX.Element {
+  const { version, editable, loaded, dirty, error, message } = state;
   return (
-    <Panel>
-      <h2>Channel Brief</h2>
-      <p>Version {version}. Edits create a new immutable version.</p>
+    <div className="rf-stack">
+      <Panel>
+        <div className="rf-toolbar">
+          <h2>Channel Brief</h2>
+          {loaded && (
+            <Badge tone={dirty ? "warning" : "neutral"}>
+              {dirty ? "Unsaved changes" : version ? `Saved version ${version}` : "Not saved yet"}
+            </Badge>
+          )}
+        </div>
+        <p className="rf-lede">
+          {editable
+            ? "Set the direction for new Shorts from this channel. Saving keeps the previous version."
+            : "You can view this Brief. Only people with edit access can change it."}
+        </p>
+        {loaded && (
+          <nav aria-label="Jump to a Brief section" className={styles.links}>
+            {sections.map(({ id, title }) => (
+              <button key={id} type="button" onClick={() => jumpToBriefSection(id)}>
+                {title}
+              </button>
+            ))}
+          </nav>
+        )}
+      </Panel>
       {error && (
         <Alert tone="danger" title="Brief needs attention">
           {error}
         </Alert>
       )}
+      {!loaded && !error && <StateMessage kind="loading" description="Loading Brief…" />}
+      {loaded && <BriefForm key={state.formVersion} {...state} />}
       {message && <StateMessage kind="success" description={message} />}
-      {!loaded && !error ? (
-        <StateMessage kind="loading" description="Loading Brief…" />
-      ) : loaded ? (
-        <form key={formVersion} onSubmit={submit} className="rf-form">
-          <fieldset disabled={!editable || busy}>
-            <legend>{editable ? "Edit your Brief" : "Read-only Brief"}</legend>
-            <IdentityFields value={value} onChange={setValue} offerL3={offerL3} />
-            <ScheduleBudget value={value} onChange={setValue} />
-            <StyleFields value={value} onChange={setValue} />
-            <DetailedFields value={value} onChange={setValue} />
+    </div>
+  );
+}
+
+function jumpToBriefSection(id: (typeof sections)[number]["id"]): void {
+  const panel = document.getElementById(`brief-section-${id}`);
+  panel?.focus({ preventScroll: true });
+  panel?.scrollIntoView?.({ block: "start" });
+}
+
+function BriefForm({
+  editable,
+  value,
+  setValue,
+  offerL3,
+  busy,
+  submit,
+  discard,
+}: EditorState): JSX.Element {
+  const content: Record<(typeof sections)[number]["id"], JSX.Element> = {
+    direction: <IdentityFields value={value} onChange={setValue} offerL3={offerL3} />,
+    schedule: <ScheduleBudget value={value} onChange={setValue} />,
+    style: <StyleFields value={value} onChange={setValue} />,
+    production: <DetailedFields value={value} onChange={setValue} />,
+  };
+  return (
+    <form onSubmit={submit} aria-label="Channel Brief">
+      <fieldset className={styles.form} disabled={!editable || busy}>
+        {sections.map((section, index) => (
+          <BriefSection key={section.id} section={section} index={index}>
+            {content[section.id]}
+          </BriefSection>
+        ))}
+        {editable && (
+          <div className={`rf-action-row ${styles.footer}`}>
             <Button tone="secondary" onClick={discard}>
               Discard changes
             </Button>
             <Button type="submit" loading={busy}>
               Save new version
             </Button>
-          </fieldset>
-        </form>
-      ) : null}
+          </div>
+        )}
+      </fieldset>
+    </form>
+  );
+}
+
+function BriefSection({
+  section,
+  index,
+  children,
+}: {
+  section: (typeof sections)[number];
+  index: number;
+  children: ReactNode;
+}): JSX.Element {
+  const id = `brief-section-${section.id}`;
+  return (
+    <Panel id={id} aria-labelledby={`${id}-title`} tabIndex={-1} className={styles.section}>
+      <div className={styles.intro}>
+        <span aria-hidden="true" className={styles.index}>
+          {String(index + 1).padStart(2, "0")}
+        </span>
+        <div>
+          <h3 id={`${id}-title`}>{section.title}</h3>
+          <p>{section.description}</p>
+        </div>
+      </div>
+      <div className={styles.content}>{children}</div>
     </Panel>
   );
 }
+
 function DetailedFields({
   value,
   onChange,
@@ -195,7 +297,6 @@ function DetailedFields({
   const fields = ["onCameraVoice", "tuningBounds", "references", "referenceDefaults"] as const;
   return (
     <>
-      <h2>Voice, formats and references</h2>
       <ProductionFields value={value} onChange={onChange} />
       <details>
         <summary>Advanced reference and tuning settings</summary>

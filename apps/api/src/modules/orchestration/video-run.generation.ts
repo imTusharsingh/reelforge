@@ -259,6 +259,7 @@ export class RunGeneration {
     const event = await this.paid.finalizeRejected(context, step, error);
     await this.runs.events?.publish(event);
     if (
+      !this.runs.store.useWakeOutbox &&
       event.payload &&
       typeof event.payload === "object" &&
       "retryStepId" in event.payload &&
@@ -366,7 +367,7 @@ export class RunGeneration {
       "CLIENT",
     );
     const artifact = await this.artifacts
-      .put(context, "clips", body, "video/mp4")
+      .putRenderSource(context, step.runId, "clips", body, "video/mp4")
       .catch((cause: unknown) => {
         throw new ShotMediaFailure(port.providerId, step.providerJobId!, cause);
       });

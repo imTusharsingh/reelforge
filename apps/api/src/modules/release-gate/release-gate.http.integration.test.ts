@@ -59,6 +59,7 @@ const REVIEWED_UNSCOPED_ROUTES: readonly string[] = [
   "GET /social-accounts/oauth/:platform/callback",
   "GET /runs/:id",
   "GET /runs/:id/events",
+  "GET /runs/:id/progress",
   "GET /runs/:id/artifacts/:stepId/:checksum",
   "POST /runs",
   "POST /runs/:id/approve",
@@ -285,6 +286,17 @@ suite("M20 release gate: tenant isolation, no live calls, and event contracts ov
         wrong.push(`${route.method} ${route.path} -> ${response.status}`);
     }
     expect(wrong).toEqual([]);
+  });
+
+  it("uses the director probe's path workspace for membership before reading a job", async () => {
+    const path = `${PREFIX}/workspaces/${victimWorkspaceId}/runs/${randomUUID()}/steps/${randomUUID()}/probe-director`;
+    await request(server())
+      .post(path)
+      .set("authorization", `Bearer ${attackerToken}`)
+      .query({ workspaceId: attackerWorkspaceId })
+      .expect(403);
+    await request(server()).post(path).set("authorization", `Bearer ${victimToken}`).expect(409);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("exposes only the reviewed routes outside a workspace scope (T06 route inventory)", async () => {

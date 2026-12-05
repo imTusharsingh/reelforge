@@ -19,6 +19,7 @@ export const RunCreateSchema = z
     workspaceId: z.uuid(),
     channelBriefId: z.uuid(),
     idempotencyKey: z.string().trim().min(1).max(160),
+    approvedMaxMinor: z.int().positive().max(800).optional(),
   })
   .strict();
 export const RunJobSchema = z
@@ -51,7 +52,11 @@ export const ArtifactSchema = z
       "manifest",
     ]),
     checksumSha256: z.string().regex(/^[a-f0-9]{64}$/),
-    objectKey: z.string().regex(/^runs\/(?:permanent|draft\/\d+)\/[a-f0-9]{64}$/),
+    objectKey: z
+      .string()
+      .regex(
+        /^runs\/(?:permanent|draft\/\d+|(?:render-input|render-output)\/[a-f0-9-]{36})\/[a-f0-9]{64}$/,
+      ),
     contentType: z.enum([
       "image/png",
       "image/jpeg",

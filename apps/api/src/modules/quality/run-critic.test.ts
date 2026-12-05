@@ -5,6 +5,7 @@ import type { MediaAccess } from "../scene-media/media-access.js";
 import type { MediaAccounts } from "../scene-media/media-accounts.js";
 import type { MediaPorts } from "../scene-media/media-ports.js";
 import type { CriticEvidence } from "./critic-evidence.js";
+import { narrationPacingFailure } from "../composition/narration-timing.js";
 import { CriticPipeline } from "./critic.pipeline.js";
 import type { TextSpec } from "@reelforge/ai-providers";
 import { RunCritic } from "./run-critic.js";
@@ -21,11 +22,14 @@ function fixture(
   real = false,
   badClip = false,
   noRefs = false,
+  pacingFailure?: string,
+  acceptedReview?: unknown,
 ): {
   service: RunCritic;
   review: ReturnType<typeof vi.fn>;
   load: ReturnType<typeof vi.fn>;
   native: ReturnType<typeof vi.fn>;
+  settle: ReturnType<typeof vi.fn>;
 } {
   const ref = {
     assetId: "a",
@@ -51,6 +55,7 @@ function fixture(
     videoRun: { findMany: async (): Promise<never[]> => [] },
     videoRunStep: {
       findFirst: async (): Promise<null> => null,
+      findMany: async (): Promise<unknown[]> => (acceptedReview ? [acceptedReview] : []),
       updateMany: async (): Promise<void> => undefined,
     },
   };
@@ -68,6 +73,7 @@ function fixture(
   } as unknown as MediaAccess;
   const load = vi.fn(async () => ({
     final: Buffer.from("real fixture"),
+    ...(pacingFailure && { pacingFailure }),
     clips: [
       {
         id: "0",
@@ -114,12 +120,16 @@ function fixture(
   }));
   const dispatchTextAttempt: MediaAccounts["dispatchTextAttempt"] = (_context, _step, call) =>
     call(async () => undefined);
+  const settle = vi.fn(async () => undefined);
   const accounts = {
     begin: async () => ({ id: "paid", idempotencyKey: "idem" }),
     dispatchTextAttempt,
-    complete: async () => undefined,
+    complete: settle,
+    recoverUndispatched: async () => false,
   } as unknown as MediaAccounts;
-  const ports = { get: async () => ({ text: { completePaid: native } }) } as unknown as MediaPorts;
+  const ports = {
+    forRun: async () => ({ text: { completePaid: native } }),
+  } as unknown as MediaPorts;
   return {
     service: new RunCritic(
       access,
@@ -131,6 +141,7 @@ function fixture(
     review,
     load,
     native,
+    settle,
   };
 }
 const request = planningFixture();
@@ -197,17 +208,37 @@ describe("V6 worker critic", () => {
       vi.unstubAllEnvs();
     }
   });
-  it("records a targeted reshoot when measured clip evidence fails", async () => {
-    vi.stubEnv("GEMINI_TEXT_MODEL", "fixture");
-    try {
-      const t = fixture(undefined, true, true, true);
-      await expect(t.service.execute(context, run, brief, step)).resolves.toMatchObject({
-        criticPassed: false,
-        redo: { shots: ["0"], reedit: false },
-      });
-      expect(t.native).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+  it("records a targeted reshoot without paying for a review of a failed clip", async () => {
+    const t = fixture(undefined, true, true, true);
+    await expect(t.service.execute(context, run, brief, step)).resolves.toMatchObject({
+      criticPassed: false,
+      report: { recommendation: "REJECT", summary: "Local review failed: Shot 0: black frames" },
+      redo: { shots: ["0"] },
+    });
+    expect(t.native).not.toHaveBeenCalled();
+  });
+  it("rejects the 20.6s narration fixture without a new review and settles an admitted one", async () => {
+    const pacing = narrationPacingFailure("explainer", 30, [
+      { text: "facts", start: 20, end: 20.6 },
+    ]);
+    const accepted = {
+      id: "in-flight",
+      state: "RUNNING",
+      providerJobId: "job",
+      output: {
+        output: { hook: 8, coherence: 8, artifacts: 8, captionSync: 8, briefFit: 8, policy: 8 },
+        providerJobId: "job",
+        usage: {},
+      },
+    };
+    const t = fixture(undefined, true, true, false, false, pacing, accepted);
+    await expect(t.service.execute(context, run, brief, step)).resolves.toMatchObject({
+      criticPassed: false,
+      report: { recommendation: "REJECT", summary: expect.stringContaining("20.6s") },
+      details: { rubric: null, score: null },
+      redo: { shots: [] },
+    });
+    expect(t.settle).toHaveBeenCalledExactlyOnceWith(context, accepted, accepted.output);
+    expect(t.native).not.toHaveBeenCalled();
   });
 });

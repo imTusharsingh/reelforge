@@ -36,9 +36,12 @@ export class AutonomyController {
     @Param("workspaceId") workspaceId: string,
   ): Promise<unknown> {
     const context = await this.context(req, workspaceId);
-    return this.autonomy.store
-      .scoped(context)
-      .videoRun.findMany({ orderBy: { createdAt: "desc" }, take: 100 });
+    const rows = await this.autonomy.store.scoped(context).videoRun.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      include: { v9Slot: { select: { id: true } } },
+    });
+    return rows.map(({ v9Slot, ...run }) => ({ ...run, publishingSlotReserved: v9Slot !== null }));
   }
   @Get("usage")
   public async usage(

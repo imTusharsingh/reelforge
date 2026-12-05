@@ -3,34 +3,33 @@ import { useEffect, useRef, useState, type FormEvent, type JSX } from "react";
 import {
   defaultBudgetPolicy,
   type BriefInput,
-  OnboardingInputSchema,
-  type OnboardingInput,
 } from "../../../../packages/contracts/src/channel-brief";
 import {
   AudienceFields,
   CadenceFields,
+  ConfirmationFields,
   WizardActions,
   WizardProgress,
   StepLegend,
 } from "./onboarding-fields";
-import { BudgetFields } from "./fields";
 import { useWizardLocation } from "./wizard-location";
 import { BudgetPolicySchema } from "../../../../packages/contracts/src/foundations";
 import { Alert, Panel, StateMessage } from "../../components/ui/primitives";
 import { BrandLogo } from "../../components/brand-logo";
 import { StudioLink } from "../../components/studio-link";
 import type { Workspace } from "../../lib/api";
-import { UnsupportedNarrationLanguageError } from "./client";
+import { useGenerationKeys } from "../../components/studio-resources";
+import { GenerationKeyNotice } from "./generation-keys";
+import { GenerationKeyRequiredError, UnsupportedNarrationLanguageError } from "./client";
 
-import {
-  submissionCheckpoint,
-  SubmissionCheckpointError,
-  type Progress,
-  type SetupAction,
-} from "./wizard-attempt";
+import { SubmissionCheckpointError, type Progress, type PendingSetup } from "./wizard-attempt";
+import { useRestoredSubmission } from "./onboarding-restored";
+import { OnboardingProviderKeys } from "./onboarding-provider-keys";
 import { submitSetup } from "./wizard-submission";
-const audienceStep = OnboardingInputSchema.pick({ niche: true, audience: true, language: true });
-const cadenceStep = OnboardingInputSchema.pick({ voiceId: true, cadence: true });
+import { WizardInputSchema, channelNameLimit, type WizardInput } from "./wizard-input";
+
+const audienceStep = WizardInputSchema.omit({ voiceId: true, cadence: true });
+const cadenceStep = WizardInputSchema.pick({ voiceId: true, cadence: true });
 const normalizedLanguage = (language: string): string => language.trim().toLowerCase();
 
 export function Onboarding({
@@ -41,12 +40,14 @@ export function Onboarding({
   onComplete?: ((workspace: Workspace) => void) | undefined;
 }): JSX.Element {
   const state = useOnboardingState({ onComplete, workspace });
-  return <OnboardingView {...state} />;
+  return <OnboardingView {...state} onComplete={onComplete} />;
 }
 type OnboardingState = {
-  input: OnboardingInput;
-  setInput: (value: OnboardingInput) => void;
+  workspace: Workspace | undefined;
+  input: WizardInput;
+  setInput: (value: WizardInput) => void;
   busy: boolean;
+  pending: PendingSetup | undefined;
   error: string;
   languageError: string;
   queued: boolean;
@@ -59,8 +60,9 @@ type OnboardingState = {
   back: () => void;
   submit: (event: FormEvent) => Promise<void>;
 };
-function initialInput(): OnboardingInput {
+function initialInput(): WizardInput {
   return {
+    channelName: "",
     niche: "",
     audience: "",
     language: "English",
@@ -107,7 +109,7 @@ function useOnboardingState({
     setBudget,
   );
   const progress = useRef<Progress>({ key: "", ...(workspace ? { workspace } : {}) });
-  const { busy, error, queued, createdOnly, finish, setError } = useSetupSubmission(
+  const { busy, pending, error, queued, createdOnly, finish, setError } = useSetupSubmission(
     progress,
     budget,
     workspace?.id,
@@ -132,11 +134,13 @@ function useOnboardingState({
   });
   return {
     ...draft,
+    workspace,
     budget,
     setBudget,
     attempted,
     createdOnly,
     busy,
+    pending,
     error,
     queued,
     progress,
@@ -151,24 +155,27 @@ function useSetupSubmission(
   scope: string | undefined,
   onComplete: ((workspace: Workspace) => void) | undefined,
   repair: (message: string) => void,
-): Pick<OnboardingState, "busy" | "error" | "queued" | "createdOnly"> &
+): Pick<OnboardingState, "busy" | "pending" | "error" | "queued" | "createdOnly"> &
   Pick<SubmitState, "finish" | "setError"> {
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<PendingSetup>();
   const inFlight = useRef(false);
   const { restoring, completed, setCompleted } = useRestoredSubmission(progress, scope);
   const [error, setError] = useState("");
-  const finish = async (input: OnboardingInput, queue: boolean): Promise<void> => {
+  const finish = async (input: WizardInput, queue: boolean): Promise<void> => {
     if (inFlight.current || restoring) return;
     inFlight.current = true;
-    setBusy(true);
+    setPending({ action: queue ? "queue" : "create", checkpointAction: progress.current.action });
     try {
       const workspace = await submitSetup(input, progress.current, budget, queue, scope);
       setCompleted(progress.current.action);
-      onComplete?.(workspace);
+      if (queue || workspace.role !== "OWNER") onComplete?.(workspace);
     } catch (error) {
       if (error instanceof UnsupportedNarrationLanguageError) {
         repair(error.message);
-      } else if (error instanceof SubmissionCheckpointError) {
+      } else if (
+        error instanceof SubmissionCheckpointError ||
+        error instanceof GenerationKeyRequiredError
+      ) {
         setError(error.message);
       } else {
         setError(
@@ -177,11 +184,12 @@ function useSetupSubmission(
       }
     } finally {
       inFlight.current = false;
-      setBusy(false);
+      setPending(undefined);
     }
   };
   return {
-    busy: busy || restoring,
+    busy: !!pending || restoring,
+    pending,
     error,
     queued: completed !== undefined,
     createdOnly: completed === "create",
@@ -189,47 +197,23 @@ function useSetupSubmission(
     setError,
   };
 }
-function useRestoredSubmission(
-  progress: OnboardingState["progress"],
-  scope: string | undefined,
-): {
-  restoring: boolean;
-  completed: SetupAction | undefined;
-  setCompleted: (action: SetupAction | undefined) => void;
-} {
-  const [restoring, setRestoring] = useState(true);
-  const [completed, setCompleted] = useState<SetupAction>();
-  useEffect(() => {
-    let active = true;
-    const restored = { ...progress.current };
-    void submissionCheckpoint(restored, scope)
-      .then(() => {
-        if (!active) return;
-        progress.current = restored;
-        if (restored.completed) setCompleted(restored.action);
-      })
-      .catch(() => undefined) // Confirm rechecks before sending anything and can report the error.
-      .finally(() => {
-        if (active) setRestoring(false);
-      });
-    return (): void => {
-      active = false;
-    };
-  }, [progress, scope]);
-  return { restoring, completed, setCompleted };
-}
 function stepError(
   step: number,
-  { niche, audience, language, voiceId, cadence }: OnboardingInput,
+  { channelName, niche, audience, language, voiceId, cadence }: WizardInput,
   progress: Progress,
 ): { language: boolean; message: string } | undefined {
   const result =
     step === 0
-      ? audienceStep.safeParse({ niche, audience, language })
+      ? audienceStep.safeParse({ channelName, niche, audience, language })
       : cadenceStep.safeParse({ voiceId, cadence });
   if (!result.success) {
     if (result.error.issues.some((issue) => issue.path[0] === "language"))
       return { language: true, message: "Enter a narration language." };
+    if (result.error.issues.some((issue) => issue.path[0] === "channelName"))
+      return {
+        language: false,
+        message: `Enter a channel name (up to ${channelNameLimit} characters).`,
+      };
     return {
       language: false,
       message:
@@ -246,7 +230,16 @@ function stepError(
   )
     return { language: true, message: new UnsupportedNarrationLanguageError().message };
 }
-function OnboardingView({ error, queued, createdOnly, ...form }: OnboardingState): JSX.Element {
+function OnboardingView({
+  error,
+  queued,
+  createdOnly,
+  onComplete,
+  ...form
+}: OnboardingState & { onComplete: ((workspace: Workspace) => void) | undefined }): JSX.Element {
+  const createdWorkspace = form.progress.current.workspace;
+  if (queued && createdOnly && createdWorkspace?.role === "OWNER")
+    return <OnboardingProviderKeys workspace={createdWorkspace} onComplete={onComplete} />;
   if (queued)
     return (
       <StateMessage
@@ -260,7 +253,7 @@ function OnboardingView({ error, queued, createdOnly, ...form }: OnboardingState
 
   return (
     <Panel className="rf-wizard" aria-labelledby="onboarding-title">
-      <BrandLogo inverse />
+      <BrandLogo />
       <h1 id="onboarding-title">Create a Channel Brief</h1>
       <WizardProgress step={form.step} />
       {error && (
@@ -277,9 +270,11 @@ function OnboardingView({ error, queued, createdOnly, ...form }: OnboardingState
 }
 
 function OnboardingForm({
+  workspace,
   input,
   setInput,
   busy,
+  pending,
   languageError,
   budget,
   setBudget,
@@ -294,6 +289,9 @@ function OnboardingForm({
     if (step === 0 && languageError)
       form.current?.querySelector<HTMLElement>("#setup-language")?.focus();
   }, [step, languageError]);
+  const keys = useGenerationKeys(step === 2 ? workspace?.id : undefined);
+  const canQueue = !!workspace && keys.ready;
+  const retrying = progress.current.action === "queue";
   const editingLocked = !!progress.current.channelId && !progress.current.needsLanguageRepair;
   return (
     <form noValidate ref={form} onSubmit={submit} className="rf-form">
@@ -305,24 +303,24 @@ function OnboardingForm({
             setInput={setInput}
             languageError={languageError}
             attempted={attempted}
+            namesNewWorkspace={!workspace && !progress.current.workspaceId}
+            channelCreated={!!progress.current.channelId}
           />
         )}
         {step === 1 && <CadenceFields input={input} setInput={setInput} />}
-        {step === 2 && (
-          <>
-            <p>
-              {input.niche} · {input.audience} · {input.language} · {input.voiceId} ·{" "}
-              {input.cadence.localTime} ({input.cadence.timezone})
-            </p>
-            <p>
-              A typical 45-second Short is estimated at $4.13, with about $4.93 needed for the base
-              budget. Shot planning refines the estimate.
-            </p>
-            <BudgetFields policy={budget} onChange={setBudget} />
-          </>
-        )}
+        {step === 2 && <ConfirmationFields {...{ input, budget, setBudget }} />}
       </fieldset>
-      <WizardActions {...{ step, busy, editingLocked, progress, back }} />
+      {step === 2 && (
+        <GenerationKeyNotice
+          keys={keys}
+          owner={workspace?.role === "OWNER"}
+          newWorkspace={!workspace}
+        />
+      )}
+      <WizardActions
+        {...{ step, busy, pending, editingLocked, progress, back }}
+        canQueue={retrying || canQueue}
+      />
     </form>
   );
 }
@@ -331,7 +329,7 @@ type SubmitState = Pick<
   OnboardingState,
   "input" | "step" | "progress" | "budget" | "busy" | "queued"
 > & {
-  finish: (input: OnboardingInput, queue: boolean) => Promise<void>;
+  finish: (input: WizardInput, queue: boolean) => Promise<void>;
   setStep: (value: number) => void;
   setLanguageError: (value: string) => void;
   setError: (value: string) => void;
@@ -365,7 +363,7 @@ function wizardSubmit({
       }
       return;
     }
-    const validated = OnboardingInputSchema.safeParse(input);
+    const validated = WizardInputSchema.safeParse(input);
     if (!validated.success) {
       setError(validated.error.issues.map((issue) => issue.message).join(" "));
       return;

@@ -1,3 +1,5 @@
+import { persistWake } from "../runs/wake/wake-queue.js";
+import { rateLimitDelay } from "../runs/run-rate-limit-retry.js";
 import type { ProviderMediaDetails } from "@reelforge/ai-providers";
 import { isRenderStage } from "../runs/run-render-stage.js";
 import { rateLimitReason, retryRateLimitedShots } from "../runs/run-rate-limit-retry.js";
@@ -73,6 +75,7 @@ export async function finalizeFailed(
       await markStepFailed(db, current, providerJobId, cost, error);
       await settleEnvelope(db, run, amount, cost);
       const retryStepId = await failRunIfSettled(context, db, tx, run, current, error);
+      if (retryStepId && store.useWakeOutbox) await wakeRetry(db, tx, context, run, retryStepId);
       return {
         value: null,
         payload: {
@@ -275,4 +278,27 @@ async function settleEnvelope(db: Scoped, run: Run, amount: number, cost: number
 
 function currentStep(db: Scoped, run: Run, step: Step): Promise<Step> {
   return db.videoRunStep.findFirstOrThrow({ where: { id: step.id, runId: run.id } });
+}
+
+async function wakeRetry(
+  db: Scoped,
+  tx: Transaction,
+  context: Context,
+  run: Run,
+  retryStepId: string,
+): Promise<void> {
+  const replacement = await db.videoRunStep.findFirstOrThrow({
+    where: { id: retryStepId, runId: run.id },
+  });
+  await persistWake(
+    tx,
+    {
+      userId: context.userId,
+      workspaceId: run.workspaceId,
+      runId: run.id,
+      stepId: retryStepId,
+    },
+    run.revision + 1,
+    rateLimitDelay(replacement),
+  );
 }

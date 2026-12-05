@@ -26,9 +26,7 @@ export type CriticBrief = Readonly<{
 
 export type CriticResult = Readonly<{
   passed: boolean;
-  hardGates: ReadonlyArray<
-    Readonly<{ clipId: string; passed: boolean; reasons: ReadonlyArray<string> }>
-  >;
+  hardGates: readonly ClipGate[];
   rubric: QualityRubric;
   score: number;
   failedAxes: ReadonlyArray<keyof QualityRubric>;
@@ -36,12 +34,14 @@ export type CriticResult = Readonly<{
 
 const axes = ["hook", "coherence", "artifacts", "captionSync", "briefFit", "policy"] as const;
 
-export function critique(
-  clips: ReadonlyArray<CriticClip>,
-  brief: CriticBrief,
-  rubric: QualityRubric,
-): CriticResult {
-  const hardGates = clips.map((clip) => {
+export type ClipGate = Readonly<{
+  clipId: string;
+  passed: boolean;
+  reasons: readonly string[];
+}>;
+
+export function checkCriticClips(clips: readonly CriticClip[]): readonly ClipGate[] {
+  return clips.map((clip) => {
     const reasons: string[] = [];
     if (clip.probe.durationSeconds < 3 || clip.probe.durationSeconds > 10) reasons.push("duration");
     if (clip.probe.width * 16 !== clip.probe.height * 9) reasons.push("aspect");
@@ -51,6 +51,14 @@ export function critique(
       reasons.push("caption drift");
     return { clipId: clip.id, passed: reasons.length === 0, reasons };
   });
+}
+
+export function critique(
+  clips: ReadonlyArray<CriticClip>,
+  brief: CriticBrief,
+  rubric: QualityRubric,
+  hardGates = checkCriticClips(clips),
+): CriticResult {
   const lower = clips
     .map((clip) => `${clip.narrativeText} ${clip.visualDescription}`.toLowerCase())
     .join(" ");
@@ -73,7 +81,6 @@ export function critique(
 
 export type ReshootController = Readonly<{
   reshoot(clipId: string): Promise<void>;
-  reedit(): Promise<void>;
   remainingCents: number;
 }>;
 
@@ -121,17 +128,15 @@ export async function multimodalRubric(
   return QualityRubricSchema.parse(response.output);
 }
 
-export async function boundedRedo(
-  result: CriticResult,
+export async function boundedReshoot(
+  gates: readonly ClipGate[],
   controller: ReshootController,
 ): Promise<void> {
-  if (result.passed) return;
-  const failed = result.hardGates
+  const failed = gates
     .filter((gate) => gate.reasons.some((reason) => reason !== "caption drift"))
     .slice(0, 2);
   for (const gate of failed) {
     if (controller.remainingCents <= 0) return;
     await controller.reshoot(gate.clipId);
   }
-  if (failed.length === 0 && controller.remainingCents > 0) await controller.reedit();
 }

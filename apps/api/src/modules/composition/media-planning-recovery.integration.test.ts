@@ -1,45 +1,33 @@
+import { PlanningPromptService } from "../config/planning-prompt.service.js";
 import { report } from "../autonomy/autonomy.fixture.js";
 import { CriticStep } from "../quality/critic.step.js";
 import type { RunCritic } from "../quality/run-critic.js";
 import { criticTextPort } from "../quality/critic-text-port.js";
 import { existsSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Interactions, ProviderHttp } from "@reelforge/ai-providers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { defaultProviderModels, Interactions, ProviderHttp } from "@reelforge/ai-providers";
 import { RunsQueue } from "../runs/runs.queue.js";
 import { AssemblyManifestSchema, ShotSpecSchema } from "@reelforge/contracts";
-import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
+import { runsFixture } from "../runs/runs.fixture.js";
 import { scriptFixture, shotsFixture, planningFixture } from "../script/planning.fixture.js";
 import { ReferenceLibraryService } from "../reference-library/reference-library.service.js";
 import { AssetService } from "../asset/asset.service.js";
 import { fixtureMedia } from "./media-fixture.fixture.js";
-import { fakeMediaPorts } from "./media-recovery.fixture.js";
+import {
+  fakeMediaPorts,
+  fixtureSceneAlignment,
+  fixtureNarrator as narrator,
+  offlineMediaPorts,
+  requestUnchangedReedit,
+} from "./media-recovery.fixture.js";
 import { bindMedia } from "./media-bindings.fixture.js";
 
-const narrator = {
-  providerId: "gemini" as const,
-  voiceId: "fixture-voice",
-  language: "English",
-  pace: 1,
-};
-function offline(t: Tenant, outputs: unknown[] = []): ReturnType<typeof fakeMediaPorts> {
-  return fakeMediaPorts(
-    t.context.workspaceId,
-    t.storage,
-    { audio: Buffer.from("audio"), clip: Buffer.from("clip"), image: Buffer.from("image") },
-    outputs,
-  );
-}
 describe.skipIf(
   !process.env.DATABASE_URL ||
     !existsSync(process.env.FFMPEG_PATH ?? "/usr/bin/ffmpeg") ||
     !existsSync(process.env.FFPROBE_PATH ?? "/usr/bin/ffprobe"),
 )("V5 real offline video assembly on fake providers", () => {
   const fixture = runsFixture();
-  beforeEach(() => {
-    for (const key of ["VIDEO", "IMAGE", "TEXT", "TTS", "MUSIC"])
-      vi.stubEnv(`GEMINI_${key}_MODEL`, `fixture-${key}`);
-    vi.stubEnv("XAI_VIDEO_MODEL", "fixture-fallback");
-  });
   afterEach(() => vi.unstubAllEnvs());
   it("plans, generates six real clips, chains frames, assembles voice/music/captions and writes a complete <=$8 manifest", async () => {
     const t = await fixture.tenant("L2", 30, narrator, false);
@@ -52,6 +40,7 @@ describe.skipIf(
         transition: ordinal === 0 ? "crossfade" : "cut",
       }),
     );
+    using _aligned = fixtureSceneAlignment(shots);
     const bytes = await fixtureMedia();
     const native = fakeMediaPorts(t.context.workspaceId, t.storage, bytes, [
       scriptFixture(),
@@ -79,12 +68,17 @@ describe.skipIf(
     const writer = await t.db.videoRunStep.findFirstOrThrow({
       where: { runId: t.run.id, key: "media:text:scriptwriter" },
     });
-    vi.stubEnv("GEMINI_TEXT_MODEL", "changed-text-model");
+    await t.db.workspace.update({
+      where: { id: t.context.workspaceId },
+      data: { providerModels: { ...defaultProviderModels, text: "invalid-current-selection" } },
+    });
     bindMedia(t, native);
     await t.engine.process(job);
     await t.engine.process(job);
     const savedWriter = await t.db.videoRunStep.findUniqueOrThrow({ where: { id: writer.id } });
-    expect(savedWriter.output).toMatchObject({ result: { receipt: { modelId: "fixture-TEXT" } } });
+    expect(savedWriter.output).toMatchObject({
+      result: { receipt: { modelId: defaultProviderModels.text } },
+    });
     const steps = await t.store.scoped(t.context).videoRunStep.findMany({
       where: { runId: t.run.id, key: { startsWith: "shot-" } },
       orderBy: { key: "asc" },
@@ -105,7 +99,7 @@ describe.skipIf(
     await t.storage.deleteObject(object);
     const { assembly, renderer, access, accounts, ports } = bindMedia(t, native);
     const render = vi.spyOn(renderer, "render");
-    await expect(ports.get(t.context, shot)).rejects.toThrow();
+    await expect(ports.get(t.context, t.run, shot)).rejects.toThrow();
     const admitted = await t.db.videoRunStep.findUniqueOrThrow({ where: { id: first.id } });
     const download = vi.spyOn(native.omni, "fetch");
     const write = vi.spyOn(t.artifacts, "put");
@@ -223,8 +217,19 @@ describe.skipIf(
       access.modules,
       () => ({ execute: review }) as unknown as RunCritic,
     ).onModuleInit();
+    await review(t.context, current, t.brief, null, 1);
+    review.mockClear();
+    const dispatch = vi.spyOn(accounts, "dispatchTextAttempt");
+    await requestUnchangedReedit(t);
     await expect(t.engine.process(job)).rejects.toThrow("processes the reshoot");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(render).toHaveBeenCalledTimes(1);
     const rows = t.store.scoped(t.context).videoRunStep;
+    // A genuine reshoot must still invalidate a legacy archive based on the saved manifest.
+    await rows.updateMany({
+      where: { runId: current.id, key: "local:assembly" },
+      data: { input: {} },
+    });
     const reshoot = await rows.findFirstOrThrow({
       where: { runId: current.id, key: "shot-1", attempt: 3 },
     });
@@ -270,34 +275,30 @@ describe.skipIf(
     async (kind) => {
       const t = await fixture.tenant("L2", 30, narrator, false);
       const invalid = { ...scriptFixture(), wordCount: 1 };
-      const native = offline(t, [invalid, invalid]);
-      const { accounts } = bindMedia(t, native);
+      const native = offlineMediaPorts(t, [invalid, invalid]);
+      const { access, accounts } = bindMedia(t, native);
       const submit = vi.spyOn(native.text, "complete");
       const job = t.runs.job(t.context, t.run.id);
       await t.engine.process(job);
       if (kind === "saved") {
         const run = await t.store.get(t.context, t.run.id);
+        const { prompt, receipt: promptVersion } = await access.modules
+          .get(PlanningPromptService, { strict: false })
+          .capture(t.context, run.channelId, "scriptwriter");
         const step = await accounts.begin(
           t.context,
           run,
           "media:text:scriptwriter",
-          {},
+          { prompt, promptVersion },
           17,
           "fixture-TEXT",
           true,
         );
+        const spec = { prompt, jsonSchema: {}, parse: (value: unknown): unknown => value };
         const result = await accounts.dispatchTextAttempt(t.context, step, (sent) =>
-          native.text.completePaid!(
-            {
-              prompt: "write",
-              jsonSchema: {},
-              parse: (value) => value,
-            },
-            step.idempotencyKey,
-            sent,
-          ),
+          native.text.completePaid!(spec, step.idempotencyKey, sent),
         );
-        await accounts.complete(t.context, step, result);
+        await accounts.complete(t.context, step, { ...result, promptVersion });
       }
       await expect(t.engine.process(job)).rejects.toThrow("Incorrect script word count");
       await expect(t.engine.process(job)).resolves.toBeNull();
@@ -334,7 +335,7 @@ describe.skipIf(
     const shots = shotsFixture({ ...planningFixture(), runId: t.run.id, brief: t.brief }).map(
       (shot) => ({ ...shot, workspaceId: t.context.workspaceId, durationSeconds: 5 }),
     );
-    const native = offline(t, [
+    const native = offlineMediaPorts(t, [
       scriptFixture(),
       shots,
       { character: null, styleFrame: "Leaves", keyframePrompts: shots.slice(1).map(() => "Leaf") },

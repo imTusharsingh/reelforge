@@ -61,7 +61,9 @@ export function PostDetail({ postId }: { postId: string }): JSX.Element {
         <>
           <Panel>
             <h2>
-              <Badge tone={statusTone(post.status)}>{post.dryRun ? "Dry run" : post.status}</Badge>{" "}
+              <Badge tone={post.dryRun ? "neutral" : statusTone(post.status)}>
+                {post.dryRun ? "Dry run" : post.status}
+              </Badge>{" "}
               {post.scheduledAt ? new Date(post.scheduledAt).toLocaleString() : "Unscheduled draft"}
             </h2>
             <p>
@@ -73,18 +75,20 @@ export function PostDetail({ postId }: { postId: string }): JSX.Element {
             </p>
           </Panel>
           {post.destinations.map((destination) => {
+            const dryRun = destination.lastErrorCode === "PUBLISH_DRY_RUN";
             return (
               <Panel key={destination.id}>
                 <h2>
                   {destination.platform} ·{" "}
-                  <Badge tone={statusTone(destination.status)}>
-                    {destination.lastErrorCode === "PUBLISH_DRY_RUN"
-                      ? "Dry run"
-                      : destination.status}
+                  <Badge tone={dryRun ? "neutral" : statusTone(destination.status)}>
+                    {dryRun ? "Dry run" : destination.status}
                   </Badge>
                 </h2>
-                {destination.remotePostId && <p>Platform post ID: {destination.remotePostId}</p>}
-                {destination.publishedAt && (
+                {dryRun && <p>Nothing was uploaded or published.</p>}
+                {!dryRun && destination.remotePostId && (
+                  <p>Platform post ID: {destination.remotePostId}</p>
+                )}
+                {!dryRun && destination.publishedAt && (
                   <p>Published {new Date(destination.publishedAt).toLocaleString()}</p>
                 )}
                 {destination.lastErrorMessage && (

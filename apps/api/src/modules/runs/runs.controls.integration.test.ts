@@ -257,7 +257,7 @@ suite("V3 approval, caps and retention", () => {
     expect(result.videoRunId).toBe(t.run.id);
     expect(result.totals.currencies[0]).toMatchObject({ reservedMinor: 0, committedMinor: 20 });
   });
-  it("keeps final and manifest forever and expires draft storage after 14 days", async () => {
+  it("keeps the rendered cover with the final and manifest while draft images still expire", async () => {
     const t = await fixture.tenant();
     const now = Date.now();
     const draft = await t.artifacts.put(
@@ -278,8 +278,18 @@ suite("V3 approval, caps and retention", () => {
       Buffer.from("manifest"),
       "application/json",
     );
+    const legacyCover = await t.artifacts.put(
+      t.context,
+      "refs",
+      Buffer.from("cover"),
+      "image/jpeg",
+    );
+    const cover = await t.artifacts.putCover(t.context, Buffer.from("cover"));
+    expect(cover.expiresAt).toBeNull();
+    expect(cover.objectKey).not.toBe(legacyCover.objectKey);
     expect(final.expiresAt).toBeNull();
     expect(manifest.expiresAt).toBeNull();
+    const descriptors = [draft, final, manifest, legacyCover, cover];
     const step = await t.store.scoped(t.context).videoRunStep.create({
       data: {
         workspaceId: t.context.workspaceId,
@@ -287,7 +297,7 @@ suite("V3 approval, caps and retention", () => {
         key: "retention",
         idempotencyKey: `${t.run.id}:retention`,
         input: {},
-        output: { storageArtifacts: [draft, final, manifest] },
+        output: { storageArtifacts: descriptors },
       },
     });
     const clock = vi.spyOn(Date, "now").mockReturnValue(now + 16 * 86400000);
@@ -302,9 +312,18 @@ suite("V3 approval, caps and retention", () => {
           objectKey: final.objectKey,
         }),
       ).toEqual(Buffer.from("draft"));
-      expect(
-        t.artifacts.views(t.context, t.run.id, step.id, [draft, final, manifest]),
-      ).toHaveLength(2);
+      await expect(
+        t.storage.getObject({
+          workspaceId: t.context.workspaceId,
+          objectKey: legacyCover.objectKey,
+        }),
+      ).rejects.toThrow();
+      await expect(
+        t.storage.getObject({ workspaceId: t.context.workspaceId, objectKey: cover.objectKey }),
+      ).resolves.toEqual(Buffer.from("cover"));
+      const views = t.artifacts.views(t.context, t.run.id, step.id, descriptors);
+      expect(views).toHaveLength(3);
+      expect(views).toContainEqual(expect.objectContaining({ kind: "refs", expiresAt: null }));
       const expired = { ...draft, expiresAt: new Date(now - 1).toISOString() };
       expect(ArtifactSchema.parse(expired).kind).toBe("keyframes");
     } finally {

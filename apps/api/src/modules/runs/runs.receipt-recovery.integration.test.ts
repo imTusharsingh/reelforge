@@ -365,7 +365,7 @@ describe.skipIf(!process.env.DATABASE_URL)("shot receipt recovery", () => {
     ).toMatchObject({ responseMetadata: { providerJobId: "accepted" } });
     const enqueue = vi.fn<RunsQueue["enqueue"]>();
     t.runs.queue = { enqueue } as unknown as RunsQueue;
-    await t.engine.recover();
+    await t.engine.recover({ settlementsOnly: true });
     const jobs = enqueue.mock.calls.filter(([payload]) => payload.runId === run.id);
     expect(jobs.map(([payload]) => payload.stepId)).toEqual([shot.id]);
     await t.engine.process(jobs[0]![0]);

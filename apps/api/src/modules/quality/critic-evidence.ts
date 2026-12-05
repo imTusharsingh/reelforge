@@ -1,3 +1,4 @@
+import { narrationPacingFailure } from "../composition/narration-timing.js";
 import { Injectable } from "@nestjs/common";
 import { AlignedWordSchema, AssemblyManifestSchema, type ChannelBrief } from "@reelforge/contracts";
 import { z } from "zod";
@@ -27,6 +28,7 @@ export class CriticEvidence {
     clips: CriticClip[];
     final: Buffer;
     plan: Plan;
+    pacingFailure?: string;
   }> {
     const artifacts = await this.assembly.artifacts(context, run);
     const final = artifacts.find(
@@ -67,7 +69,13 @@ export class CriticEvidence {
       throw new Error("Alignment manifest mismatch");
     // V5 burns the captions in and currently persists only word alignment.
     const drift = captionsBytes ? captionDriftMs(words, captionsBytes.toString("utf8")) : null;
-    return { clips: await this.clips(context, manifest, plan, drift), final: finalBytes, plan };
+    const pacingFailure = narrationPacingFailure(brief.formatKey, manifest.durationSeconds, words);
+    return {
+      clips: await this.clips(context, manifest, plan, drift),
+      final: finalBytes,
+      plan,
+      ...(pacingFailure && { pacingFailure }),
+    };
   }
   private async clips(
     context: Context,

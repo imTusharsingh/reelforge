@@ -5,29 +5,27 @@ export function PageHeading({
   title,
   children,
   actions,
-  hero = false,
+  tourAnchor,
 }: {
   label?: string;
   title: string;
   children?: ReactNode;
   actions?: ReactNode;
-  hero?: boolean;
+  tourAnchor?: string;
 }): JSX.Element {
   return (
-    <header className={hero ? "rf-page-heading rf-page-heading--hero" : "rf-page-heading"}>
+    <header className="rf-page-heading">
       <div className="rf-heading-copy">
         {label && <p className="rf-eyebrow">{label}</p>}
-        <h1>{title}</h1>
+        <h1 data-tour-anchor={tourAnchor}>{title}</h1>
         {children && <p>{children}</p>}
       </div>
       {actions && <div className="rf-heading-actions">{actions}</div>}
-      {hero && (
-        <div className="rf-hero-art" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-        </div>
-      )}
+      <div className="rf-hero-art" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </div>
     </header>
   );
 }

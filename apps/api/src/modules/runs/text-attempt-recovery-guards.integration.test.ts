@@ -204,12 +204,21 @@ test.each([503, undefined, null, "401", 403])(
 
 test("a worker sweep between preparation and authorization leaves the live sender eligible", async () => {
   const { t, accounts, step } = await runtimeFixture(fixture);
+  const { revision } = await t.store.get(t.context, step.runId);
   await t.engine.recover();
+  await t.engine.recover();
+  expect((await t.store.get(t.context, step.runId)).revision).toBe(revision);
+  const prepared = await snapshot(t, step);
+  expect(prepared.journal.map(({ kind }) => kind)).toEqual(["PREPARED"]);
+  expect(prepared.reservations).toHaveLength(0);
   const post = vi.fn(accepted());
   await expect(
     accounts.dispatchTextAttempt(t.context, step, invocation(step, post)),
   ).resolves.toMatchObject({ output: { draft: "fixture" } });
   expect(post).toHaveBeenCalledOnce();
+  const settled = await snapshot(t, step);
+  expect(settled.reservations).toMatchObject([{ status: "COMMITTED", committedMinor: 7n }]);
+  expect(settled.budget).toMatchObject({ reservedMinor: 0, spentMinor: 7 });
 });
 
 test("journals a typed response while the handoff spool is still writing", async () => {

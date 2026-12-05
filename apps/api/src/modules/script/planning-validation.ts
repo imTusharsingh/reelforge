@@ -38,7 +38,9 @@ export function validatePlanningShots(
       shot.firstFrameFrom.previousShotOrdinal !== ordinal - 1
     )
       throw new Error("Chaining must use the preceding shot");
-    screenPlanningContent(request, JSON.stringify(shot));
+    const { negativePrompt, ...depictions } = shot;
+    screenPlanningContent(request, JSON.stringify(depictions));
+    screenPlanningContent(request, negativePrompt, "exclusion");
   });
   if (script) {
     const transcript = planningTranscript(script);

@@ -1,4 +1,4 @@
-# ReelForge Design System
+# ReelFurnace Design System
 **Version:** 1.1 (M21 review candidate)  
 **Owner:** Product / Design  
 **Applies to:** M21-M30 core product UI; M31-M34 extensions inherit the same system.
@@ -7,7 +7,7 @@
 
 ## 1. Product and brand character
 
-ReelForge is a creator's production studio: it helps people move from an idea to a finished, reviewed, published short-form video. The interface should feel like a serious creative tool with the clarity of a well-run production desk.
+ReelFurnace is a creator's production studio: it helps people move from an idea to a finished, reviewed, published short-form video. The interface should feel like a serious creative tool with the clarity of a well-run production desk.
 
 **Brand attributes**
 - **Editorial:** strong hierarchy, purposeful typography, considered whitespace.

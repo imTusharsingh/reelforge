@@ -10,6 +10,51 @@ const fixture = runsFixture();
 const narrator = { providerId: "gemini", voiceId: "narrator", language: "English", pace: 1 };
 afterEach(() => vi.unstubAllEnvs());
 
+it.skipIf(!process.env.DATABASE_URL)(
+  "keeps legacy narration complete when a paused render can resume",
+  async () => {
+    const t = await fixture.tenant("L2", 30, narrator);
+    await generating(t);
+    const run = await t.db.videoRun.update({
+      where: { id: t.run.id },
+      data: { state: "ASSEMBLING" },
+    });
+    const native = fakeMediaPorts(
+      t.context.workspaceId,
+      t.storage,
+      { audio: Buffer.from("audio"), clip: Buffer.from("clip"), image: Buffer.from("image") },
+      [],
+    );
+    const { jobs } = bindMedia(t, native);
+    const submit = vi.spyOn(native.tts, "submit");
+    vi.spyOn(native.tts, "poll").mockResolvedValueOnce("running");
+    const fetch = vi.spyOn(native.tts, "fetch");
+    await expect(
+      jobs.tick(
+        t.context,
+        run,
+        "narration",
+        native.tts,
+        { text: "Existing job", voice: narrator.voiceId },
+        4,
+        "fixture-TTS",
+        "channel-narrator:v1",
+        30,
+      ),
+    ).resolves.toBeNull();
+    await t.db.videoRun.update({ where: { id: run.id }, data: { pauseReason: "EMERGENCY_STOP" } });
+    await expect(
+      t.engine.process({ ...t.runs.job(t.context, run.id), assembly: true, collectOnly: true }),
+    ).resolves.toBeNull();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.any(String), undefined);
+    expect(submit).toHaveBeenCalledOnce();
+    expect(await t.store.get(t.context, run.id)).toMatchObject({
+      state: "ASSEMBLING",
+      pauseReason: "EMERGENCY_STOP",
+    });
+  },
+);
+
 it.skipIf(!process.env.DATABASE_URL).each([
   [false, false],
   [true, false],

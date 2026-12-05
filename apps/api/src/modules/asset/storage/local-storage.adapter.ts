@@ -1,35 +1,29 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  link,
+  mkdir,
+  open,
+  opendir,
+  stat,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { sha256Hex } from "./checksum.js";
-import { StorageObjectNotFoundError } from "./storage.port.js";
+import { StorageObjectAlreadyExistsError, StorageObjectNotFoundError } from "./storage.port.js";
 import type {
+  DirectorCopy,
   StoragePort,
   StorageReader,
   StoragePutInput,
   StoragePutResult,
 } from "./storage.port.js";
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const SAFE_OBJECT_KEY = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+import { StoragePathError, workspaceObjectKey } from "./storage-path.js";
 
-export class StoragePathError extends Error {
-  public constructor(message: string) {
-    super(message);
-    this.name = "StoragePathError";
-  }
-}
-
-function assertSafeObjectKey(objectKey: string): void {
-  if (objectKey.length === 0 || objectKey.length > 512)
-    throw new StoragePathError("Object key must be between 1 and 512 characters");
-  if (!SAFE_OBJECT_KEY.test(objectKey))
-    throw new StoragePathError("Object key contains unsupported characters");
-  if (objectKey.includes("..") || objectKey.includes("\\") || objectKey.startsWith("/"))
-    throw new StoragePathError("Object key must be a relative path without traversal segments");
-  if (objectKey.split("/").some((segment) => segment === "" || segment === "." || segment === ".."))
-    throw new StoragePathError("Object key must not contain empty or traversal segments");
-}
+export { StoragePathError } from "./storage-path.js";
 
 /**
  * Real filesystem storage adapter for local development and tests. It writes
@@ -51,7 +45,14 @@ export class LocalFilesystemStorageAdapter implements StoragePort {
     const temporary = `${destination}.${randomUUID()}.tmp`;
     try {
       await writeFile(temporary, input.body, { mode: 0o600, flag: "wx" });
-      await rename(temporary, destination);
+      if (input.ifAbsent) {
+        await link(temporary, destination).catch((error: unknown) => {
+          if (typeof error === "object" && error && "code" in error && error.code === "EEXIST")
+            throw new StorageObjectAlreadyExistsError();
+          throw error;
+        });
+        await rm(temporary, { force: true });
+      } else await rename(temporary, destination);
     } catch (error) {
       await rm(temporary, { force: true }).catch(() => undefined);
       throw error;
@@ -96,6 +97,56 @@ export class LocalFilesystemStorageAdapter implements StoragePort {
     }
   }
 
+  public async *listRenderReceipts(
+    input: { workspaceId: string; objectKey: string },
+    maxBytes: number,
+  ): AsyncGenerator<StoragePutResult> {
+    const root = this.resolveWorkspaceObject(input.workspaceId, input.objectKey);
+    const directory = await opendir(root).catch((error: unknown) => {
+      if (isMissingFile(error)) return null;
+      throw error;
+    });
+    if (!directory) return;
+    for await (const entry of directory) {
+      if (!entry.isFile() || !/^[a-f0-9]{64}$/u.test(entry.name)) continue;
+      const size = (
+        await stat(resolve(root, entry.name)).catch((error: unknown) => {
+          if (isMissingFile(error)) return null;
+          throw error;
+        })
+      )?.size;
+      if (size && size <= maxBytes)
+        yield {
+          objectKey: input.objectKey + "/" + entry.name,
+          checksumSha256: entry.name,
+          byteSize: size,
+        };
+    }
+  }
+
+  public async *listDirectorCopies(input: {
+    workspaceId: string;
+    objectKey: string;
+  }): AsyncGenerator<DirectorCopy> {
+    const directory = await opendir(
+      this.resolveWorkspaceObject(input.workspaceId, input.objectKey),
+    ).catch((error: unknown) => {
+      if (!isMissingFile(error)) throw error;
+      return null;
+    });
+    if (!directory) return;
+    for await (const entry of directory) {
+      if (!entry.isFile() || !/^[0-9a-f-]{36}\.json$/u.test(entry.name)) continue;
+      const objectKey = `${input.objectKey}/${entry.name}`;
+      const location = { workspaceId: input.workspaceId, objectKey };
+      yield {
+        objectKey,
+        read: (): Promise<Buffer> => this.getObject(location),
+        retire: (): Promise<void> => this.deleteObject(location),
+      };
+    }
+  }
+
   public async getObject(input: { workspaceId: string; objectKey: string }): Promise<Buffer> {
     try {
       return await readFile(this.resolveWorkspaceObject(input.workspaceId, input.objectKey));
@@ -110,11 +161,9 @@ export class LocalFilesystemStorageAdapter implements StoragePort {
   }
 
   private resolveWorkspaceObject(workspaceId: string, objectKey: string): string {
-    if (!UUID_PATTERN.test(workspaceId))
-      throw new StoragePathError("Workspace ID must be a UUID before it is used in a storage path");
-    assertSafeObjectKey(objectKey);
+    const key = workspaceObjectKey(workspaceId, objectKey);
     const workspaceRoot = resolve(this.root, workspaceId);
-    const destination = resolve(workspaceRoot, objectKey);
+    const destination = resolve(this.root, key);
     if (destination !== workspaceRoot && !destination.startsWith(`${workspaceRoot}${sep}`))
       throw new StoragePathError("Object key resolves outside the workspace storage root");
     return destination;

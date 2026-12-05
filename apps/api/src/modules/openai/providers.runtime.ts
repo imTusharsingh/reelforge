@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import {
   capabilityCatalog,
-  providerModels,
+  defaultProviderModels,
+  type ProviderModels,
   ProviderHttp,
   Interactions,
   OmniVideo,
@@ -25,8 +26,10 @@ import type { ShotSpec } from "@reelforge/contracts";
 import type { WorkspaceContext } from "../identity/identity.types.js";
 import { STORAGE_PORT, type StoragePort } from "../asset/storage/storage.port.js";
 import { ProviderArtifacts } from "./provider-artifacts.js";
-import { ProviderKeys, type Vendor } from "./provider-keys.js";
+import { ProviderKeyUnavailable, ProviderKeys, type Vendor } from "./provider-keys.js";
 import { ProviderVideoHealth } from "./provider-video-health.js";
+import type { ProviderKeyPins } from "./provider-key-version.js";
+import { WorkspaceModels } from "./workspace-models.js";
 import { ProviderLedger } from "./provider-ledger.js";
 
 @Injectable()
@@ -46,22 +49,31 @@ export class ProvidersRuntime {
     private readonly ledger: ProviderLedger,
     private readonly health: ProviderVideoHealth,
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
+    @Optional() private readonly workspaceModels?: WorkspaceModels,
   ) {}
+  public modelSelection(context: WorkspaceContext): Promise<ProviderModels> {
+    return this.workspaceModels?.resolve(context) ?? Promise.resolve(defaultProviderModels);
+  }
   public async ports(
     context: WorkspaceContext,
     references: ReferenceResolver,
+    pins?: ProviderKeyPins,
+    pinnedModels?: ProviderModels,
   ): Promise<{
     assertKey: (vendor: Vendor) => void;
     omni: OmniVideo;
     grok: GrokVideo;
     image: NanoBanana;
     text: GeminiText;
+    textModel: string;
     tts: GeminiTts;
     music: LyriaMusic;
   }> {
-    const models = providerModels(process.env);
-    const gemini = await this.keys.resolve(context, "gemini");
-    const xai = await this.keys.resolve(context, "xai");
+    const models = pinnedModels ?? (await this.modelSelection(context));
+    const [gemini, xai] = await Promise.all([
+      this.readCredential(context, "gemini", pins?.gemini),
+      this.readCredential(context, "xai", pins?.xai),
+    ]);
     const catalog = capabilityCatalog(context.workspaceId, models, {
       gemini: !!gemini,
       xai: !!xai,
@@ -78,9 +90,23 @@ export class ProvidersRuntime {
       grok: new GrokVideo(http.xai, store, catalog[5]!, references),
       image: new NanoBanana(client, models.image),
       text: new GeminiText(client, models.text),
+      textModel: models.text,
       tts: new GeminiTts(client, models.tts),
       music: new LyriaMusic(client, models.music),
     };
+  }
+  private async readCredential(
+    context: WorkspaceContext,
+    vendor: Vendor,
+    version?: string | null,
+  ): Promise<string | undefined> {
+    try {
+      return await this.keys.resolve(context, vendor, version);
+    } catch (error) {
+      // Only this provider's port fails closed. Never replace a missing or unreadable pin.
+      if (error instanceof ProviderKeyUnavailable) return undefined;
+      throw error;
+    }
   }
   public async router(
     context: WorkspaceContext,

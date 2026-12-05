@@ -14,9 +14,11 @@ function fixture(language: string): {
   runs: RunsService;
   context: Context;
   id: string;
+  document: ReturnType<typeof defaultBrief>;
   findFirst: Mock;
   count: Mock;
   transaction: Mock;
+  requireGenerationKey: Mock;
 } {
   const id = randomUUID();
   const workspaceId = randomUUID();
@@ -36,6 +38,7 @@ function fixture(language: string): {
   const findFirst = vi.fn().mockResolvedValue(null);
   const count = vi.fn().mockResolvedValue(0);
   const transaction = vi.fn().mockRejectedValue(new Error("Run creation reached"));
+  const requireGenerationKey = vi.fn();
   const runs = new RunsService(
     {
       scoped: () => ({
@@ -45,9 +48,10 @@ function fixture(language: string): {
       db: { $transaction: transaction },
     } as unknown as RunsStore,
     {} as RunsArtifacts,
+    { requireGenerationKey, pinGenerationKeys: vi.fn() },
   );
   const context: Context = { workspaceId, userId: randomUUID(), role: "OWNER" };
-  return { runs, context, id, findFirst, count, transaction };
+  return { runs, context, id, document, findFirst, count, transaction, requireGenerationKey };
 }
 
 beforeEach(() => {
@@ -65,16 +69,43 @@ it("rejects an unsupported narration before opening a new run transaction", asyn
   expect(transaction).not.toHaveBeenCalled();
 });
 
-it("keeps idempotent replay usable even when a pinned voice is no longer available", async () => {
-  const { runs, context, id, findFirst, transaction } = fixture("Spanish");
-  const existing = { id: "existing-run", channelBriefId: id };
-  findFirst.mockResolvedValueOnce(existing);
-  await expect(runs.create(context, id, "existing")).resolves.toBe(existing);
-  expect(transaction).not.toHaveBeenCalled();
-});
+it.each([undefined, 450])(
+  "keeps idempotent replay usable when a pinned voice is unavailable (approved cap: %s)",
+  async (approvedMaxMinor) => {
+    const { runs, context, id, document, findFirst, count, transaction, requireGenerationKey } =
+      fixture("Spanish");
+    const existing = {
+      id: "existing-run",
+      channelBriefId: id,
+      inputSnapshot: {
+        brief: document,
+        actorId: context.userId,
+        ...(approvedMaxMinor !== undefined && { approvedMaxMinor }),
+      },
+    };
+    findFirst.mockResolvedValue(existing);
+    await expect(runs.create(context, id, "existing", approvedMaxMinor)).resolves.toBe(existing);
+    const differentCap = approvedMaxMinor === undefined ? 450 : undefined;
+    await expect(runs.create(context, id, "existing", differentCap)).rejects.toThrow(
+      "Idempotency key reused with different input",
+    );
+    expect(count).not.toHaveBeenCalled();
+    expect(requireGenerationKey).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+  },
+);
 
 it("lets Italian reach ordinary run creation when its local voice is available", async () => {
   const { runs, context, id, transaction } = fixture("Italian");
   await expect(runs.create(context, id, "new-run")).rejects.toThrow("Run creation reached");
   expect(transaction).toHaveBeenCalledOnce();
+});
+
+it("checks workspace credentials before opening the run and event transaction", async () => {
+  const { runs, context, id, transaction, requireGenerationKey } = fixture("Italian");
+  const noKey = new Error("Workspace Gemini key required");
+  requireGenerationKey.mockRejectedValue(noKey);
+  await expect(runs.create(context, id, "without-credentials")).rejects.toBe(noKey);
+  expect(requireGenerationKey).toHaveBeenCalledWith(context);
+  expect(transaction).not.toHaveBeenCalled();
 });

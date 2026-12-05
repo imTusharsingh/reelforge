@@ -1,6 +1,10 @@
 import { NarratorPaceSchema, type PlanningRequest } from "@reelforge/contracts";
 /** Local preflight runs before dispatch; all generated prompts are screened again before images. */
-export function screenPlanningContent(request: PlanningRequest, content: string): void {
+export function screenPlanningContent(
+  request: PlanningRequest,
+  content: string,
+  kind: "depiction" | "exclusion" = "depiction",
+): void {
   const normalized = content.normalize("NFKC").toLocaleLowerCase("en");
   const banned = [
     ...request.brief.guardrails.bannedTopics,
@@ -9,9 +13,23 @@ export function screenPlanningContent(request: PlanningRequest, content: string)
   ];
   if (banned.some((topic) => normalized.includes(topic.normalize("NFKC").toLocaleLowerCase("en"))))
     throw new Error("Banned topic or visual");
+  // Generic deny-list entries don't depict a subject. Free-form clauses and
+  // named people or brands are still screened, even in the exclusion field.
+  const subjects =
+    kind === "exclusion"
+      ? normalized
+          .split(/[,;\n]/u)
+          .filter(
+            (entry) =>
+              !/^(?:(?:photorealistic )?real (?:person|people)|celebrity(?: likeness)?|brand(?: logos?)?)$/u.test(
+                entry.trim(),
+              ),
+          )
+          .join(",")
+      : normalized;
   if (
     /\b(real person|celebrity|brand|elon musk|taylor swift|donald trump|barack obama|narendra modi|nike|apple inc|coca-cola|disney|microsoft|google|adidas|adele|beyoncé|drake|marie curie|albert einstein|steve jobs)\b/iu.test(
-      normalized,
+      subjects,
     )
   )
     throw new Error("Real people and brands are prohibited");

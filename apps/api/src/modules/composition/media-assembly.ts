@@ -1,4 +1,6 @@
-import { saveAssemblyOutput } from "./assembly-archive.js";
+import { hasAdmittedFargateRender } from "../../render-task/run-render-claim.js";
+import { runProviderModels } from "../openai/run-provider-models.js";
+import { assemblyOutput } from "./assembly-archive.js";
 import {
   assertSavedCaptionFit,
   rejectInvalidSavedCaptionPlan,
@@ -6,34 +8,29 @@ import {
 import { AUDIO_KEYS, acceptedAudio, failedAudio } from "../runs/run-audio.js";
 import {
   artifactTooLarge,
-  assertAssemblyCost,
   assertCurrentAssemblyCost,
-  publicationPrices,
   assemblyReceipts,
   selectedShotReceipts,
-  missingShotReceipt,
 } from "./assembly-receipts.js";
-import { createHash } from "node:crypto";
 import { z } from "zod";
-import { Injectable, PayloadTooLargeException } from "@nestjs/common";
+import { Inject, Injectable, Optional, PayloadTooLargeException } from "@nestjs/common";
 import { maxDeliveryBytes } from "../asset/content-delivery.js";
-import { hasOpenRenderStage, isRenderStage } from "../runs/run-render-stage.js";
-import {
-  AssemblyManifestSchema,
-  ShotSpecSchema,
-  planningTranscript,
-  type ChannelBrief,
-  type MediaReceipt,
-} from "@reelforge/contracts";
+import { isRenderStage, terminalRenderFailure } from "../runs/run-render-stage.js";
+import { ShotSpecSchema, planningTranscript, type ChannelBrief } from "@reelforge/contracts";
 import { type Context, type Run, type Step, type Artifact } from "../runs/runs.types.js";
 import { MediaAccess } from "../scene-media/media-access.js";
-import { MediaJobs } from "../scene-media/media-jobs.js";
+import { MediaJobs, type AudioDrainPurpose } from "../scene-media/media-jobs.js";
 import { MediaPorts } from "../scene-media/media-ports.js";
 import { MediaPlanning } from "../scene-media/media-planning.js";
+import { narrationCut, narrationDeliveryDuration } from "./fitted-narration.js";
+import { submitNarration } from "./narration-job.js";
 import { audioCosts } from "../scene-media/media-prices.js";
 import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import { LocalAssemblyFailure, localRenderFailure } from "./local-assembly-failure.js";
 import { MediaRenderer } from "./media-render.js";
+import { STORAGE_PORT, type StoragePort } from "../asset/storage/storage.port.js";
+import { publishAssembly, type AssemblyPublication } from "./assembly-publication.js";
+import { stagedAssembly } from "./staged-assembly.js";
 const audioRecoveryDuration = z.number().positive().max(120);
 const admittedMusicInput = z.object({ spec: z.object({ durationSeconds: audioRecoveryDuration }) });
 const pinnedDuration = z.object({
@@ -51,18 +48,11 @@ export class MediaAssembly {
     private readonly ports: MediaPorts,
     private readonly planning: MediaPlanning,
     private readonly renderer: MediaRenderer,
+    @Optional() @Inject(STORAGE_PORT) private readonly storage?: StoragePort,
   ) {}
   public async execute(context: Context, run: Run, brief: ChannelBrief): Promise<Artifact[]> {
-    const existing = await this.artifacts(context, run);
-    await assertCurrentAssemblyCost(this.access.runs.store.scoped(context), run.id);
-    if (existing.length) {
-      if (!existing.some((a) => a.kind === "manifest"))
-        throw new LocalAssemblyFailure(
-          "ASSEMBLY_ARTIFACT_TOO_LARGE",
-          "Assembly manifest exceeds delivery budget",
-        );
-      return existing;
-    }
+    const existing = await this.cachedForExecution(context, run);
+    if (existing.length) return existing;
     const plan = await this.planning
       .saved(context, run, brief)
       .catch(rejectInvalidSavedCaptionPlan);
@@ -80,121 +70,66 @@ export class MediaAssembly {
       run.id,
       plan.manifest.shots.map((shot) => shot.ordinal),
     );
+    const delivery = await narrationDeliveryDuration(db, run.id, plan.manifest.shots);
+    const { narration, music } = await this.audio(context, run, brief, transcript, delivery);
+    const lengths = await narrationCut(db, run.id, plan.manifest.shots, narration.receipt);
     const clips = plan.manifest.shots.map((shot, i) => ({
       receipt: selected[i]!,
-      seconds: shot.durationSeconds,
+      seconds: lengths?.[i] ?? shot.durationSeconds,
       transition: shot.transition,
     }));
-    const { narration, music } = await this.audio(context, run, brief, transcript, seconds);
     await assertCurrentAssemblyCost(db, run.id);
     const receipts = [...(await assemblyReceipts(db, run.id)), ...selected];
-    const rendered = await this.renderer
-      .render({
-        workspaceId: context.workspaceId,
-        clips,
-        narration: narration.receipt,
-        music: music.receipt,
-        transcript,
-        language: brief.languages.narration,
-        pace: brief.narratorVoice.pace,
-      })
-      .catch((error: unknown) => {
-        throw localRenderFailure(error);
-      });
-    if (rendered.video.byteLength > maxDeliveryBytes) throw artifactTooLarge();
-    return this.persist(context, run, brief, plan, receipts, rendered).catch((error: unknown) => {
-      if (error instanceof PayloadTooLargeException) throw artifactTooLarge();
-      throw error;
-    });
-  }
-  private manifest(
-    context: Context,
-    run: Run,
-    brief: ChannelBrief,
-    plan: NonNullable<Awaited<ReturnType<MediaPlanning["saved"]>>>,
-    totalCostMinor: number,
-    receipts: MediaReceipt[],
-    rendered: Awaited<ReturnType<MediaRenderer["render"]>>,
-  ): ReturnType<typeof AssemblyManifestSchema.parse> {
-    return AssemblyManifestSchema.parse({
-      schemaVersion: "1.0",
+    const inputs = {
       workspaceId: context.workspaceId,
-      runId: run.id,
-      briefId: brief.id,
-      briefVersion: brief.version,
-      durationSeconds: rendered.duration,
-      width: 1080,
-      height: 1920,
-      fps: 24,
-      videoCodec: "h264",
-      narrationLanguage: brief.languages.narration,
-      receipts,
-      words: rendered.words,
-      promptVersions: plan.manifest.prompts,
-      totalCostMinor,
-      videoChecksumSha256: createHash("sha256").update(rendered.video).digest("hex"),
-    });
+      clips,
+      narration: narration.receipt,
+      music: music.receipt,
+      transcript,
+      language: brief.languages.narration,
+      pace: brief.narratorVoice.pace,
+    };
+    return this.renderAndPublish({ context, run, brief, plan, receipts }, inputs);
   }
-  private async persist(
-    context: Context,
-    run: Run,
-    brief: ChannelBrief,
-    plan: NonNullable<Awaited<ReturnType<MediaPlanning["saved"]>>>,
-    receipts: MediaReceipt[],
-    rendered: Awaited<ReturnType<MediaRenderer["render"]>>,
+
+  private async renderAndPublish(
+    publication: Omit<AssemblyPublication, "access" | "rendered" | "staged">,
+    inputs: Parameters<MediaRenderer["render"]>[0],
   ): Promise<Artifact[]> {
-    const artifacts = await this.storeRender(context, rendered);
-    const saved = await this.access.runs.store.mutate<Artifact[] | null>(
-      context,
-      run.id,
-      "assembly_created",
-      async (db, current) => {
-        if (isRenderStage(run.state) && !(await hasOpenRenderStage(db, current, run.state)))
-          throw new AssemblyInterrupted(null);
-        const cached = await db.videoRunStep.findFirst({
-          where: { runId: run.id, key: "local:assembly" },
-        });
-        if (cached) return { value: null, payload: { replay: true } };
-        const prices = await publicationPrices(db, run.id, receipts);
-        if (!prices) throw missingShotReceipt();
-        const budget = await db.budgetEnvelope.findFirstOrThrow({ where: { runId: run.id } });
-        assertAssemblyCost(budget.spentMinor);
-        const manifest = this.manifest(
-          context,
-          run,
-          brief,
-          plan,
-          budget.spentMinor,
-          prices,
-          rendered,
-        );
-        const descriptor = await this.access.artifacts.put(
-          context,
-          "manifest",
-          Buffer.from(JSON.stringify(manifest)),
-          "application/json",
-        );
-        const storageArtifacts = [...artifacts, descriptor];
-        await saveAssemblyOutput(db, run, current.revision, storageArtifacts);
-        return { value: storageArtifacts, payload: {} };
-      },
-    );
-    return saved.value ?? this.artifacts(context, run);
-  }
-  private async storeRender(
-    context: Context,
-    rendered: Awaited<ReturnType<MediaRenderer["render"]>>,
-  ): Promise<Artifact[]> {
-    return Promise.all([
-      this.access.artifacts.put(context, "final", rendered.video, "video/mp4"),
-      this.access.artifacts.put(context, "refs", rendered.cover, "image/jpeg"),
-      this.access.artifacts.put(
-        context,
-        "captions",
-        Buffer.from(JSON.stringify(rendered.words)),
-        "application/json",
-      ),
-    ]);
+    const { run, context, plan } = publication;
+    const staged =
+      run.state === "ASSEMBLING" &&
+      (process.env.LOCAL_STAGED_RENDER === "1" ||
+        process.env.RENDER_EXECUTOR === "fargate" ||
+        (await hasAdmittedFargateRender(this.access.runs.store.scoped(context), run.id)))
+        ? await stagedAssembly({
+            store: this.access.runs.store,
+            context,
+            run,
+            renderer: this.renderer,
+            storage: this.storage,
+            checkRenderStop: () => this.access.boundary.check(context, run),
+            inputs,
+            ordinals: plan.manifest.shots.map((shot) => shot.ordinal),
+          })
+        : undefined;
+    const rendered =
+      staged?.rendered ??
+      (await this.renderer.render(inputs).catch((error: unknown) => {
+        throw localRenderFailure(error);
+      }));
+    if (rendered.video.byteLength > maxDeliveryBytes) throw artifactTooLarge();
+    return publishAssembly({
+      access: this.access,
+      ...publication,
+      rendered,
+      staged,
+    })
+      .then((saved) => saved ?? this.artifacts(context, run))
+      .catch((error: unknown) => {
+        if (error instanceof PayloadTooLargeException) throw artifactTooLarge();
+        throw error;
+      });
   }
   private async audio(
     context: Context,
@@ -204,19 +139,17 @@ export class MediaAssembly {
     seconds: number,
   ): Promise<AssemblyAudio> {
     if (!brief.narratorVoice) throw new Error("Narrator required");
-    const ports = await this.ports.get(context);
+    const ports = await this.ports.forRun(context, run);
     const costs = audioCosts(seconds);
     await this.drainFailedAudio(context, run, ports, seconds);
     const [narration, music] = await Promise.allSettled([
-      this.jobs.tick(
+      submitNarration(
+        this.jobs,
         context,
         run,
-        "narration",
         ports.tts,
-        { text: transcript, voice: brief.narratorVoice.voiceId },
-        costs.narration,
-        process.env.GEMINI_TTS_MODEL ?? "",
-        "channel-narrator:v1",
+        brief.narratorVoice.voiceId,
+        transcript,
         seconds,
       ),
       this.jobs.tick(
@@ -231,7 +164,7 @@ export class MediaAssembly {
           durationSeconds: seconds,
         },
         costs.music,
-        process.env.GEMINI_MUSIC_MODEL ?? "",
+        runProviderModels(run.inputSnapshot).music,
         "instrumental-bed:v1",
         seconds,
       ),
@@ -253,7 +186,7 @@ export class MediaAssembly {
   ): Promise<void> {
     const failed = await failedAudio(this.access.runs.store.scoped(context), run.id);
     if (failed) {
-      await this.drainAudio(context, run, ports, seconds);
+      await this.drainAudio(context, run, ports, seconds, "settlement-only");
       const db = this.access.runs.store.scoped(context);
       if (
         (await db.videoRunStep.findFirst({
@@ -276,9 +209,17 @@ export class MediaAssembly {
       .safeParse(shots.map((row) => row.document));
     // A malformed storyboard must not strand an already submitted audio job.
     const seconds = parsed.success
-      ? parsed.data.reduce((total, shot) => total + shot.durationSeconds, 0)
+      ? await narrationDeliveryDuration(db, run.id, parsed.data)
       : await this.savedAudioDuration(context, run, accepted);
-    await this.drainAudio(context, run, await this.ports.get(context), seconds, accepted);
+    const closed = run.state === "CANCELED" || !!(await terminalRenderFailure(db, run));
+    await this.drainAudio(
+      context,
+      run,
+      await this.ports.forRun(context, run),
+      seconds,
+      closed ? "settlement-only" : "may-render",
+      accepted,
+    );
     return (await acceptedAudio(db, this.access.runs.store.db, run)).length ? 12000 : null;
   }
 
@@ -308,6 +249,7 @@ export class MediaAssembly {
     run: Run,
     ports: Awaited<ReturnType<MediaPorts["get"]>>,
     seconds: number,
+    purpose: AudioDrainPurpose,
     accepted?: Step[],
   ): Promise<void> {
     const active =
@@ -321,8 +263,8 @@ export class MediaAssembly {
       }));
     for (const step of active) {
       if (step.key === "media:narration")
-        await this.jobs.drainAudio(context, step, ports.tts, seconds);
-      else await this.jobs.drainAudio(context, step, ports.music, seconds);
+        await this.jobs.drainAudio(context, step, ports.tts, seconds, purpose);
+      else await this.jobs.drainAudio(context, step, ports.music, seconds, purpose);
     }
   }
   private async failAssembly(context: Context, run: Run, failure: Step): Promise<never> {
@@ -375,11 +317,37 @@ export class MediaAssembly {
     await this.access.runs.events?.publish(result.event);
     throw new AssemblyInterrupted(result.value ? 12000 : null);
   }
+  private async cachedForExecution(context: Context, run: Run): Promise<Artifact[]> {
+    const cached = await this.archivedAssembly(context, run);
+    const existing = this.access.artifacts.descriptors(cached);
+    await assertCurrentAssemblyCost(this.access.runs.store.scoped(context), run.id);
+    if (existing.length) {
+      if (!existing.some((a) => a.kind === "manifest")) {
+        const archive = assemblyOutput.safeParse(cached).data;
+        if (archive?.pendingManifest && !archive.manifestArchiveInvalid)
+          throw new LocalAssemblyFailure(
+            "ASSEMBLY_MANIFEST_PENDING",
+            "The saved render is ready, but its updated manifest has not been stored yet.",
+            true,
+          );
+        throw new LocalAssemblyFailure(
+          "ASSEMBLY_ARTIFACT_TOO_LARGE",
+          "Assembly manifest exceeds delivery budget",
+        );
+      }
+    }
+    return existing;
+  }
+
   public async artifacts(context: Context, run: Run): Promise<Artifact[]> {
+    return this.access.artifacts.descriptors(await this.archivedAssembly(context, run));
+  }
+
+  private async archivedAssembly(context: Context, run: Run): Promise<Step["output"] | undefined> {
     await this.access.artifacts.refreshManifests(context, run.id);
     const step = await this.access.runs.store.scoped(context).videoRunStep.findFirst({
       where: { runId: run.id, key: "local:assembly", state: "SUCCEEDED" },
     });
-    return this.access.artifacts.descriptors(step?.output);
+    return step?.output;
   }
 }

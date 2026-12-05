@@ -5,18 +5,50 @@ import { Field, SelectField, TextAreaField } from "../../components/ui/primitive
 type Props = { value: BriefInput; onChange: (value: BriefInput) => void; offerL3: boolean };
 export function IdentityFields({ value, onChange, offerL3 }: Props): JSX.Element {
   return (
-    <fieldset>
-      <legend>Channel direction</legend>
-      {(["topic", "niche", "audience"] as const).map((key) => (
-        <Field
-          key={key}
-          id={`brief-${key}`}
-          label={key[0]!.toUpperCase() + key.slice(1)}
-          required
-          value={value[key]}
-          onChange={(e) => onChange({ ...value, [key]: e.target.value })}
-        />
-      ))}
+    <fieldset aria-label="Channel direction fields">
+      <TextAreaField
+        id="brief-topic"
+        label="Topic"
+        hint="Describe what your Shorts are about."
+        required
+        rows={4}
+        value={value.topic}
+        onChange={(event) => onChange({ ...value, topic: event.target.value })}
+      />
+      <Field
+        id="brief-niche"
+        label="Niche"
+        required
+        value={value.niche}
+        onChange={(event) => onChange({ ...value, niche: event.target.value })}
+      />
+      <TextAreaField
+        id="brief-audience"
+        label="Audience"
+        required
+        rows={2}
+        value={value.audience}
+        onChange={(event) => onChange({ ...value, audience: event.target.value })}
+      />
+      <LanguageFields value={value} onChange={onChange} />
+      <Field
+        id="target-duration"
+        label="Target video length (seconds)"
+        type="number"
+        min={30}
+        max={45}
+        required
+        hint="Choose a target between 30 and 45 seconds."
+        value={value.targetDurationSeconds}
+        onChange={(e) => onChange({ ...value, targetDurationSeconds: Number(e.target.value) })}
+      />
+      <AutonomyField {...{ value, onChange, offerL3 }} />
+    </fieldset>
+  );
+}
+function LanguageFields({ value, onChange }: Omit<Props, "offerL3">): JSX.Element {
+  return (
+    <>
       {(["script", "narration", "captions"] as const).map((key) => (
         <Field
           key={key}
@@ -40,25 +72,12 @@ export function IdentityFields({ value, onChange, offerL3 }: Props): JSX.Element
           }
         />
       ))}
-      <Field
-        id="target-duration"
-        label="Target video length (seconds)"
-        type="number"
-        min={30}
-        max={45}
-        required
-        hint="Choose a target between 30 and 45 seconds."
-        value={value.targetDurationSeconds}
-        onChange={(e) => onChange({ ...value, targetDurationSeconds: Number(e.target.value) })}
-      />
-      <AutonomyField {...{ value, onChange, offerL3 }} />
-    </fieldset>
+    </>
   );
 }
 export function ScheduleBudget({ value, onChange }: Omit<Props, "offerL3">): JSX.Element {
   return (
-    <fieldset>
-      <legend>Cadence and budget</legend>
+    <fieldset aria-label="Schedule and budget fields">
       <Field
         id="shorts-per-day"
         label="Shorts per day"
@@ -99,8 +118,7 @@ export function ScheduleBudget({ value, onChange }: Omit<Props, "offerL3">): JSX
 }
 export function StyleFields({ value, onChange }: Omit<Props, "offerL3">): JSX.Element {
   return (
-    <fieldset>
-      <legend>Style bible and guardrails</legend>
+    <fieldset aria-label="Style and guardrail fields">
       <Field
         id="visual-style"
         label="Visual style"

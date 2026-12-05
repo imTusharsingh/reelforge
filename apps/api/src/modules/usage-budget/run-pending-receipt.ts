@@ -1,3 +1,4 @@
+import { PENDING_RENDER_RECEIPT_HOLD_PREFIX } from "../runs/run-render-stage.js";
 import {
   lockVideoJob,
   mergeVideoEvidence,
@@ -84,7 +85,9 @@ const pendingPrice = z
   })
   .strict();
 
-export function pendingCorrection(step: Step): VideoReceipt | null {
+export function pendingCorrection(
+  step: Pick<Step, "key" | "state" | "output" | "error" | "providerId" | "providerJobId">,
+): VideoReceipt | null {
   const marker = terminalBilledShot(step)
     ? z.object({ pendingRefusalBill: z.unknown().optional() }).parse(step.output ?? {})
         .pendingRefusalBill
@@ -132,7 +135,7 @@ export function carryRefusalBill(step: Step): { output: Json } | Record<never, n
 }
 
 export function correctionHold(stepId: string): string {
-  return `RECONCILE_REQUIRED: pending receipt correction (${stepId})`;
+  return `${PENDING_RENDER_RECEIPT_HOLD_PREFIX}${stepId})`;
 }
 
 function receiptMarker(step: Step, receipt: VideoReceipt): z.infer<typeof pendingPrice> {

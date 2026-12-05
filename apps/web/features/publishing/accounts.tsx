@@ -4,9 +4,17 @@ import { useEffect, useState, type JSX } from "react";
 import { useActiveWorkspace } from "../../components/studio-workspace-context";
 import { useNotify } from "../../components/ui/notifications";
 import { Alert, Badge, Button, Field, Panel, SelectField } from "../../components/ui/primitives";
-import { isEditableRole } from "./model";
+import { isEditableRole, type PlatformAvailability } from "./model";
+import {
+  AccountRefreshNotice,
+  YouTubeAccountCard,
+  type AccountAction,
+} from "./youtube-account-card";
+import styles from "./youtube-connection.module.css";
 import { usePublishingClient } from "./session";
 import { useAccountLists } from "./use-account-lists";
+
+type ActiveAction = "connect" | "reconcile" | "retry-list" | `${AccountAction}:${string}`;
 
 export function Accounts(): JSX.Element {
   const workspace = useActiveWorkspace();
@@ -15,11 +23,12 @@ export function Accounts(): JSX.Element {
   const notify = useNotify();
   const { items, available, channels, replaceAccounts, hideRevoked, load } = useAccountLists(api);
   const [channel, setChannel] = useState("");
-  const platform = "YOUTUBE";
+  const platform = available.find((item) => item.platform === "YOUTUBE");
   const [remoteAccountId, setRemoteAccountId] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const loading = useInitialAccountLoad(load, setError);
+  const [active, setActive] = useState<ActiveAction | null>(null);
+  const busy = active !== null;
+  const { state: initialLoad, retry: retryInitialLoad } = useInitialAccountLoad(load);
   const [notice, setNotice] = useState("");
   const [refreshNotice, setRefreshNotice] = useState("");
   const [pending, setPending] = useState(() => api.pendingAccountScopes());
@@ -27,7 +36,7 @@ export function Accounts(): JSX.Element {
   const locked = busy || pending.length > 0;
   const reconcile = async (): Promise<void> => {
     if (busy) return;
-    setBusy(true);
+    setActive("reconcile");
     setError("");
     try {
       replaceAccounts(await api.reconcileAccounts());
@@ -35,7 +44,7 @@ export function Accounts(): JSX.Element {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to refresh accounts.");
     } finally {
-      setBusy(false);
+      setActive(null);
     }
   };
   const acknowledge = (): void => {
@@ -51,12 +60,13 @@ export function Accounts(): JSX.Element {
   useConnectFeedback(notify, setNotice);
 
   const act = async <T,>(
+    action: ActiveAction,
     operation: () => Promise<T>,
     success: string,
     onCompleted?: (result: T) => void,
   ): Promise<void> => {
     if (!editable || locked) return;
-    setBusy(true);
+    setActive(action);
     setError("");
     setNotice("");
     setRefreshNotice("");
@@ -79,14 +89,14 @@ export function Accounts(): JSX.Element {
       onCompleted?.(result);
       await refreshLists(success);
     } finally {
-      setBusy(false);
+      setActive(null);
     }
   };
 
   const refreshLists = async (completed: string, retry = false): Promise<void> => {
     if (retry) {
       if (busy) return;
-      setBusy(true);
+      setActive("retry-list");
     }
     try {
       await load();
@@ -95,7 +105,7 @@ export function Accounts(): JSX.Element {
     } catch {
       setRefreshNotice(completed);
     } finally {
-      if (retry) setBusy(false);
+      if (retry) setActive(null);
     }
   };
 
@@ -103,13 +113,14 @@ export function Accounts(): JSX.Element {
     targetChannel: string,
     targetPlatform: string,
     accountId: string,
+    action: ActiveAction = "connect",
   ): Promise<void> => {
     if (!editable || locked || !targetChannel || !accountId) return;
     if (!available.some((item) => item.platform === targetPlatform && item.connectable)) {
       setError("Connection is unavailable for this platform.");
       return;
     }
-    setBusy(true);
+    setActive(action);
     setError("");
     setNotice("");
     try {
@@ -119,21 +130,12 @@ export function Accounts(): JSX.Element {
       setError(cause instanceof Error ? cause.message : "Connection failed.");
       setPending(api.pendingAccountScopes());
       setInspected(false);
-      setBusy(false);
+      setActive(null);
     }
   };
 
   return (
     <section className="rf-stack">
-      <header className="rf-page-heading">
-        <h2>YouTube connection</h2>
-        <p>Connect a YouTube account to publish approved Shorts.</p>
-      </header>
-      {!editable && (
-        <Alert tone="warning" title="Read-only">
-          An owner or editor can connect, refresh, and disconnect accounts.
-        </Alert>
-      )}
       {error && (
         <Alert tone="danger" title="Request failed">
           {error}
@@ -143,11 +145,12 @@ export function Accounts(): JSX.Element {
         <AccountRefreshNotice
           completed={refreshNotice}
           busy={busy}
+          refreshing={active === "retry-list"}
           retry={() => void refreshLists(refreshNotice, true)}
         />
       )}
       {notice && (
-        <Alert tone="warning" title="Connection status">
+        <Alert tone="warning" title="YouTube connection incomplete">
           {notice}
         </Alert>
       )}
@@ -155,7 +158,12 @@ export function Accounts(): JSX.Element {
         <Alert tone="warning" title="Previous account action may still be pending">
           Refresh and inspect the saved account status before another action.
           <div className="rf-action-row">
-            <Button disabled={busy} onClick={() => void reconcile()}>
+            <Button
+              disabled={busy}
+              loading={active === "reconcile"}
+              loadingLabel="Refreshing accounts…"
+              onClick={() => void reconcile()}
+            >
               Refresh accounts
             </Button>
             <Button disabled={busy || !inspected} onClick={acknowledge}>
@@ -164,168 +172,210 @@ export function Accounts(): JSX.Element {
           </div>
         </Alert>
       )}
-      <Panel>
-        <h3>Publishing availability</h3>
-        {loading ? (
-          <p role="status">Checking YouTube availability…</p>
-        ) : available.length === 0 ? (
-          <p>No platform capabilities are configured.</p>
+      <Panel aria-labelledby="youtube-connection-title">
+        <div className={styles.sectionHeading}>
+          <h2 id="youtube-connection-title">YouTube connection</h2>
+          {!editable && <Badge>Read only</Badge>}
+        </div>
+        {!editable && <p>Only workspace owners and editors can manage connections.</p>}
+        {initialLoad === "loading" ? (
+          <p role="status">Loading YouTube connections…</p>
+        ) : initialLoad === "failed" ? (
+          <div className="rf-stack">
+            <p role="alert">Couldn’t load your YouTube connections.</p>
+            <Button tone="secondary" onClick={retryInitialLoad}>
+              Retry loading connections
+            </Button>
+          </div>
+        ) : items.length === 0 ? (
+          <p>No YouTube channels are connected.</p>
         ) : (
-          <ul>
-            {available.map((item) => (
-              <li key={item.platform}>
-                <strong>{item.platform}</strong>{" "}
-                <Badge tone={item.connectable ? "success" : "neutral"}>
-                  {item.connectable ? "connectable" : "connection unavailable"}
-                </Badge>{" "}
-                <Badge tone={item.publishable ? "success" : "warning"}>
-                  {item.publishable ? "publishable" : "publishing unavailable"}
-                </Badge>
-                {item.reasonCode ? <span> · {item.reasonCode}</span> : null}
-              </li>
+          <ul className={styles.accountList}>
+            {items.map((account) => (
+              <YouTubeAccountCard
+                key={account.id}
+                account={account}
+                channelName={channels.find((item) => item.id === account.channelId)?.name}
+                {...(editable && {
+                  actions: {
+                    locked,
+                    isPending: (action: AccountAction): boolean =>
+                      active === `${action}:${account.id}`,
+                    canReconnect: Boolean(platform?.connectable),
+                    check: () =>
+                      void act(
+                        `check:${account.id}`,
+                        () => api.checkAccountHealth(account.id),
+                        "Connection checked.",
+                      ),
+                    refresh: () =>
+                      void act(
+                        `refresh:${account.id}`,
+                        () => api.refreshAccount(account.id),
+                        "Channel details refreshed.",
+                      ),
+                    reconnect: () =>
+                      void connect(
+                        account.channelId,
+                        account.platform,
+                        account.remoteAccountId,
+                        `reconnect:${account.id}`,
+                      ),
+                    disconnect: () =>
+                      void act(
+                        `disconnect:${account.id}`,
+                        () => api.revokeAccount(account.id),
+                        "Account disconnected.",
+                        hideRevoked,
+                      ),
+                  },
+                })}
+              />
             ))}
           </ul>
         )}
       </Panel>
-      {editable && (
-        <Panel>
-          <h3>Connect YouTube</h3>
-          <SelectField
-            id="publish-channel"
-            label="Channel"
-            value={channel}
-            onChange={(event) => setChannel(event.target.value)}
-          >
-            <option value="">Choose a channel</option>
-            {channels.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </SelectField>
-          <Field
-            id="remote-account"
-            label="Platform account ID"
-            value={remoteAccountId}
-            onChange={(event) => setRemoteAccountId(event.target.value)}
-            hint="The account is authorized by the platform; no password or token is entered here."
-          />
-          <Button
-            disabled={
-              locked ||
-              !channel ||
-              !platform ||
-              !remoteAccountId.trim() ||
-              !available.some((item) => item.platform === platform && item.connectable)
-            }
-            loading={busy}
-            onClick={() => void connect(channel, platform, remoteAccountId.trim())}
-          >
-            Connect
-          </Button>
+      {editable && initialLoad === "ready" && (
+        <Panel aria-labelledby="youtube-connect-title">
+          <h3 id="youtube-connect-title">
+            {items.length ? "Connect another YouTube channel" : "Connect a YouTube channel"}
+          </h3>
+          {!platform?.connectable ? (
+            <p>
+              YouTube connection isn’t available in this workspace. Ask your ReelFurnace
+              administrator for help.
+            </p>
+          ) : (
+            <form
+              className={styles.connectForm}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void connect(channel, "YOUTUBE", remoteAccountId.trim());
+              }}
+            >
+              <SelectField
+                id="publish-channel"
+                label="ReelFurnace channel"
+                value={channel}
+                onChange={(event) => setChannel(event.target.value)}
+                required
+              >
+                <option value="">Choose a channel</option>
+                {channels.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </SelectField>
+              <Field
+                id="remote-account"
+                label="YouTube channel ID"
+                value={remoteAccountId}
+                onChange={(event) => setRemoteAccountId(event.target.value)}
+                hint="Use your YouTube channel ID, not your @handle. You’ll authorize access on YouTube next."
+                required
+              />
+              <div className="rf-action-row">
+                <Button
+                  type="submit"
+                  disabled={locked || !channel || !remoteAccountId.trim() || !platform?.connectable}
+                  loading={active === "connect"}
+                  loadingLabel="Opening YouTube…"
+                >
+                  Continue to YouTube
+                </Button>
+              </div>
+            </form>
+          )}
         </Panel>
       )}
-      <Panel>
-        <h3>Connected accounts</h3>
-        {loading ? (
-          <p role="status">Loading accounts…</p>
-        ) : items.length === 0 ? (
-          <p>No accounts connected.</p>
-        ) : (
-          <ul className="rf-account-list">
-            {items.map((account) => (
-              <li key={account.id} className="rf-account-card">
-                <h3>{account.displayName}</h3>
-                <p>
-                  {account.platform} ·{" "}
-                  <Badge tone={account.health === "HEALTHY" ? "success" : "warning"}>
-                    {account.health}
-                  </Badge>{" "}
-                  · {account.status}
-                  {account.username ? ` · ${account.username}` : ""}
-                </p>
-                <p className="rf-account-id">Account ID: {account.remoteAccountId}</p>
-                {editable && (
-                  <div className="rf-action-row">
-                    <Button
-                      tone="secondary"
-                      disabled={locked}
-                      onClick={() =>
-                        void act(() => api.refreshAccount(account.id), "Account refreshed.")
-                      }
-                    >
-                      Refresh
-                    </Button>
-                    <Button
-                      tone="secondary"
-                      disabled={locked}
-                      onClick={() =>
-                        void act(
-                          () => api.checkAccountHealth(account.id),
-                          "Account health checked.",
-                        )
-                      }
-                    >
-                      Check health
-                    </Button>
-                    <Button
-                      tone="secondary"
-                      disabled={
-                        locked ||
-                        !available.some(
-                          (item) => item.platform === account.platform && item.connectable,
-                        )
-                      }
-                      onClick={() =>
-                        void connect(account.channelId, account.platform, account.remoteAccountId)
-                      }
-                    >
-                      Reconnect
-                    </Button>
-                    <Button
-                      tone="danger"
-                      disabled={locked}
-                      onClick={() => {
-                        if (window.confirm(`Disconnect ${account.displayName}?`))
-                          void act(
-                            () => api.revokeAccount(account.id),
-                            "Account disconnected.",
-                            hideRevoked,
-                          );
-                      }}
-                    >
-                      Disconnect
-                    </Button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Panel>
+      {initialLoad === "ready" && <PublishingAvailability status={platform} />}
     </section>
   );
 }
 
-function useInitialAccountLoad(
-  load: () => Promise<void>,
-  setError: (value: string) => void,
-): boolean {
-  const [loading, setLoading] = useState(true);
+function PublishingAvailability({
+  status,
+}: {
+  status: PlatformAvailability | undefined;
+}): JSX.Element {
+  const studioDryRun = status?.studioShortsMode === "DRY_RUN";
+  return (
+    <Panel aria-labelledby="studio-publishing-title">
+      <div className={styles.sectionHeading}>
+        <h3 id="studio-publishing-title">Studio publishing</h3>
+        {status && <Badge tone="info">{studioDryRun ? "Dry run only" : "Export only"}</Badge>}
+      </div>
+      <p>
+        {!status
+          ? "Publishing availability could not be confirmed."
+          : studioDryRun
+            ? "Scheduled Shorts are simulated. Nothing is uploaded to YouTube."
+            : "You can export Shorts. Live uploads from Studio are unavailable."}
+      </p>
+      {status && (
+        <details className={styles.details}>
+          <summary>Legacy upload settings</summary>
+          <p>
+            Legacy render uploads:{" "}
+            {status.legacyUploadMode === "LIVE"
+              ? "Live upload configured"
+              : status.legacyUploadMode === "DRY_RUN"
+                ? "Dry run only"
+                : status.legacyUploadMode === "UNAVAILABLE"
+                  ? "Unavailable"
+                  : "Mode not reported"}
+          </p>
+        </details>
+      )}
+    </Panel>
+  );
+}
+
+type AccountLoad = {
+  state: "loading" | "ready" | "failed";
+  retry: () => void;
+};
+
+function useInitialAccountLoad(load: () => Promise<void>): AccountLoad {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{
+    load: typeof load;
+    attempt: number;
+    state: "ready" | "failed";
+  }>();
   useEffect(() => {
     let active = true;
-    void load()
-      .catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : "Unable to load accounts.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const finish = (state: "ready" | "failed"): void => {
+      if (active) setResult({ load, attempt, state });
+    };
+    void load().then(
+      () => finish("ready"),
+      () => finish("failed"),
+    );
     return (): void => {
       active = false;
     };
-  }, [load, setError]);
-  return loading;
+  }, [load, attempt]);
+  return {
+    state: result?.load === load && result.attempt === attempt ? result.state : "loading",
+    retry: () => setAttempt((current) => current + 1),
+  };
+}
+
+function oauthFeedback(code: string): string {
+  switch (code) {
+    case "STATE_EXPIRED":
+      return "This connection request expired. Start a new connection from this page.";
+    case "STATE_INVALID":
+      return "We couldn’t verify this connection request. Start again from this page.";
+    case "ACCESS_DENIED":
+      return "YouTube access wasn’t granted. Start again and allow access if you want to connect.";
+    case "PLATFORM_NOT_CONFIGURED":
+      return "YouTube connection isn’t configured. Ask your ReelFurnace administrator for help.";
+    default:
+      return "We couldn’t finish connecting to YouTube. Try connecting again. If it still fails, ask your ReelFurnace administrator for help.";
+  }
 }
 
 function useConnectFeedback(
@@ -335,29 +385,8 @@ function useConnectFeedback(
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("oauthError");
-    if (code) setNotice(`Connection failed: ${code}. Try connecting again.`);
+    if (code) setNotice(oauthFeedback(code));
     else if (params.has("connected"))
       notify({ tone: "success", title: "YouTube account connected." });
   }, [notify, setNotice]);
-}
-
-function AccountRefreshNotice({
-  completed,
-  busy,
-  retry,
-}: {
-  completed: string;
-  busy: boolean;
-  retry: () => void;
-}): JSX.Element {
-  return (
-    <Alert tone="warning" title={completed}>
-      Account lists could not be refreshed. Retry the refresh without repeating the action.
-      <div className="rf-action-row">
-        <Button tone="secondary" disabled={busy} onClick={retry}>
-          Retry list refresh
-        </Button>
-      </div>
-    </Alert>
-  );
 }

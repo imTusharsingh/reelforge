@@ -1,11 +1,35 @@
-import { ConflictException, ForbiddenException, Inject, Injectable } from "@nestjs/common";
-import { PublishingPackageSchema, type PublishingPackage } from "@reelforge/contracts";
+import { isDeepStrictEqual } from "node:util";
+import {
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Optional,
+} from "@nestjs/common";
+import {
+  PublishingPackageSchema,
+  type VideoRunPublishingPackageSchema,
+  type PublishingPackage,
+} from "@reelforge/contracts";
 import type { PrismaClient } from "@reelforge/database";
 import { RunsStore } from "../runs/runs.store.js";
 import type { Context, Run } from "../runs/runs.types.js";
 import { reconnectRequired } from "./automation-client.js";
 import { PublishingService } from "./publishing.service.js";
+import { scheduledPublishingRuns } from "./automation-candidates.js";
+import {
+  InvalidNativePublishingPackage,
+  VideoRunPublishingSource,
+} from "./video-run-publishing-source.js";
 import { AutomationSlots, type AutoSlot } from "./automation-slots.js";
+import { INVALID_PUBLISHING_PACKAGE_HOLD, studioDryRunEnabled } from "./publishing-mode.js";
+
+type VerifiedNativeSlot = {
+  revision: number;
+  pauseReason: string | null;
+  package: ReturnType<typeof VideoRunPublishingPackageSchema.parse>;
+};
+type PreparedSlot = { slot: AutoSlot; native?: VerifiedNativeSlot };
 
 @Injectable()
 export class PublishingAutomation {
@@ -14,8 +38,17 @@ export class PublishingAutomation {
     private readonly runs: RunsStore,
     private readonly slots: AutomationSlots,
     private readonly publishing: PublishingService,
+    @Optional() private readonly native?: VideoRunPublishingSource,
   ) {}
   public async prepare(context: Context, id: string, now = new Date()): Promise<AutoSlot> {
+    return (await this.prepareSlot(context, id, now)).slot;
+  }
+  private async prepareSlot(
+    context: Context,
+    id: string,
+    now = new Date(),
+    recordBlocked = false,
+  ): Promise<PreparedSlot> {
     this.editor(context);
     const run = await this.runs.get(context, id);
     await this.approval(context, run);
@@ -23,12 +56,25 @@ export class PublishingAutomation {
       where: { runId: id, key: "PACKAGING", state: "SUCCEEDED" },
       orderBy: { attempt: "desc" },
     });
-    const output = step?.output;
+    if (!step) {
+      if (!this.native || !studioDryRunEnabled())
+        throw new ConflictException({
+          code: "VIDEO_RUN_LIVE_PUBLISHING_UNAVAILABLE",
+          message:
+            "This Short can be exported. Native YouTube scheduling is available only in explicit dry-run mode.",
+        });
+      return this.prepareNative(context, run, now, this.native).catch(async (error: unknown) => {
+        if (recordBlocked && error instanceof InvalidNativePublishingPackage)
+          await this.recordInvalidPackage(context, run);
+        throw error;
+      });
+    }
+    const output = step.output;
     const packaged = PublishingPackageSchema.parse(
       output && typeof output === "object" && !Array.isArray(output) ? output.result : null,
     );
     const slot = await this.slots.reserve(context, run, packaged, now);
-    if (slot.scheduledPostId) return slot;
+    if (slot.scheduledPostId) return { slot };
     const post = await this.publishing.createScheduledPost(
       context,
       this.postInput(run, slot, PublishingPackageSchema.parse(slot.package)),
@@ -37,7 +83,28 @@ export class PublishingAutomation {
       where: { workspaceId: context.workspaceId, id: slot.id, scheduledPostId: null },
       data: { scheduledPostId: post.id },
     });
-    return { ...slot, scheduledPostId: post.id };
+    return { slot: { ...slot, scheduledPostId: post.id } };
+  }
+  private async prepareNative(
+    context: Context,
+    run: Run,
+    now: Date,
+    source: VideoRunPublishingSource,
+  ): Promise<{ slot: AutoSlot; native: VerifiedNativeSlot }> {
+    const packaged = await source.package(context, run);
+    const slot = await this.slots.reserve(context, run, packaged, now);
+    if (
+      slot.channelId !== run.channelId ||
+      slot.scheduledPostId !== null ||
+      !isDeepStrictEqual(slot.package, packaged)
+    )
+      throw new InvalidNativePublishingPackage(
+        "The approved package differs from its reserved slot",
+      );
+    return {
+      slot,
+      native: { revision: run.revision, pauseReason: run.pauseReason, package: packaged },
+    };
   }
   private postInput(run: Run, slot: AutoSlot, packaged: PublishingPackage): unknown {
     const disclosureText = "This Short contains AI-generated video and audio.";
@@ -50,7 +117,7 @@ export class PublishingAutomation {
       disclosure: {
         decision: "DISCLOSE",
         disclosureText,
-        reason: "ReelForge AI disclosure is always enabled",
+        reason: "ReelFurnace AI disclosure is always enabled",
       },
       destinations: [
         {
@@ -68,8 +135,12 @@ export class PublishingAutomation {
       ],
     };
   }
-  private async approval(context: Context, run: Run): Promise<void> {
-    if (run.state !== "SCHEDULED" || run.pauseReason !== null)
+  private async approval(
+    context: Context,
+    run: Run,
+    expectedHold: string | null = null,
+  ): Promise<void> {
+    if (run.state !== "SCHEDULED" || run.pauseReason !== expectedHold)
       throw new ConflictException("Run has no current V8 approval");
     const evidence = await this.runs.scoped(context).runEvent.findFirst({
       where: { runId: run.id, type: { in: ["approved", "auto_approved"] } },
@@ -87,7 +158,13 @@ export class PublishingAutomation {
     this.editor(context);
     let slot: AutoSlot | null = null;
     try {
-      slot = await this.prepare(context, id);
+      const prepared = await this.prepareSlot(context, id, new Date(), true);
+      slot = prepared.slot;
+      if (prepared.native) {
+        if (studioDryRunEnabled() && ["QUEUED", "WAITING"].includes(slot.status))
+          await this.recordDryRun(context, slot, prepared.native);
+        return;
+      }
       if (
         !slot.scheduledPostId ||
         ["COMPLETE", "DRY_RUN"].includes(slot.status) ||
@@ -105,7 +182,7 @@ export class PublishingAutomation {
         result = await this.publishing.retry(context, destination.id);
       const published = result.destinations[0]?.status === "PUBLISHED";
       if (published && result.dryRun) {
-        await this.recordDryRun(context, id, slot.id);
+        await this.recordDryRun(context, slot);
         return;
       }
       await this.db.v9PublishSlot.updateMany({
@@ -121,18 +198,60 @@ export class PublishingAutomation {
       await this.failure(context, id, slot, error);
     }
   }
-  private async recordDryRun(context: Context, id: string, slotId: string): Promise<void> {
-    await this.runs.mutate(context, id, "publish_dry_run", async (db, current, tx) => {
-      if (current.state === "SCHEDULED") {
+  private async recordInvalidPackage(context: Context, approved: Run): Promise<void> {
+    await this.runs.mutate(
+      context,
+      approved.id,
+      "publishing_package_invalid",
+      async (db, current) => {
+        if (
+          current.state !== "SCHEDULED" ||
+          current.pauseReason ||
+          current.revision !== approved.revision
+        )
+          throw new ConflictException("Run changed before recording publishing block");
         await db.videoRun.updateMany({
-          where: { id },
-          data: { state: "PUBLISHED", pauseReason: "PUBLISH_DRY_RUN" },
+          where: { id: current.id },
+          data: { pauseReason: INVALID_PUBLISHING_PACKAGE_HOLD },
         });
-      }
-      await tx.v9PublishSlot.updateMany({
-        where: { workspaceId: context.workspaceId, id: slotId },
+        return { value: null, payload: { reason: INVALID_PUBLISHING_PACKAGE_HOLD } };
+      },
+    );
+  }
+  private async recordDryRun(
+    context: Context,
+    prepared: AutoSlot,
+    native?: VerifiedNativeSlot,
+  ): Promise<void> {
+    const id = prepared.runId;
+    await this.runs.mutate(context, id, "publish_dry_run", async (db, current, tx) => {
+      if (
+        current.state !== "SCHEDULED" ||
+        current.pauseReason !== (native?.pauseReason ?? null) ||
+        (native && (!studioDryRunEnabled() || current.revision !== native.revision))
+      )
+        throw new ConflictException("Run changed before dry-run completion");
+      await db.videoRun.updateMany({
+        where: { id },
+        data: { state: "PUBLISHED", pauseReason: "PUBLISH_DRY_RUN" },
+      });
+      const slot = await tx.v9PublishSlot.updateMany({
+        where: {
+          workspaceId: context.workspaceId,
+          id: prepared.id,
+          runId: id,
+          ...(native
+            ? {
+                channelId: current.channelId,
+                scheduledPostId: null,
+                status: { in: ["QUEUED", "WAITING"] },
+                package: { equals: native.package },
+              }
+            : { status: { notIn: ["COMPLETE", "DRY_RUN"] } }),
+        },
         data: { status: "DRY_RUN", lastError: null },
       });
+      if (slot.count !== 1) throw new ConflictException("The publishing slot already changed");
       return { value: null, payload: { dryRun: true } };
     });
   }
@@ -142,10 +261,15 @@ export class PublishingAutomation {
     slot: AutoSlot | null,
     error: unknown,
   ): Promise<void> {
+    if (error instanceof InvalidNativePublishingPackage) return;
     const reconnect = reconnectRequired(error);
     if (slot)
       await this.db.v9PublishSlot.updateMany({
-        where: { workspaceId: context.workspaceId, id: slot.id },
+        where: {
+          workspaceId: context.workspaceId,
+          id: slot.id,
+          status: { notIn: ["COMPLETE", "DRY_RUN"] },
+        },
         data: {
           status: reconnect ? "NEEDS_HUMAN" : "WAITING",
           lastError: reconnect ? "RECONNECT_YOUTUBE" : "PREFLIGHT_OR_RECONCILE_REQUIRED",
@@ -170,6 +294,16 @@ export class PublishingAutomation {
   }
   public async retry(context: Context, id: string): Promise<void> {
     this.editor(context);
+    const run = await this.runs.get(context, id);
+    if (run.pauseReason === INVALID_PUBLISHING_PACKAGE_HOLD) {
+      if (!this.native || !studioDryRunEnabled())
+        throw new ConflictException("Publishing package recheck requires native dry-run mode");
+      await this.approval(context, run, INVALID_PUBLISHING_PACKAGE_HOLD);
+      const { slot, native } = await this.prepareNative(context, run, new Date(), this.native);
+      // Keep the hold until the same verified package and reserved slot commit as a dry run.
+      await this.recordDryRun(context, slot, native);
+      return;
+    }
     await this.runs.mutate(context, id, "publishing_reconnect_acknowledged", async (db, run) => {
       if (run.state !== "NEEDS_HUMAN" || run.pauseReason !== "RECONNECT_YOUTUBE")
         throw new ConflictException("No reconnect hold");
@@ -185,8 +319,7 @@ export class PublishingAutomation {
     });
     await this.dispatch(context, id);
   }
-  public async tick(_now: Date): Promise<void> {
-    void _now;
+  public async tick(now: Date): Promise<void> {
     const workspaces = await this.db.workspace.findMany({ where: { archivedAt: null } });
     for (const workspace of workspaces) {
       const actor = await this.db.workspaceMembership.findFirst({
@@ -198,14 +331,18 @@ export class PublishingAutomation {
         userId: actor.userId,
         role: actor.role,
       };
-      const runs = await this.runs.scoped(context).videoRun.findMany({
-        where: { state: "SCHEDULED" },
-        orderBy: { createdAt: "asc" },
-        take: 100,
-      });
-      for (const run of runs) {
-        await this.dispatch(context, run.id);
-      }
+      for await (const id of scheduledPublishingRuns(
+        this.runs.scoped(context),
+        now,
+        studioDryRunEnabled(),
+      ))
+        await this.dispatch(context, id).catch((error: unknown) => {
+          console.warn(
+            "[v9-publishing] candidate failed",
+            id,
+            error instanceof Error ? error.name : "unknown",
+          );
+        });
     }
   }
   private editor(context: Context): void {

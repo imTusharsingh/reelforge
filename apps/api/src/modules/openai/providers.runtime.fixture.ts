@@ -6,7 +6,11 @@ import type { ProviderVideoHealth } from "./provider-video-health.js";
 import { ProviderLedger } from "./provider-ledger.js";
 import { ProvidersRuntime } from "./providers.runtime.js";
 
-export function fixtureRuntime(t: Tenant, state: VideoRoutingState): ProvidersRuntime {
+export function fixtureRuntime(
+  t: Tenant,
+  state: VideoRoutingState,
+  workspaceKeys?: ProviderKeys,
+): ProvidersRuntime {
   vi.stubEnv("GEMINI_VIDEO_MODEL", "omni-fixture");
   for (const name of ["IMAGE", "TEXT", "TTS", "MUSIC"])
     vi.stubEnv(`GEMINI_${name}_MODEL`, name.toLowerCase());
@@ -16,7 +20,7 @@ export function fixtureRuntime(t: Tenant, state: VideoRoutingState): ProvidersRu
       vendor === "gemini" ? "AIza" + "aB1".repeat(12) : "xai-" + "bC2".repeat(12),
   };
   return new ProvidersRuntime(
-    keys as unknown as ProviderKeys,
+    workspaceKeys ?? (keys as unknown as ProviderKeys),
     new ProviderLedger(t.db, t.usage),
     {
       state: async () => state,

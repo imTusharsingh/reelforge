@@ -1,44 +1,11 @@
-import type { WordAlignment } from "./media-alignment.js";
-import type { ReferenceResolver, VideoRoutingState } from "@reelforge/ai-providers";
-import { CriticEvidence } from "../quality/critic-evidence.js";
-import { CriticPipeline } from "../quality/critic.pipeline.js";
-import { CriticStep } from "../quality/critic.step.js";
-import { MediaProbe } from "../quality/media-probe.js";
-import { RunCritic } from "../quality/run-critic.js";
 import { existsSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Artifact } from "../runs/runs.types.js";
-import { ModuleRef } from "@nestjs/core";
-import { AssemblyManifestSchema, type PlanningPromptReceipt } from "@reelforge/contracts";
-import { runsFixture, generating, type Tenant } from "../runs/runs.fixture.js";
-import { RunGeneration } from "../orchestration/video-run.generation.js";
-import { RunPlanning } from "../orchestration/video-run.planning.js";
-import { RunOutputs } from "../orchestration/video-run.outputs.js";
-import { RunsService } from "../runs/runs.service.js";
-import { RunsBoundary } from "../runs/runs.boundary.js";
-import { RunsArtifacts } from "../runs/runs.artifacts.js";
+import { AssemblyManifestSchema } from "@reelforge/contracts";
+import { runsFixture, generating } from "../runs/runs.fixture.js";
 import { captureShotReceipt } from "../usage-budget/run-billing.js";
-import { RunPaidCalls } from "../usage-budget/run-paid.js";
-import { UsageBudgetService } from "../usage-budget/usage-budget.service.js";
-import { ProvidersRuntime } from "../openai/providers.runtime.js";
-import { ReferenceLibraryService } from "../reference-library/reference-library.service.js";
-import { PlanningPromptService } from "../config/planning-prompt.service.js";
-import { PlanningReferenceAssetsService } from "../asset/planning-reference-assets.service.js";
-import { PlanningCharacterService } from "../character/planning-character.service.js";
-import { AssetService } from "../asset/asset.service.js";
-import { MediaAccess } from "../scene-media/media-access.js";
-import { MediaAccounts } from "../scene-media/media-accounts.js";
-import { MediaJobs } from "../scene-media/media-jobs.js";
-import { MediaPorts } from "../scene-media/media-ports.js";
-import { MediaFrames } from "../scene-media/media-frames.js";
-import { MediaPlanning } from "../scene-media/media-planning.js";
-import { MediaBindings } from "../scene-media/media-pipeline.module.js";
-import { MediaAssembly } from "./media-assembly.js";
-import { MediaRenderer } from "./media-render.js";
-import { SpawnProcessRunner } from "./composition.engine.js";
-import { fixturePaidText } from "./media-bindings.fixture.js";
-import { pipelineProviders } from "./media-fixture.fixture.js";
+import { mediaPipeline } from "./media-pipeline.fixture.js";
 
 describe.skipIf(
   !process.env.DATABASE_URL ||
@@ -52,151 +19,31 @@ describe.skipIf(
     vi.stubEnv("XAI_VIDEO_MODEL", "fixture-fallback");
   });
   afterEach(() => vi.unstubAllEnvs());
-  async function pipeline(
+  const pipeline = (
     hardCapMinor: number,
-    shotCount = 6,
-    primaryOutage = false,
-  ): Promise<{
-    t: Tenant;
-    native: Awaited<ReturnType<typeof pipelineProviders>>;
-    paid: RunPaidCalls;
-    renderer: MediaRenderer;
-    assembly: MediaAssembly;
-  }> {
-    const t = await fixture.tenant(
-      "L2",
-      30,
-      {
-        providerId: "gemini",
-        voiceId: "fixture-voice",
-        language: "English",
-        pace: 1,
-      },
-      false,
-    );
-    const brief = {
-      ...t.brief,
-      id: randomUUID(),
-      version: 2,
-      budgetPolicy: { ...t.brief.budgetPolicy, targetMinor: 320, hardCapMinor },
-    };
-    await t.db.channelBrief.create({
-      data: {
-        id: brief.id,
-        workspaceId: brief.workspaceId,
-        channelId: brief.channelId,
-        version: brief.version,
-        document: brief,
-      },
-    });
-    t.brief = brief;
-    t.run = await t.runs.create(t.context, brief.id, randomUUID());
-    const native = fixturePaidText(await pipelineProviders(t, shotCount));
-    const paid = new RunPaidCalls(new UsageBudgetService(t.db, () => new Date()), t.store);
-    const mapping = new Map<unknown, unknown>([
-      [RunsService, t.runs],
-      [RunPaidCalls, paid],
-      [RunsArtifacts, t.artifacts],
-      [
-        RunsBoundary,
-        new RunsBoundary({ check: async (): Promise<typeof t.stop> => t.stop }, t.runs),
-      ],
-      [RunGeneration, t.generation],
-      [RunPlanning, t.planning],
-      [RunOutputs, t.outputs],
-      [AssetService, new AssetService(t.db, t.storage)],
-      [ReferenceLibraryService, new ReferenceLibraryService(t.db)],
-      [PlanningReferenceAssetsService, new PlanningReferenceAssetsService(t.db, t.storage)],
-      [PlanningCharacterService, new PlanningCharacterService(t.db)],
-      [
-        PlanningPromptService,
-        {
-          capture: async (
-            _context: unknown,
-            _channel: unknown,
-            role: PlanningPromptReceipt["role"],
-          ): Promise<{ prompt: string; receipt: PlanningPromptReceipt }> => ({
-            prompt: `fixture ${role}`,
-            receipt: {
-              role,
-              version: 2,
-              templateVersionId: randomUUID(),
-              promptSnapshotId: randomUUID(),
-              configSnapshotId: randomUUID(),
-              fingerprintSha256: "a".repeat(64),
-            },
-          }),
-          format: async (): Promise<{ key: string }> => ({ key: "explainer" }),
-        },
-      ],
-    ]);
-    const access = new MediaAccess({
-      get: (token: unknown): unknown => mapping.get(token),
-    } as unknown as ModuleRef);
-    const accounts = new MediaAccounts(access),
-      jobs = new MediaJobs(access, accounts, t.storage);
-    const state: VideoRoutingState = new Map();
-    if (primaryOutage)
-      state.set("gemini", { failures: 3, openUntil: Date.now() + 60000, accepted: 0, calls: 3 });
-    const ports = new MediaPorts(
-      access,
-      {
-        ports: async (_context: unknown, refs: ReferenceResolver) => ({
-          ...native,
-          ...native.video(refs),
-          assertKey: (): void => {},
-        }),
-        videoState: () => state,
-        videoOutcome: () => async (): Promise<void> => {},
-      } as unknown as ProvidersRuntime,
-      jobs,
-    );
-    const frames = new MediaFrames(access, jobs, ports, new SpawnProcessRunner()),
-      planning = new MediaPlanning(access, accounts, jobs, ports);
-    const aligner = {
-      alignPhrases: async (
-        _path: string,
-        text: string,
-      ): Promise<{ text: string; start: number; end: number }[]> => [{ text, start: 0, end: 20 }],
-      alignMeasured: async (_path: string, text: string): Promise<WordAlignment> => {
-        const words = text.split(/\s+/).map((word, index) => ({
-          text: word,
-          start: index * 0.3,
-          end: index * 0.3 + 0.25,
-        }));
-        return { words, highlights: words };
-      },
-    };
-    const renderer = new MediaRenderer(t.storage, new SpawnProcessRunner(), aligner);
-    const assembly = new MediaAssembly(access, jobs, ports, planning, renderer);
-    const binding = new MediaBindings(access, accounts, frames, ports, jobs, planning, assembly);
-    binding.onModuleInit();
-    const evidence = new CriticEvidence(
-      assembly,
-      jobs,
-      planning,
-      new MediaProbe(new SpawnProcessRunner()),
-    );
-    new CriticStep(
-      access.modules,
-      () => new RunCritic(access, accounts, ports, evidence, new CriticPipeline()),
-    ).onModuleInit();
-    return { t, native, paid, renderer, assembly };
-  }
+    shotCount?: number,
+    outage?: boolean,
+  ): ReturnType<typeof mediaPipeline> => mediaPipeline(fixture, hardCapMinor, shotCount, outage);
   it("rejects a 330-cent plan before the first video submission", async () => {
     const { t, native } = await pipeline(330);
-    await expect(generating(t)).rejects.toThrow("pinned cap");
+    await expect(generating(t)).resolves.toMatchObject({
+      state: "SCRIPTING",
+      pauseReason: "BUDGET_CAP",
+    });
     expect(native.submitted).toHaveLength(0);
     expect(
       await t.db.videoRunStep.findFirstOrThrow({
         where: { runId: t.run.id, key: "media:text:director" },
       }),
-    ).toMatchObject({ state: "FAILED" });
+    ).toMatchObject({ state: "SUCCEEDED" });
     expect(await t.db.budgetEnvelope.count({ where: { runId: t.run.id } })).toBe(0);
   }, 180000);
   it("rejects three ten-second shots when the generated reference takes the plan past 353 cents", async () => {
     const { t, native } = await pipeline(353, 3);
-    await expect(generating(t)).rejects.toThrow("pinned cap");
+    await expect(generating(t)).resolves.toMatchObject({
+      state: "SCRIPTING",
+      pauseReason: "BUDGET_CAP",
+    });
     expect(native.submitted).toHaveLength(0);
     expect(await t.db.budgetEnvelope.count({ where: { runId: t.run.id } })).toBe(0);
   }, 180000);
@@ -210,23 +57,23 @@ describe.skipIf(
     expect(await envelope()).toMatchObject({
       baseEstimateMinor: 357,
       reshootReserveMinor: 0,
-      spentMinor: 55,
+      spentMinor: 56,
     });
     const charges = await t.db.videoRunStep.findMany({
       where: { ...where, key: { startsWith: "media:" } },
     });
     expect(charges.map(({ output }) => output)).toMatchObject(
-      Array(4).fill({ budgetAccounted: true }),
+      Array(5).fill({ budgetAccounted: true }),
     );
     // A historical sync could already have added the unmarked text calls a second time.
-    await t.db.budgetEnvelope.updateMany({ where, data: { spentMinor: 106 } });
+    await t.db.budgetEnvelope.updateMany({ where, data: { spentMinor: 107 } });
     const shots = await t.db.videoRunStep.findMany({
       where: { ...where, key: { startsWith: "shot-" } },
       orderBy: { key: "asc" },
     });
     for (const shot of shots) await t.engine.process(t.runs.job(t.context, t.run.id, shot.id));
     expect(native.submitted).toHaveLength(3);
-    expect(await envelope()).toMatchObject({ spentMinor: 277, reservedMinor: 54 });
+    expect(await envelope()).toMatchObject({ spentMinor: 278, reservedMinor: 54 });
     for (let advance = 0; advance < 3; advance++)
       await t.engine.process(t.runs.job(t.context, t.run.id));
     expect((await t.store.get(t.context, t.run.id)).state).toBe("AWAITING_APPROVAL");
@@ -276,8 +123,8 @@ describe.skipIf(
     expect(
       await t.db.budgetEnvelope.findFirstOrThrow({ where: { runId: t.run.id } }),
     ).toMatchObject({
-      baseEstimateMinor: 369,
-      reshootReserveMinor: 105,
+      baseEstimateMinor: 404,
+      reshootReserveMinor: 119,
     });
     const steps = await t.store.scoped(t.context).videoRunStep.findMany({
       where: { runId: t.run.id, key: { startsWith: "shot-" } },
@@ -288,7 +135,13 @@ describe.skipIf(
     const settled = await t.db.videoRunStep.findMany({
       where: { id: { in: steps.map((step) => step.id) } },
     });
-    expect(settled.map((step) => step.costMinor)).toEqual([35, 35, 35, 35, 35, 35]);
+    const charged = new Map(
+      settled.map((step) => [step.idempotencyKey + ":gemini", step.costMinor]),
+    );
+    for (const { key, body } of native.submitted) {
+      const { response_format } = body as { response_format: { duration: string } };
+      expect(charged.get(key!)).toBe(7 * Number(response_format.duration.slice(0, -1)));
+    }
     const render = renderer.render.bind(renderer);
     const rendering = vi.spyOn(renderer, "render").mockImplementationOnce(async (input) => {
       const result = await render(input);
@@ -307,6 +160,8 @@ describe.skipIf(
     await t.engine.process(t.runs.job(t.context, t.run.id));
     await t.engine.process(t.runs.job(t.context, t.run.id));
     const original = await assembly.artifacts(t.context, t.run);
+    const cover = original.find((artifact) => artifact.contentType === "image/jpeg");
+    expect(cover).toMatchObject({ kind: "refs", expiresAt: null });
     const read = async (
       artifacts: Artifact[],
     ): Promise<ReturnType<typeof AssemblyManifestSchema.parse>> => {
@@ -339,9 +194,10 @@ describe.skipIf(
     });
     expect(t.artifacts.descriptors(pending.output).some((a) => a.kind === "manifest")).toBe(false);
     put.mockRejectedValueOnce(new Error("manifest storage offline"));
-    await expect(assembly.execute(t.context, t.run, t.brief)).rejects.toThrow(
-      "manifest storage offline",
-    );
+    await expect(assembly.execute(t.context, t.run, t.brief)).rejects.toMatchObject({
+      code: "ASSEMBLY_MANIFEST_PENDING",
+      retryable: true,
+    });
     const artifacts = await assembly.execute(t.context, t.run, t.brief);
     const manifest = await read(artifacts);
     const descriptor = artifacts.find((a) => a.kind === "manifest")!;

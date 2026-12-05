@@ -1,10 +1,15 @@
 import { ProviderFailure } from "@reelforge/ai-providers";
 import { z } from "zod";
+import { directorShotSchema } from "../script/director-shots.js";
 import type { TextPort } from "../reference-library/planning.ports.js";
 import { planningPromptReceiptSchema } from "../script/planning.service.js";
-import type { Context, Step } from "../runs/runs.types.js";
+import type { Context, Run, Step } from "../runs/runs.types.js";
 import { InvalidCompletedScript, validationMessage } from "../script/script-repair.js";
-import { paidTextEnabled, type PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
+import {
+  DirectorSubmitted,
+  paidTextEnabled,
+  type PaidTextResult,
+} from "../usage-budget/text-attempt-runtime.js";
 import type { MediaAccounts } from "./media-accounts.js";
 import type { MediaPorts } from "./media-ports.js";
 
@@ -42,23 +47,37 @@ export async function dispatchPlanningText(
   ports: MediaPorts,
   accounts: MediaAccounts,
   context: Context,
+  run: Run,
   step: Step,
   input: PlanningTextInput,
 ): Promise<PaidTextResult> {
   // Resolve local configuration before the final run/stop check at the transport boundary.
   const native = paidTextEnabled()
     ? await ports
-        .get(context)
+        .forRun(context, run)
         .catch((error: unknown) => accounts.refuseTextPreparation(context, step, error))
     : null;
   const transport = native?.text.completePaid?.bind(native.text);
   const writer = input.promptVersion.role === "scriptwriter";
+  const schema =
+    input.promptVersion.role === "director"
+      ? directorShotSchema(input.promptVersion.version)
+      : input.schema;
   const spec = {
     prompt: input.prompt,
-    jsonSchema: z.toJSONSchema(input.schema),
-    parse: (value: unknown): unknown => (writer ? value : input.schema.parse(value)),
+    jsonSchema: z.toJSONSchema(schema),
+    parse: (value: unknown): unknown => (writer ? value : schema.parse(value)),
   };
   return accounts.dispatchTextAttempt(context, step, async (sent) => {
+    if (
+      input.promptVersion.role === "director" &&
+      typeof native?.text.submitPaidBackground === "function" &&
+      typeof native.text.readBackground === "function"
+    ) {
+      const id = await native.text.submitPaidBackground(spec, step.idempotencyKey, sent);
+      if (!id || id === step.idempotencyKey) throw new ProviderFailure("INVALID", true);
+      throw new DirectorSubmitted(id);
+    }
     if (!transport) throw new ProviderFailure("NOT_CONFIGURED", false);
     const result = await transport(spec, step.idempotencyKey, sent);
     if (writer && result.dispatchKey === step.idempotencyKey) {

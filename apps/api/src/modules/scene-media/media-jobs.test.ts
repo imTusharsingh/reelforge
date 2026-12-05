@@ -58,7 +58,7 @@ function harness(): {
       },
     },
     artifacts: {
-      put: async () => ({
+      putRenderSource: async () => ({
         kind: "keyframes",
         objectKey: `runs/draft/1900000000000/${hash}`,
         checksumSha256: hash,
@@ -166,9 +166,15 @@ describe("V5 durable async media jobs", () => {
       h.jobs.tick(context, run, "keyframe:0", h.port, {}, 4, "configured-model", "v2"),
     ).rejects.toThrow("PROVIDER_REFUSED");
   });
-  it.each(["narration", "music"])(
-    "drains an admitted %s job using its saved identity and model",
-    async (key) => {
+  it.each([
+    ["narration", "settlement-only", false, 30],
+    ["music", "settlement-only", false, 30],
+    ["narration", "may-render", false, undefined],
+    ["narration", "settlement-only", true, undefined],
+    ["music", "may-render", false, 30],
+  ] as const)(
+    "drains admitted %s for %s (full source requested: %s) using its saved identity and model",
+    async (key, purpose, fullAudio, trim) => {
       const h = harness();
       const now = new Date();
       const step: Step = {
@@ -190,11 +196,11 @@ describe("V5 durable async media jobs", () => {
         state: "WAITING_EXTERNAL",
         providerJobId: "accepted",
         costMinor: 4,
-        input: { modelId: "admitted-model" },
+        input: { modelId: "admitted-model", ...(fullAudio && { spec: { fullAudio } }) },
       };
       vi.mocked(h.port.poll).mockResolvedValue("succeeded");
-      await h.jobs.drainAudio(context, step, h.port, 30);
-      expect(h.port.fetch).toHaveBeenCalledWith("accepted", 30);
+      await h.jobs.drainAudio(context, step, h.port, 30, purpose);
+      expect(h.port.fetch).toHaveBeenCalledExactlyOnceWith("accepted", trim);
       expect(h.port.submit).not.toHaveBeenCalled();
       expect(h.account.complete).toHaveBeenCalledWith(
         context,
@@ -204,6 +210,7 @@ describe("V5 durable async media jobs", () => {
             key,
             modelId: "admitted-model",
             providerJobId: "accepted",
+            seconds: 30,
           }),
         }),
       );

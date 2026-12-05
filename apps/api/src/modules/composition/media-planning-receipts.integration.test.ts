@@ -1,3 +1,6 @@
+import { DirectorShotsSchema } from "../script/director-shots.js";
+import { DirectorSubmitted } from "../usage-budget/text-attempt-runtime.js";
+import { dispatchPlanningText } from "../scene-media/planning-text-dispatch.js";
 import { GeminiText, Interactions, ProviderHttp } from "@reelforge/ai-providers";
 import { MediaReceiptSchema, words } from "@reelforge/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -40,7 +43,7 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
       const t = await fixture.tenant("L2", 30, narrator, false);
       const script = scriptFixture();
       const shots = shotsFixture({ ...planningFixture(), runId: t.run.id, brief: t.brief }).map(
-        (shot) => ({ ...shot, workspaceId: t.context.workspaceId, durationSeconds: 5 }),
+        (shot) => ({ ...shot, id: "not-a-uuid", workspaceId: "untrusted", durationSeconds: 5 }),
       );
       const native = fakeMediaPorts(
         t.context.workspaceId,
@@ -53,6 +56,7 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
         http.mockResolvedValueOnce(completed({ ...script, hook: "leaf ".repeat(11) }, null));
       http
         .mockResolvedValueOnce(completed(script, null))
+        .mockResolvedValueOnce(Response.json({ id: "google-director", status: "in_progress" }))
         .mockResolvedValueOnce(completed(shots, "google-director"))
         .mockResolvedValueOnce(
           completed(
@@ -80,13 +84,32 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
         ),
         "fixture-text",
       );
-      const { planning } = bindMedia(t, native);
+      const { access, planning } = bindMedia(t, native);
+      const prompts = access.modules.get(PlanningPromptService, { strict: false });
+      const capture = prompts.capture.bind(prompts);
+      vi.spyOn(prompts, "capture").mockImplementation(async (...args) => {
+        const captured = await capture(...args);
+        return captured.receipt.role === "director"
+          ? { ...captured, receipt: { ...captured.receipt, version: 3 } }
+          : captured;
+      });
       await t.engine.process(t.runs.job(t.context, t.run.id));
       const run = await t.store.get(t.context, t.run.id);
       expect(run.state).toBe("SCRIPTING");
+      await expect(planning.plan(t.context, run, t.brief)).rejects.toBeInstanceOf(
+        DirectorSubmitted,
+      );
       const result = await planning.plan(t.context, run, t.brief);
+      const posts = http.mock.calls.filter(([, init]) => init?.method === "POST");
+      const gets = http.mock.calls.filter(([, init]) => init?.method === "GET");
+      expect(gets).toHaveLength(1);
+      expect(String(gets[0]?.[0])).toMatch(/\/interactions\/google-director$/);
       expect(result.script).toEqual(script);
       expect(result.manifest.shots).toHaveLength(6);
+      expect(new Set(result.manifest.shots.map((shot) => shot.id)).size).toBe(6);
+      expect(
+        result.manifest.shots.map(({ workspaceId, runId }) => ({ workspaceId, runId })),
+      ).toEqual(Array(6).fill({ workspaceId: t.context.workspaceId, runId: run.id }));
 
       for (const [index, role] of roles.entries()) {
         const key = `media:text:${role}`;
@@ -104,13 +127,16 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
           costBasis: "RESERVATION",
           costMinor: step.costMinor,
         });
-        const init = http.mock.calls[index + Number(repair)]?.[1];
+        const init = posts[index + Number(repair)]?.[1];
         expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(receipt.dispatchKey);
-        expect(JSON.parse(String(init?.body))).toMatchObject({ store: false });
+        expect(JSON.parse(String(init?.body))).toMatchObject({
+          store: role === "director",
+          background: role === "director",
+        });
       }
 
       expect(await planning.plan(t.context, run, t.brief)).toEqual(result);
-      expect(http).toHaveBeenCalledTimes(3 + Number(repair));
+      expect(http).toHaveBeenCalledTimes(4 + Number(repair));
       if (repair) {
         expect(String(http.mock.calls[1]![1]?.body)).toContain("at most 10 words");
         const writers = await t.db.videoRunStep.findMany({
@@ -130,6 +156,46 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
       }
     },
   );
+
+  it("uses the pinned v2 director schema even when the current caller requests drafts", async () => {
+    const t = await fixture.tenant("L2", 30, narrator, false);
+    await t.engine.process(t.runs.job(t.context, t.run.id));
+    const run = await t.store.get(t.context, t.run.id);
+    const shots = shotsFixture({ ...planningFixture(), runId: run.id, brief: t.brief });
+    const native = fakeMediaPorts(
+      run.workspaceId,
+      t.storage,
+      { image, audio: Buffer.alloc(0), clip: Buffer.alloc(0) },
+      [shots],
+    );
+    const { access, accounts, ports } = bindMedia(t, native);
+    const prompts = access.modules.get(PlanningPromptService, { strict: false });
+    const { receipt } = await prompts.capture(t.context, run.channelId, "director");
+    const promptVersion = { ...receipt, version: 2 as const };
+    const step = await accounts.begin(
+      t.context,
+      run,
+      "media:text:director",
+      {
+        promptVersion,
+        prompt: "pinned director prompt",
+      },
+      17,
+      "fixture-text",
+      true,
+    );
+    const result = await dispatchPlanningText(ports, accounts, t.context, run, step, {
+      workspaceId: run.workspaceId,
+      runId: run.id,
+      idempotencyKey: step.idempotencyKey,
+      modelId: "fixture-text",
+      schema: DirectorShotsSchema,
+      prompt: "pinned director prompt",
+      promptVersion,
+    });
+    expect(result.output).toEqual(shots);
+    expect(result.dispatchKey).toBe(step.idempotencyKey);
+  });
 
   it("replays the v2 writer and director before shot persistence with their exact narration", async () => {
     vi.stubEnv("GEMINI_TEXT_MODEL", "fixture-text");

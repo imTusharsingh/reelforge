@@ -1,10 +1,10 @@
 "use client";
-import { useState, type JSX } from "react";
+import { useId, useState, type JSX } from "react";
 import {
   humanGatesPass,
   type RunDetailView,
 } from "../../../../packages/contracts/src/run-experience";
-import { finalMedia, latestCritic, runMetadata } from "../timeline/view-model";
+import { finalMedia, latestCritic, runMetadata, stateLabel } from "../timeline/view-model";
 import { Badge, Button, Card, Alert } from "../../components/ui/primitives";
 import { VideoPlayer } from "../../components/ui/studio";
 import { useNotify } from "../../components/ui/notifications";
@@ -22,45 +22,124 @@ export function ApprovalPanel({
   refresh: () => void;
 }): JSX.Element {
   const { busy, error, saved, decide } = useDecision(detail.run.id, workspaceId, refresh);
-  const report = latestCritic(detail);
-  const pending =
-    detail.run.state === "AWAITING_APPROVAL" &&
-    detail.run.pauseReason !== "HUMAN_REJECTED" &&
-    !saved;
   const media = finalMedia(detail);
   return (
-    <section className="rf-review" aria-label="Review Short">
-      <div className="rf-player-card">
-        <VideoPlayer
-          src={media.video}
-          poster={media.poster}
-          label={media.video ? "Final Short preview" : "Final video not available"}
+    <section className="rf-stack" aria-label="Review Short">
+      <Card className="rf-review">
+        <div className="rf-player-card">
+          <VideoPlayer
+            src={media.video}
+            poster={media.poster}
+            label={media.video ? "Final Short preview" : "Final video not available"}
+          />
+        </div>
+        <ApprovalDecision
+          detail={detail}
+          editable={editable}
+          busy={busy}
+          saved={saved}
+          decide={decide}
+          error={error}
         />
-      </div>
-      <div className="rf-stack">
-        <ReviewMetadata detail={detail} poster={media.poster} />
-        <Card>
-          <h2>Approval</h2>
-          <p>
-            The first 10 Shorts require human approval before publishing. This run started with{" "}
-            {detail.run.approvedShortsAtStart} approved Shorts for its channel.
-          </p>
-          <CriticSummary detail={detail} />
-          {pending && editable && (
-            <DecisionActions
-              busy={busy}
-              canApprove={humanGatesPass(report) && detail.run.pauseReason === null}
-              decide={decide}
-            />
-          )}
-          {detail.run.state === "CRITIC" && editable && <a href="#storyboard">Redo a shot</a>}
-          {detail.run.state === "AWAITING_APPROVAL" && (
-            <p>Shot redo is available during Critic review.</p>
-          )}
-          <DecisionFeedback rejected={saved === "REJECT"} error={error} />
-        </Card>
-      </div>
+      </Card>
+      <ReviewMetadata detail={detail} poster={media.poster} />
+      <ReviewChecks detail={detail} />
     </section>
+  );
+}
+
+function ApprovalDecision({
+  detail,
+  editable,
+  busy,
+  saved,
+  decide,
+  error,
+}: { detail: RunDetailView; editable: boolean } & ReturnType<typeof useDecision>): JSX.Element {
+  const { state, pauseReason, approvedShortsAtStart } = detail.run;
+  const rejected = saved === "REJECT" || pauseReason === "HUMAN_REJECTED";
+  const pending = state === "AWAITING_APPROVAL" && !rejected && !saved;
+  const blocked = editable
+    ? approvalBlock(detail)
+    : "You’re viewing this workspace in read-only mode. A workspace editor or owner must approve or reject this Short.";
+  return (
+    <div className="rf-stack rf-review-decision">
+      <p className="rf-eyebrow">Review decision</p>
+      <h2>
+        {saved === "APPROVE"
+          ? "Short approved"
+          : rejected
+            ? "Short rejected"
+            : pending
+              ? "Ready for your decision"
+              : "Approval"}
+      </h2>
+      <CriticSummary detail={detail} compact />
+      {pending ? (
+        <DecisionActions blocked={blocked} editable={editable} busy={busy} decide={decide} />
+      ) : (
+        !saved &&
+        !rejected && (
+          <p className="rf-muted">No decision to make at this stage: {stateLabel(state)}.</p>
+        )
+      )}
+      {state === "CRITIC" && !pauseReason && editable && <a href="#storyboard">Redo a shot</a>}
+      <DecisionFeedback
+        rejected={saved === "REJECT" && pauseReason !== "HUMAN_REJECTED"}
+        error={error}
+      />
+      <ReviewHelp
+        firstTen={pending && approvedShortsAtStart < 10}
+        approved={approvedShortsAtStart}
+      />
+    </div>
+  );
+}
+
+function ReviewHelp({ firstTen, approved }: { firstTen: boolean; approved: number }): JSX.Element {
+  return (
+    <details className="rf-review-policy">
+      <summary>How reviewing works</summary>
+      <p>Editors and owners can approve or reject. Viewers can watch and read the checks.</p>
+      <p>
+        Approval requires the policy, rights, technical, budget, and permission checks to pass. The
+        Critic’s score and recommendation are advisory for human review.
+      </p>
+      <p>
+        Approval makes the Short eligible for scheduling. It does not publish the Short immediately.
+      </p>
+      {firstTen && (
+        <p>
+          The first 10 Shorts require human approval before publishing. This channel had {approved}{" "}
+          approved Shorts when the run started.
+        </p>
+      )}
+    </details>
+  );
+}
+
+function approvalBlock(detail: RunDetailView): string | null {
+  if (detail.run.pauseReason !== null)
+    return "Approval is blocked until the run’s pause is resolved.";
+  const report = latestCritic(detail);
+  if (!report) return "Approval is blocked because the required critic checks are unavailable.";
+  if (humanGatesPass(report)) return null;
+  const gates = (["policy", "rights", "technical", "budget", "permission"] as const).filter(
+    (gate) => !report.gates[gate],
+  );
+  return `Approval is blocked by required checks: ${gates.join(", ")}. See Critic checks below for details.`;
+}
+
+function ReviewChecks({ detail }: { detail: RunDetailView }): JSX.Element | null {
+  const report = latestCritic(detail);
+  if (!report) return null;
+  return (
+    <Card>
+      <details>
+        <summary>Critic checks</summary>
+        <CriticChecks report={report} />
+      </details>
+    </Card>
   );
 }
 
@@ -88,21 +167,40 @@ function DecisionFeedback({
 
 function DecisionActions({
   busy,
-  canApprove,
+  blocked,
+  editable,
   decide,
 }: {
   busy: boolean;
-  canApprove: boolean;
+  blocked: string | null;
+  editable: boolean;
   decide: ReturnType<typeof useDecision>["decide"];
 }): JSX.Element {
+  const reasonId = useId();
   return (
-    <div className="rf-actions">
-      <Button disabled={busy || !canApprove} onClick={() => void decide("APPROVE")}>
-        Approve Short
-      </Button>
-      <Button tone="danger" disabled={busy} onClick={() => void decide("REJECT")}>
-        Reject Short
-      </Button>
+    <div className="rf-stack">
+      <div className="rf-actions">
+        <Button
+          disabled={busy || blocked !== null}
+          aria-describedby={blocked ? reasonId : undefined}
+          onClick={() => void decide("APPROVE")}
+        >
+          Approve Short
+        </Button>
+        <Button
+          tone="danger"
+          disabled={busy || !editable}
+          aria-describedby={!editable ? reasonId : undefined}
+          onClick={() => void decide("REJECT")}
+        >
+          Reject Short
+        </Button>
+      </div>
+      {blocked && (
+        <p id={reasonId} className="rf-muted">
+          {blocked}
+        </p>
+      )}
     </div>
   );
 }
@@ -178,7 +276,21 @@ function useDecision(
   return { busy, error, saved, decide };
 }
 
-export function CriticSummary({ detail }: { detail: RunDetailView }): JSX.Element {
+// Already-saved reports may still contain the original, unrounded numeric summary.
+function formatCriticSummary(summary: string): string {
+  const scores = /^Critic score (\d+(?:\.\d+)?)\/10; novelty (\d+(?:\.\d+)?)\/10$/u.exec(summary);
+  if (!scores) return summary;
+  const [, score, novelty] = scores;
+  return `Critic score ${Number(Number(score).toFixed(1))}/10; novelty ${Number(Number(novelty).toFixed(1))}/10`;
+}
+
+export function CriticSummary({
+  detail,
+  compact = false,
+}: {
+  detail: RunDetailView;
+  compact?: boolean;
+}): JSX.Element {
   const report = latestCritic(detail);
   if (
     !report &&
@@ -193,15 +305,25 @@ export function CriticSummary({ detail }: { detail: RunDetailView }): JSX.Elemen
       <Badge tone={report.recommendation === "APPROVE" ? "success" : "warning"}>
         {report.recommendation === "APPROVE" ? "Recommend approval" : "Recommend rejection"}
       </Badge>
-      <p>{report.summary}</p>
-      <ul className="rf-verdicts">
-        {Object.entries(report.gates).map(([gate, pass]) => (
-          <li key={gate}>
-            <span>{gate}</span>
-            <Badge tone={pass ? "success" : "warning"}>{pass ? "Pass" : "Needs attention"}</Badge>
-          </li>
-        ))}
-      </ul>
+      <p>{formatCriticSummary(report.summary)}</p>
+      {!compact && <CriticChecks report={report} />}
     </div>
+  );
+}
+
+function CriticChecks({
+  report,
+}: {
+  report: NonNullable<ReturnType<typeof latestCritic>>;
+}): JSX.Element {
+  return (
+    <ul className="rf-verdicts">
+      {Object.entries(report.gates).map(([gate, pass]) => (
+        <li key={gate}>
+          <span>{gate}</span>
+          <Badge tone={pass ? "success" : "warning"}>{pass ? "Pass" : "Needs attention"}</Badge>
+        </li>
+      ))}
+    </ul>
   );
 }

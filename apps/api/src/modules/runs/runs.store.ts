@@ -2,6 +2,8 @@ import { ConflictException, Inject, Injectable, NotFoundException } from "@nestj
 import { foundationWorkspaceGuard } from "@reelforge/database";
 import { VIDEO_RUN_TRANSITIONS, type VideoRunState } from "@reelforge/contracts";
 import { recordRunHold } from "../notifications/run-hold-notification.js";
+import { continuationSnapshot, recordActiveRunWake } from "./wake/wake-queue.js";
+import { fenceInterruptedRender } from "../../render-task/render-handoff.js";
 import { scopedTransaction } from "./runs.transaction.js";
 import {
   type Context,
@@ -15,9 +17,19 @@ import {
 
 @Injectable()
 export class RunsStore {
+  public useWakeOutbox = false;
   public constructor(@Inject("DATABASE") public readonly db: Database) {}
-  public listRecoveryWorkspaces(): Promise<{ id: string }[]> {
-    return this.db.workspace.findMany({ where: { archivedAt: null }, select: { id: true } });
+  public listRecoveryWorkspaces(): Promise<{ id: string; archivedAt: Date | null }[]> {
+    return this.db.workspace.findMany({
+      where: {
+        OR: [
+          { archivedAt: null },
+          { providerCredentialVersions: { some: {} } },
+          { videoRunStepRows: { some: { textRecoveryWork: { is: { dormant: false } } } } },
+        ],
+      },
+      select: { id: true, archivedAt: true },
+    });
   }
   public scoped(context: Context, tx?: Transaction): Scoped {
     return tx ? scopedTransaction(tx, context) : foundationWorkspaceGuard(this.db, context);
@@ -73,10 +85,23 @@ export class RunsStore {
       const result = await work(db, run, tx);
       const current = await db.videoRun.findFirstOrThrow({
         where: { id },
-        select: { state: true, pauseReason: true },
+        select: { state: true, pauseReason: true, inputSnapshot: true },
       });
       const { pauseReason } = current;
+      await fenceInterruptedRender(tx, run, current);
       await recordRunHold(tx, run, current, run.revision + 1);
+      const resumed = run.pauseReason !== null && pauseReason === null;
+      if (this.useWakeOutbox && resumed && current.state === "GENERATING") {
+        // A child may have acknowledged the old wake while this run was held.
+        current.inputSnapshot = continuationSnapshot(current.inputSnapshot, run.revision + 1);
+        await db.videoRun.updateMany({
+          where: { id },
+          data: { inputSnapshot: current.inputSnapshot },
+        });
+      }
+      if (this.useWakeOutbox && (run.state !== current.state || resumed))
+        await recordActiveRunWake(tx, { ...run, ...current }, run.revision + 1);
+
       // A sibling can place a hold while this step settles. Preserve both causes.
       const hold =
         pauseReason !== run.pauseReason && pauseReason?.startsWith("RECONCILE_REQUIRED")

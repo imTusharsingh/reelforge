@@ -20,11 +20,17 @@ vi.mock("../../components/studio-link", () => ({
   StudioLink: (props: object): ReactNode => createElement("a", props),
 }));
 describe("V7 mounted screens", () => {
-  it("queues a Short with five inputs and reuses saved objects when run-create fails", async () => {
+  it("queues a Short with a named channel and reuses saved objects when run-create fails", async () => {
     const completed = vi.fn();
     stub.failRun = true;
-    await render(createElement(Onboarding, { onComplete: completed }));
-    expect(container.querySelectorAll("input,select")).toHaveLength(3);
+    await render(
+      createElement(Onboarding, {
+        workspace: { id: workspaceId, name: "Science", role: "OWNER" },
+        onComplete: completed,
+      }),
+    );
+    expect(container.querySelectorAll("input,select")).toHaveLength(4);
+    await change("#setup-channel-name", "ReelForge Testing");
     await change("#setup-niche", "Science");
     await change("#setup-audience", "Adults");
     await change("#setup-language", "Hindi");
@@ -117,7 +123,13 @@ describe("V7 mounted screens", () => {
         ? Response.json({ message: "ambiguous" }, { status: 503 })
         : stub.fetch(url, init);
     });
-    await render(createElement(Onboarding, { onComplete: completed }));
+    await render(
+      createElement(Onboarding, {
+        workspace: { id: workspaceId, name: "Science", role: "OWNER" },
+        onComplete: completed,
+      }),
+    );
+    await change("#setup-channel-name", "ReelForge Testing");
     await change("#setup-niche", "Science");
     await change("#setup-audience", "Adults");
     await change("#setup-language", "Klingon");
@@ -145,7 +157,7 @@ describe("V7 mounted screens", () => {
     expect(attempts[2]).toEqual(attempts[1]);
     expect(completed).toHaveBeenCalledOnce();
     const posts = stub.calls.filter(({ method }) => method === "POST");
-    expect(posts.filter(({ path }) => path.endsWith("/workspaces"))).toHaveLength(1);
+    expect(posts.filter(({ path }) => path.endsWith("/workspaces"))).toHaveLength(0);
     expect(posts.filter(({ path }) => path.endsWith("/channels"))).toHaveLength(1);
     expect(posts.filter(({ path }) => path.endsWith("/briefs"))).toHaveLength(2);
     expect(stub.versions[0]).toMatchObject({
@@ -159,6 +171,7 @@ describe("V7 mounted screens", () => {
     await render(createElement(Onboarding));
     await submit();
     expect(container.querySelector("#setup-audience")?.getAttribute("aria-invalid")).toBe("true");
+    await change("#setup-channel-name", "ReelForge Testing");
     await change("#setup-niche", "Science");
     await change("#setup-audience", "Adults");
     await submit();
@@ -202,6 +215,7 @@ describe("V7 mounted screens", () => {
   });
   it("checks the audience step before advancing or writing setup data", async () => {
     await render(createElement(Onboarding));
+    await change("#setup-channel-name", "ReelForge Testing");
     await change("#setup-niche", "Science");
     await change("#setup-audience", "Adults");
     await change("#setup-language", "   ");
@@ -216,25 +230,58 @@ describe("V7 mounted screens", () => {
         ? Promise.resolve(Response.json({ message: "fixture-secret" }, { status: 503 }))
         : stub.fetch(url, init),
     );
+    stub.keys.gemini = false;
     await render(createElement(ProviderSettings));
     await change("#key-gemini", "fixture-secret");
-    await submit("form:first-of-type");
+    await submit('section[aria-labelledby="provider-gemini"] form');
     expect(container.querySelector<HTMLInputElement>("#key-gemini")!.value).toBe("");
     expect(container.innerHTML).not.toContain("fixture-secret");
     expect(container.textContent).toContain("Configured");
     await change("#key-xai", "fixture-secret");
-    await submit("form:last-of-type");
+    await submit('section[aria-labelledby="provider-xai"] form');
     expect(container.textContent).toContain("The service is unavailable. Retry when it is ready.");
     expect(container.querySelector<HTMLInputElement>("#key-xai")!.value).toBe("");
     expect(container.innerHTML).not.toContain("fixture-secret");
   });
-  it("renders registry health without provider probes and handles an unavailable service", async () => {
+  it.each(["VIEWER", "EDITOR"] as const)(
+    "shows provider status without key controls for %s",
+    async (role) => {
+      await act(async () =>
+        root.render(
+          createElement(WorkspaceProvider, {
+            workspace: { id: workspaceId, name: "Science", role },
+            children: createElement(ProviderSettings),
+          }),
+        ),
+      );
+      expect(container.textContent).toContain("Primary provider");
+      expect(container.textContent).toContain("Video fallback");
+      expect(container.textContent).toContain(
+        "Only workspace owners can add or replace provider keys.",
+      );
+      expect(container.querySelectorAll("form,input")).toHaveLength(0);
+      expect(stub.calls.every(({ method }) => method === "GET")).toBe(true);
+    },
+  );
+  it("renders model capabilities and exact rates without suggesting a live provider check", async () => {
     await render(createElement(ProviderHealth));
     expect(container.textContent).toContain("gemini-omni");
+    expect(container.textContent).toContain(
+      "does not test credentials or check live provider status",
+    );
+    expect(container.textContent).toContain("$0.069504");
+    expect(container.textContent).toContain("Pinned first and last frames");
+    expect(container.textContent).not.toContain("NOT_CONFIGURED");
     expect(stub.calls.every((call) => call.path.endsWith("/providers/health"))).toBe(true);
     stub.fail = true;
     await render(createElement(ProviderHealth, { key: "reload" }));
-    expect(container.textContent).toContain("Health unavailable");
+    expect(container.textContent).toContain("Model catalog unavailable");
+    stub.fail = false;
+    const retry = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Retry catalog",
+    )!;
+    await act(async () => retry.click());
+    expect(container.textContent).toContain("$0.069504");
   });
   it("saves an unrelated topic edit with a valid fractional narrator pace", async () => {
     stub.versions[0]!.narratorVoice!.pace = 0.875;
@@ -305,7 +352,7 @@ describe("V7 mounted screens", () => {
     expect(container.querySelector<HTMLTextAreaElement>("#palette")!.value).toBe("red\n");
     await change("#palette", "red\nblue");
     await submit();
-    expect(container.textContent).toContain("Saved immutable Brief version 2");
+    expect(container.textContent).toContain("Channel brief saved.");
     expect(stub.versions).toHaveLength(2);
     expect(stub.versions[1]).toEqual(brief);
     expect(stub.versions[0]).toMatchObject({
