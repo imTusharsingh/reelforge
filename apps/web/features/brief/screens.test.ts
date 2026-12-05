@@ -6,7 +6,7 @@ import { ChannelOverview } from "./channel-overview";
 import { Onboarding } from "./onboarding";
 import { BriefEditor } from "./editor";
 import { ProviderHealth, ProviderSettings } from "./settings";
-import { brief, channelId, workspaceId } from "./setup.fixture";
+import { brief, channelId, geminiFixtureKey, workspaceId, xaiFixtureKey } from "./setup.fixture";
 import {
   change,
   container,
@@ -227,21 +227,23 @@ describe("V7 mounted screens", () => {
   it("shows safe failures and clears submitted keys on success and failure", async () => {
     vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
       String(url).endsWith("/providers/xai/key") && init?.method === "PUT"
-        ? Promise.resolve(Response.json({ message: "fixture-secret" }, { status: 503 }))
+        ? Promise.resolve(Response.json({ message: xaiFixtureKey }, { status: 503 }))
         : stub.fetch(url, init),
     );
     stub.keys.gemini = false;
     await render(createElement(ProviderSettings));
-    await change("#key-gemini", "fixture-secret");
+    await change("#key-gemini", geminiFixtureKey);
     await submit('section[aria-labelledby="provider-gemini"] form');
-    expect(container.querySelector<HTMLInputElement>("#key-gemini")!.value).toBe("");
-    expect(container.innerHTML).not.toContain("fixture-secret");
+    expect(container.querySelector<HTMLInputElement>("#key-gemini")?.value === "").toBe(true);
+    expect(container.innerHTML.includes(geminiFixtureKey)).toBe(false);
     expect(container.textContent).toContain("Configured");
-    await change("#key-xai", "fixture-secret");
+    await change("#key-xai", xaiFixtureKey);
     await submit('section[aria-labelledby="provider-xai"] form');
-    expect(container.textContent).toContain("The service is unavailable. Retry when it is ready.");
-    expect(container.querySelector<HTMLInputElement>("#key-xai")!.value).toBe("");
-    expect(container.innerHTML).not.toContain("fixture-secret");
+    expect(
+      container.textContent?.includes("The service is unavailable. Retry when it is ready."),
+    ).toBe(true);
+    expect(container.querySelector<HTMLInputElement>("#key-xai")?.value === "").toBe(true);
+    expect(container.innerHTML.includes(xaiFixtureKey)).toBe(false);
   });
   it.each(["VIEWER", "EDITOR"] as const)(
     "shows provider status without key controls for %s",

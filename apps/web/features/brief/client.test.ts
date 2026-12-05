@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BriefClient, UnsupportedNarrationLanguageError } from "./client";
-import { brief, capability, channelId, runId, setupStub, workspaceId } from "./setup.fixture";
+import {
+  brief,
+  capability,
+  channelId,
+  geminiFixtureKey,
+  runId,
+  setupStub,
+  workspaceId,
+  xaiFixtureKey,
+} from "./setup.fixture";
 import { BriefInputSchema } from "../../../../packages/contracts/src/channel-brief";
 const input = (): ReturnType<typeof BriefInputSchema.parse> =>
   BriefInputSchema.parse(
@@ -65,12 +74,13 @@ describe("V7 HTTP ports", () => {
     });
     const fetcher = vi.fn().mockResolvedValue({ ok: true, json });
     const client = new BriefClient(workspaceId, fetcher);
-    const entered = " fixture-secret ";
+    const entered = geminiFixtureKey;
     await client.saveKey("gemini", entered);
     expect(fetcher.mock.calls.length).toBe(1);
     expect(fetcher.mock.calls[0]?.[1]?.body === JSON.stringify({ key: entered })).toBe(true);
     expect(json.mock.calls.length).toBe(0);
-    await expect(client.saveKey("xai", " ")).rejects.toThrow("Enter");
+    const blank = " ";
+    await expect(client.saveKey("xai", blank)).rejects.toThrow("Enter");
     expect(log.mock.calls.length).toBe(0);
     expect(error.mock.calls.length).toBe(0);
     log.mockRestore();
@@ -78,8 +88,12 @@ describe("V7 HTTP ports", () => {
     const stub = setupStub();
     const safe = new BriefClient(workspaceId, stub.fetch);
     expect(await safe.keys()).toEqual({ gemini: false, xai: false });
-    await safe.saveKey("xai", "fixture-secret");
-    expect(await safe.keys()).toEqual({ gemini: false, xai: true, keyLast4: { xai: "cret" } });
+    await safe.saveKey("xai", xaiFixtureKey);
+    expect(await safe.keys()).toEqual({
+      gemini: false,
+      xai: true,
+      keyLast4: { xai: xaiFixtureKey.slice(-4) },
+    });
     expect(stub.calls.at(-1)?.path).toBe(
       `/api/v1/workspaces/${workspaceId}/providers/keys?hints=1`,
     );
@@ -117,7 +131,7 @@ describe("V7 HTTP ports", () => {
         { status: 400 },
       ),
     );
-    await expect(client.saveKey("gemini", "fixture-secret")).rejects.toThrow(
+    await expect(client.saveKey("gemini", geminiFixtureKey)).rejects.toThrow(
       "Enter a valid provider key",
     );
   });

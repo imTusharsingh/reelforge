@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { expect, it, vi } from "vitest";
 import { Onboarding } from "./onboarding";
-import { workspaceId } from "./setup.fixture";
+import { geminiFixtureKey, workspaceId } from "./setup.fixture";
 import {
   change,
   container,
@@ -121,7 +121,7 @@ it("allows first-time owners to save either key or leave without queueing a Shor
     ),
   ).toBe(true);
 
-  const entered = "fixture-only-" + crypto.randomUUID();
+  const entered = geminiFixtureKey;
   await change("#key-gemini", entered);
   await submit('section[aria-labelledby="provider-gemini"] form');
   expect(stub.calls).toContainEqual({

@@ -5,7 +5,7 @@ import { WorkspaceProvider, useActiveWorkspace } from "../../components/studio-w
 import { useGenerationKeys } from "../../components/studio-resources";
 import { ProviderSettings } from "./settings";
 import { change, container, render, root, stub, submit } from "./screens-harness.fixture";
-import { setupStub, workspaceId } from "./setup.fixture";
+import { geminiFixtureKey, setupStub, workspaceId, xaiFixtureKey } from "./setup.fixture";
 
 function Ready(): JSX.Element {
   const keys = useGenerationKeys(useActiveWorkspace().id);
@@ -16,6 +16,12 @@ function button(label: string, parent: ParentNode = container): HTMLButtonElemen
   return [...parent.querySelectorAll("button")].find((el) => el.textContent?.trim() === label)!;
 }
 
+function hintReadCount(): number {
+  return stub.calls.filter(
+    ({ method, path }) => method === "GET" && path.endsWith("/providers/keys?hints=1"),
+  ).length;
+}
+
 it("shares one readiness lookup and refreshes all consumers after a save", async () => {
   stub.keys.gemini = false;
   await render([
@@ -23,14 +29,10 @@ it("shares one readiness lookup and refreshes all consumers after a save", async
     createElement(ProviderSettings, { key: "settings" }),
   ]);
   expect(container.querySelector("output")?.textContent).toBe("Generation blocked");
-  const reads = (): typeof stub.calls =>
-    stub.calls.filter(
-      ({ method, path }) => method === "GET" && path.endsWith("/providers/keys?hints=1"),
-    );
-  expect(reads()).toHaveLength(1);
-  await change("#key-gemini", "fixture-new-key");
+  expect(hintReadCount()).toBe(1);
+  await change("#key-gemini", geminiFixtureKey);
   await submit('section[aria-labelledby="provider-gemini"] form');
-  expect(reads()).toHaveLength(2);
+  expect(hintReadCount()).toBe(2);
   expect(container.querySelector("output")?.textContent).toBe("Generation ready");
 });
 
@@ -57,7 +59,7 @@ it("keeps a saved key masked and writes only after themed replacement confirmati
   expect(accessibleBadge.textContent === "Configured key ending in a1b2").toBe(true);
   expect(input.placeholder).toContain("Saved key");
   expect(input.value === "").toBe(true);
-  const replacement = "fixture-replacement";
+  const replacement = "AIza" + "mR4".repeat(12);
   await change("#key-gemini", replacement);
   await act(async () => button("Show key", card).click());
   expect(input.type).toBe("text");
@@ -78,7 +80,8 @@ it("keeps a saved key masked and writes only after themed replacement confirmati
   expect(dialog.open).toBe(false);
   expect(input.value === "").toBe(true);
   expect(input.placeholder).toContain("Saved key");
-  expect(badge.textContent === "Configured ••••ment key ending in ment").toBe(true);
+  const suffix = replacement.slice(-4);
+  expect(badge.textContent === `Configured ••••${suffix} key ending in ${suffix}`).toBe(true);
   expect(container.innerHTML.includes(replacement)).toBe(false);
   nativeConfirm.mockRestore();
 });
@@ -94,7 +97,7 @@ it("keeps the saved hint visible when a replacement is rejected", async () => {
     close: { value: () => dialog.removeAttribute("open") },
   });
 
-  const invalidKey = "fixture replacement";
+  const invalidKey = xaiFixtureKey;
   await change("#key-gemini", invalidKey);
   await submit('section[aria-labelledby="provider-gemini"] form');
   await act(async () => button("Confirm replacement", dialog).click());
@@ -103,8 +106,10 @@ it("keeps the saved hint visible when a replacement is rejected", async () => {
   ).toBe(true);
 
   // Remount to verify the displayed hint comes from a fresh status read.
-  await render(null);
+  const readsBeforeRemount = hintReadCount();
+  await act(async () => root.render(null));
   await render(createElement(ProviderSettings));
+  expect(hintReadCount()).toBe(readsBeforeRemount + 1);
   const badge = container.querySelector(
     'section[aria-labelledby="provider-gemini"] [role="status"]',
   );
@@ -112,12 +117,23 @@ it("keeps the saved hint visible when a replacement is rejected", async () => {
   expect(container.innerHTML.includes(invalidKey)).toBe(false);
 });
 
-it("rejects malformed and missing PUT bodies without changing saved status", async () => {
+it("rejects malformed bodies and invalid provider keys without changing saved status", async () => {
   const fixture = setupStub();
   fixture.keys = { gemini: true, xai: false, keyLast4: { gemini: "a1b2" }, unreadable: ["xai"] };
   const before = JSON.stringify(fixture.keys);
   const path = `/api/v1/workspaces/${workspaceId}/providers/gemini/key`;
-  for (const body of [undefined, "{", "null", "{}", '{"key":42}', '{"key":""}']) {
+  const tooShort = "AIza" + "a";
+  const invalidBodies = [
+    undefined,
+    "{",
+    "null",
+    "{}",
+    JSON.stringify({ key: 42 }),
+    JSON.stringify({ key: "" }),
+    JSON.stringify({ key: tooShort }),
+    JSON.stringify({ key: xaiFixtureKey }),
+  ];
+  for (const body of invalidBodies) {
     const response = await fixture.fetch(path, { method: "PUT", body: body ?? null });
     expect(response.status).toBe(400);
     expect(JSON.stringify(fixture.keys) === before).toBe(true);
