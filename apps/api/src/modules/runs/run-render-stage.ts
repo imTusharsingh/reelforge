@@ -44,6 +44,7 @@ export async function canAdvancePastRender(
 }
 
 export const RENDER_SHUTDOWN_CONFIRMED = "RENDER_SHUTDOWN_CONFIRMED";
+export const ASSEMBLY_BUDGET_OVERRUN = "ASSEMBLY_BUDGET_OVERRUN";
 export const RENDER_RECONCILIATION_REQUIRED = "RENDER_RECONCILIATION_REQUIRED";
 export const SAVED_CAPTION_PLAN_UNUSABLE = "SAVED_CAPTION_PLAN_UNUSABLE";
 const terminalError = z.object({ code: z.string().min(1), message: z.string().optional() });
@@ -79,4 +80,19 @@ export async function assertAssemblyResumable(db: Scoped, run: Run): Promise<voi
   throw new ConflictException(
     "The local render cannot resume. Check the recorded assembly failure before making a new Short.",
   );
+}
+
+export async function preserveAssemblyBudgetHold(
+  db: Scoped,
+  runId: string,
+  stepId: string,
+  reason: string,
+): Promise<{
+  value: null;
+  payload: { reason: string };
+  stepId: string;
+  eventType: string;
+}> {
+  await db.videoRun.updateMany({ where: { id: runId }, data: { pauseReason: reason } });
+  return { value: null, payload: { reason }, stepId, eventType: "assembly_budget_hold" };
 }

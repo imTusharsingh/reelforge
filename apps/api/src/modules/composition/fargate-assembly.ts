@@ -11,6 +11,7 @@ import {
 import {
   admitFargateRender,
   assertRenderLaunchAuthorized,
+  sendAuthorizedRenderLaunch,
   dispatchSchema,
   attachFargateRender,
   parkFargateRender,
@@ -25,10 +26,7 @@ import {
 } from "../../render-task/stored-render-task.js";
 import { referenceForWriter } from "../../render-task/render-task-protocol.js";
 import type { StoragePort } from "../asset/storage/storage.port.js";
-import {
-  AssemblyInterrupted,
-  RenderReconciliationParked,
-} from "../orchestration/video-run.handlers.js";
+import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import type { RunsStore } from "../runs/runs.store.js";
 import type { Context } from "../runs/runs.types.js";
 import { LocalAssemblyFailure } from "./local-assembly-failure.js";
@@ -191,14 +189,10 @@ async function dispatchAdmitted(
   reference: ReturnType<typeof taskReference.parse>,
 ): Promise<string> {
   return retryNetwork(async () => {
-    try {
-      await assertRenderLaunchAuthorized(store, context, scope, dispatch);
-    } catch (error) {
-      if (error instanceof LocalAssemblyFailure && error.code === "ASSEMBLY_BUDGET_OVERRUN")
-        return parkFargateRender(store, context, scope);
-      throw error;
-    }
-    return transport.start({ reference, config: dispatch.config, admittedAt: dispatch.admittedAt });
+    await assertRenderLaunchAuthorized(store, context, scope, dispatch);
+    return sendAuthorizedRenderLaunch(store, context, scope, dispatch, () =>
+      transport.start({ reference, config: dispatch.config, admittedAt: dispatch.admittedAt }),
+    );
   });
 }
 
@@ -234,8 +228,7 @@ async function retryNetwork<T>(request: () => Promise<T>): Promise<T> {
   try {
     return await request();
   } catch (error) {
-    if (error instanceof AssemblyInterrupted || error instanceof RenderReconciliationParked)
-      throw error;
+    if (error instanceof AssemblyInterrupted || error instanceof LocalAssemblyFailure) throw error;
     if (
       error instanceof Error &&
       ["AccessDeniedException", "ClientException", "ValidationException"].includes(error.name)

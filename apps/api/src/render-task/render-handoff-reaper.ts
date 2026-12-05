@@ -1,4 +1,7 @@
-import { RENDER_RECONCILIATION_REQUIRED } from "../modules/runs/run-render-stage.js";
+import {
+  ASSEMBLY_BUDGET_OVERRUN,
+  RENDER_RECONCILIATION_REQUIRED,
+} from "../modules/runs/run-render-stage.js";
 import type { Transaction } from "../modules/runs/runs.types.js";
 import type { RenderClaimScope } from "./run-render-claim.js";
 
@@ -17,7 +20,7 @@ export function claimRenderCleanup(
     WITH candidates AS (
       SELECT task.attempt_id, ((task.reap_after <= statement_timestamp() OR
         task.reconciliation_blocked_at IS NOT NULL) AND run.state::text = 'ASSEMBLING'
-        AND (run.pause_reason IS NULL OR run.pause_reason = ${RENDER_RECONCILIATION_REQUIRED})
+        AND (run.pause_reason IS NULL OR run.pause_reason IN (${RENDER_RECONCILIATION_REQUIRED}, ${ASSEMBLY_BUDGET_OVERRUN}))
         AND step.state::text = 'RUNNING'
         AND step.input->'standaloneRender'->>'attemptId' = task.attempt_id::text
         AND step.input->'standaloneRender'->>'inputChecksumSha256' = task.input_checksum
@@ -26,11 +29,12 @@ export function claimRenderCleanup(
       JOIN video_run_steps step ON step.id = task.stage_id
       JOIN video_runs run ON run.id = task.run_id
       WHERE task.reaped_at IS NULL AND task.cleanup_blocked_at IS NULL
+        AND (task.dispatch_authorized IS DISTINCT FROM false OR task.task_arn IS NOT NULL)
         AND (task.next_reap_at IS NULL OR task.next_reap_at <= statement_timestamp())
         AND (${workspaceId}::uuid IS NULL OR task.workspace_id = ${workspaceId}::uuid)
         AND (
           task.stop_requested_at IS NOT NULL OR task.reap_after <= statement_timestamp()
-          OR run.state::text <> 'ASSEMBLING' OR run.pause_reason IS NOT NULL
+          OR run.state::text <> 'ASSEMBLING' OR (run.pause_reason IS NOT NULL AND run.pause_reason <> ${ASSEMBLY_BUDGET_OVERRUN})
           OR step.state::text <> 'RUNNING'
           OR step.input->'standaloneRender'->>'attemptId' IS DISTINCT FROM task.attempt_id::text
           OR step.input->'standaloneRender'->>'consumed' = 'true'

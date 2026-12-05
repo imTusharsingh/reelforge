@@ -1,5 +1,10 @@
+import { stageInput } from "../../render-task/render-task-journal.js";
 import { acceptedAudio } from "../runs/run-audio.js";
-import { isRenderStage } from "../runs/run-render-stage.js";
+import {
+  ASSEMBLY_BUDGET_OVERRUN,
+  isRenderStage,
+  preserveAssemblyBudgetHold,
+} from "../runs/run-render-stage.js";
 import { z } from "zod";
 import type { LocalAssemblyFailure } from "../composition/local-assembly-failure.js";
 import type { RunsService } from "../runs/runs.service.js";
@@ -25,6 +30,14 @@ export async function recordAssemblyFailure(
         where: { runId: run.id, key: run.state, attempt: 1, state: "RUNNING" },
       });
       if (!step) return { value: { delay: null, drain: false }, payload: { stale: true } };
+      if (
+        current.state === "ASSEMBLING" &&
+        failure.code === ASSEMBLY_BUDGET_OVERRUN &&
+        stageInput.safeParse(step.input).data?.standaloneRender?.dispatch
+      ) {
+        const hold = await preserveAssemblyBudgetHold(db, current.id, step.id, failure.code);
+        return { ...hold, value: { delay: null, drain: false } };
+      }
       const prior = attempts.safeParse(step.error).data?.localRenderFailures ?? 0;
       const delay = failure.retryable ? (retryDelays[prior] ?? null) : null;
       const error = {

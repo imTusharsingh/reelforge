@@ -49,3 +49,11 @@ export async function writeClaim(
   });
   if (!changed.count) throw new AssemblyInterrupted(null);
 }
+
+export async function hasAdmittedFargateRender(db: Scoped, runId: string): Promise<boolean> {
+  const stage = await db.videoRunStep.findFirst({
+    where: { runId, key: "ASSEMBLING", state: "RUNNING", attempt: 1 },
+    select: { input: true },
+  });
+  return !!stageInput.safeParse(stage?.input).data?.standaloneRender?.dispatch;
+}

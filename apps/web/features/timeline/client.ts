@@ -96,6 +96,7 @@ const eventTypes = [
   "shot_refused",
   "assembly_input_failed",
   "assembly_local_failure",
+  "assembly_budget_hold",
   "assembly_failed",
   "render_reconciliation_required",
   "render_shutdown_confirmed",

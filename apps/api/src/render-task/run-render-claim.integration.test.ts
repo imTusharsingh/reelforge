@@ -268,7 +268,8 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
     const t = await tenant();
     const { run, stageId } = await preparing(t);
     const { scope } = await claimAssemblyRender(t.store, t.context, run, stageId, inputs);
-    await admitFargateRender(t.store, t.context, scope, aws);
+    const dispatch = await admitFargateRender(t.store, t.context, scope, aws);
+    await assertRenderLaunchAuthorized(t.store, t.context, scope, dispatch);
     const sample = await t.db.runRenderTask.findUniqueOrThrow({
       where: { attemptId: scope.attemptId },
     });
@@ -306,7 +307,8 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
     const t = await tenant();
     const { run, stageId } = await preparing(t);
     const { scope } = await claimAssemblyRender(t.store, t.context, run, stageId, inputs);
-    await admitFargateRender(t.store, t.context, scope, aws);
+    const dispatch = await admitFargateRender(t.store, t.context, scope, aws);
+    await assertRenderLaunchAuthorized(t.store, t.context, scope, dispatch);
     await t.db.runRenderTask.update({
       where: { attemptId: scope.attemptId },
       data: { reapAfter: new Date(0) },
@@ -346,7 +348,8 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
     const t = await tenant();
     const { run, stageId } = await preparing(t);
     const { scope } = await claimAssemblyRender(t.store, t.context, run, stageId, inputs);
-    await admitFargateRender(t.store, t.context, scope, aws);
+    const dispatch = await admitFargateRender(t.store, t.context, scope, aws);
+    await assertRenderLaunchAuthorized(t.store, t.context, scope, dispatch);
     await t.store
       .scoped(t.context)
       .videoRun.updateMany({ where: { id: run.id }, data: { state: "CANCELED" } });

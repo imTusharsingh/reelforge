@@ -71,6 +71,38 @@ describe("serverless progress in the mounted run screen", () => {
 });
 
 describe("render recovery in the mounted run screen", () => {
+  it("offers normal resume only for a recoverable render budget hold", async () => {
+    const data = detail();
+    data.run.state = "ASSEMBLING";
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(data));
+    vi.stubGlobal("fetch", fetcher);
+    await act(async () => root.render(createElement(RunScreen, { id: runId })));
+    const assembly: (typeof data.steps)[number] = {
+      id: "3fc1aa5f-0000-4000-8000-000000000001",
+      key: "ASSEMBLING",
+      attempt: 1,
+      state: "RUNNING",
+      costMinor: null,
+      providerId: null,
+      input: null,
+      output: null,
+    };
+    data.steps.push(assembly);
+    data.run.pauseReason = "ASSEMBLY_BUDGET_OVERRUN";
+    await act(async () => FakeEventSource.instances[0]!.emit("assembly_budget_hold", 7));
+    expect(host.textContent).toContain("Budget hold");
+    expect(host.textContent).toContain("Saved work is kept");
+    expect(host.textContent).not.toContain("Start replacement render");
+    const resume = (): HTMLButtonElement | undefined =>
+      [...host.querySelectorAll("button")].find((button) => button.textContent === "Resume run");
+    await act(async () => resume()!.click());
+    expect(fetcher.mock.calls.some(([url]) => url.includes(`/runs/${runId}/resume`))).toBe(true);
+    assembly.state = "FAILED";
+    await act(async () => FakeEventSource.instances[0]!.emit("assembly_local_failure", 8));
+    expect(resume()).toBeUndefined();
+  });
+
   it("shows the original render check immediately when the named event arrives", async () => {
     const data = detail();
     data.run.state = "ASSEMBLING";

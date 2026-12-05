@@ -119,7 +119,8 @@ async function reopenStage(
 export async function recordLegacyRenderProof(db: Database, input: unknown): Promise<void> {
   const proof = z.union([nonDispatchProof, proofSchema]).parse(input);
   await db.$transaction((tx): Promise<void> =>
-    proof.source === "operator-legacy-non-dispatch"
+    proof.source === "operator-legacy-non-dispatch" ||
+    proof.source === "operator-render-non-dispatch"
       ? persistNonDispatch(tx, proof)
       : persistProof(tx, proof),
   );
@@ -129,7 +130,10 @@ async function persistNonDispatch(tx: Transaction, proof: NonDispatchProof): Pro
   const { workspaceId, runId, stageId, attemptId, inputChecksumSha256 } = proof;
   const scope = { workspaceId, runId, stageId, attemptId, inputChecksumSha256 };
   const now = await lockProofRun(tx, scope);
-  const action = "render.legacy-non-dispatch-verified";
+  const action =
+    proof.source === "operator-legacy-non-dispatch"
+      ? "render.legacy-non-dispatch-verified"
+      : "render.non-dispatch-verified";
   const targetIds = { attemptId, stageId };
   const proofDigest = createHash("sha256").update(JSON.stringify(proof)).digest("hex");
   if (await replayMatches(tx, scope, action, targetIds, proofDigest)) return;
@@ -139,9 +143,12 @@ async function persistNonDispatch(tx: Transaction, proof: NonDispatchProof): Pro
   const row = await exactJournal(tx, run, scope, false);
   const launch = dispatchSchema.parse(row.launch);
   const observed = new Date(proof.observedAt);
+  const writer = renderWriterForConfig(launch.config);
   if (
     row.taskArn ||
-    renderWriterForConfig(launch.config) ||
+    (proof.source === "operator-render-non-dispatch"
+      ? !writer || writer.image !== proof.image
+      : !!writer) ||
     proof.admittedAt !== launch.admittedAt ||
     proof.cluster !== launch.config.cluster ||
     proof.taskDefinition !== launch.config.taskDefinition ||
@@ -172,6 +179,7 @@ async function persistNonDispatch(tx: Transaction, proof: NonDispatchProof): Pro
         reference: proof.reference,
         independentReference: proof.independentReference,
         evidenceSha256: proof.evidenceSha256,
+        ...(proof.source === "operator-render-non-dispatch" && { image: proof.image }),
         observedAt: proof.observedAt,
       }),
     },
@@ -287,7 +295,7 @@ function assertProofMatches(
       : !!writer && (failed || proof.source !== "ecs-terminal-record")) ||
     launch.admittedAt !== proof.admittedAt ||
     (row.taskArn === null
-      ? !!writer ||
+      ? row.dispatchAuthorized === false ||
         proof.source !== "ecs-terminal-record" ||
         now.getTime() < row.admittedAt.getTime() + renderLaunchWindowMs
       : row.taskArn !== proof.taskArn) ||

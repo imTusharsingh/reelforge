@@ -8,10 +8,24 @@ import {
 } from "../modules/runs/run-render-stage.js";
 import { fargateConfig, fargateTaskArn } from "./fargate-render.js";
 import type { Context, Run, Transaction } from "../modules/runs/runs.types.js";
-import type { RenderClaimScope } from "./run-render-claim.js";
 
 import { renderTaskIdentity } from "./render-handoff.js";
 export { renderTaskIdentity } from "./render-handoff.js";
+
+export type RenderClaimScope = {
+  workspaceId: string;
+  runId: string;
+  attemptId: string;
+  stageId: string;
+  inputChecksumSha256: string;
+  replacement?: {
+    original: RenderClaimScope;
+    actorId: string;
+    decisionId: string;
+    verify: boolean;
+    revision: number;
+  };
+};
 
 type CleanupState = {
   stopRequestedAt: Date | null;
@@ -50,6 +64,8 @@ export const dispatchSchema = z.strictObject({
   config: fargateConfig,
   admittedAt: z.iso.datetime(),
   taskArn: fargateTaskArn.optional(),
+  // Older coordinators reject this strict plan rather than bypassing tracking.
+  dispatchAuthorityVersion: z.literal(1).optional(),
 });
 export type RenderDispatch = z.infer<typeof dispatchSchema>;
 
@@ -71,7 +87,7 @@ export async function retiredBeforeBareClaim(
     where: { workspaceId: run.workspaceId, runId: run.id, stageId },
     orderBy: [{ admittedAt: "desc" }, { attemptId: "desc" }],
   });
-  if (!last?.reapedAt || last.adoptAfterExpiry) return null;
+  if (!last?.reapedAt || last.adoptAfterExpiry || last.dispatchAuthorized === false) return null;
   const dispatch = dispatchSchema.parse(last.launch);
   return {
     attemptId: last.attemptId,

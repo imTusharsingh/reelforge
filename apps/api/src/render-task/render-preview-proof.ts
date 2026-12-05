@@ -37,11 +37,15 @@ export const proofSchema = z.discriminatedUnion("source", [
     dispositionEvidenceSha256: z.hash("sha256"),
   }),
 ]);
-export const nonDispatchProof = normalizedStop.omit({ taskArn: true, lastStatus: true }).extend({
-  source: z.literal("operator-legacy-non-dispatch"),
-  // Positive evidence that the original dispatch could not have occurred,
-  // independently corroborated through the entire journaled launch window.
+const noDispatch = normalizedStop.omit({ taskArn: true, lastStatus: true }).extend({
   independentReference: label,
   evidenceSha256: z.hash("sha256"),
 });
+export const nonDispatchProof = z.discriminatedUnion("source", [
+  noDispatch.extend({ source: z.literal("operator-legacy-non-dispatch") }),
+  noDispatch.extend({
+    source: z.literal("operator-render-non-dispatch"),
+    image: writerDeclaration.shape.image,
+  }),
+]);
 export type NonDispatchProof = z.infer<typeof nonDispatchProof>;

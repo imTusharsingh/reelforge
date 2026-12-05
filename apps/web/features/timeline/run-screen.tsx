@@ -22,6 +22,7 @@ import { PageHeading } from "../../components/ui/page-heading";
 import {
   canSettleTerminalText,
   dollars,
+  recoverableAssemblyBudgetHold,
   runMetadata,
   runPauseLabel,
   runStateLabel,
@@ -226,7 +227,8 @@ function RunOperatorControls({
       <AbandonControls detail={detail} controls={controls} />
       <RenderRecoveryAction {...controls} detail={detail} />
       {(detail.run.pauseReason === "OPERATOR_ABANDONED" ||
-        detail.run.pauseReason === "EMERGENCY_STOP") && (
+        detail.run.pauseReason === "EMERGENCY_STOP" ||
+        recoverableAssemblyBudgetHold(detail)) && (
         <Button disabled={busy} onClick={() => void action("resume")}>
           Resume run
         </Button>

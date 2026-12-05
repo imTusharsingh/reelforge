@@ -1,5 +1,6 @@
 import { renderHandoffEffect } from "./render-handoff-policy.js";
 import {
+  ASSEMBLY_BUDGET_OVERRUN,
   RENDER_RECONCILIATION_REQUIRED,
   RENDER_SHUTDOWN_CONFIRMED,
 } from "../modules/runs/run-render-stage.js";
@@ -126,6 +127,7 @@ async function discoverArn(
       where: { ...where, taskArn: null, reapedAt: null, stopRequestedAt: { not: null } },
       data: {
         taskArn: event.taskArn,
+        dispatchAuthorized: true,
         ...(event.resetCleanup && { cleanupBlockedAt: null, nextReapAt: null }),
       },
     })
@@ -144,7 +146,7 @@ async function attachArn(
         ...where,
         OR: [{ taskArn: null, reapedAt: null }, { taskArn: event.taskArn }],
       },
-      data: { taskArn: event.taskArn },
+      data: { taskArn: event.taskArn, dispatchAuthorized: true },
     })
   ).count;
 }
@@ -386,7 +388,9 @@ export async function fenceInterruptedRender(
     renderHandoffEffect({
       event: "revoke",
       interrupted:
-        run.state === "ASSEMBLING" && (current.state !== "ASSEMBLING" || !!current.pauseReason),
+        run.state === "ASSEMBLING" &&
+        (current.state !== "ASSEMBLING" ||
+          (!!current.pauseReason && current.pauseReason !== ASSEMBLY_BUDGET_OVERRUN)),
     }) !== "revoke"
   )
     return;
@@ -424,6 +428,7 @@ export async function insertRenderAdmission(
     data: {
       ...renderTaskIdentity(scope),
       admittedAt,
+      dispatchAuthorized: dispatch.dispatchAuthorityVersion === 1 ? false : null,
       launch: json(dispatch),
       reapAfter: new Date(admittedAt.getTime() + windowMs),
     },

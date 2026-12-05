@@ -1,5 +1,5 @@
 import { ConflictException } from "@nestjs/common";
-import { RENDER_RECONCILIATION_REQUIRED } from "./run-render-stage.js";
+import { ASSEMBLY_BUDGET_OVERRUN, RENDER_RECONCILIATION_REQUIRED } from "./run-render-stage.js";
 import type { Run } from "./runs.types.js";
 
 const resumableStoppedStages = [
@@ -21,7 +21,9 @@ export function resumeTarget(current: Run): Run["state"] {
     current.pauseReason?.startsWith("RECONCILE_REQUIRED") &&
     ["SCRIPTING", "SHOT_PLANNING", "GENERATING", "ASSEMBLING", "CRITIC"].includes(current.state);
   const renderReady =
-    current.state === "ASSEMBLING" && current.pauseReason === RENDER_RECONCILIATION_REQUIRED;
+    current.state === "ASSEMBLING" &&
+    (current.pauseReason === RENDER_RECONCILIATION_REQUIRED ||
+      current.pauseReason === ASSEMBLY_BUDGET_OVERRUN);
   if (clearedStop || resolved || abandoned || renderReady) return current.state;
   if (current.state === "NEEDS_HUMAN") return "GENERATING";
   throw new ConflictException("Run cannot resume");

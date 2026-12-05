@@ -83,6 +83,8 @@ export function canSettleTerminalText(run: RunSummary): boolean {
 export function runPauseLabel(detail: RunDetailView): string {
   const reason = detail.run.pauseReason;
   if (!reason || reason === "PUBLISH_DRY_RUN") return "";
+  if (recoverableAssemblyBudgetHold(detail))
+    return "Final provider charges exceed the budget. Saved work is kept. Reconcile the charges, then resume this run.";
   if (reason === "BUDGET_CAP" && detail.run.state === "SCRIPTING")
     return "Even the shortest supported cut exceeds this Short’s approved cap. Start a new Short with a shorter target or a higher cap.";
   if (reason === "BUDGET_CAP" && detail.run.state === "SHOT_PLANNING")
@@ -126,8 +128,19 @@ export function dollars(minor: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(minor / 100);
 }
 
+export function recoverableAssemblyBudgetHold(
+  detail: Pick<RunDetailView, "run" | "steps">,
+): boolean {
+  return (
+    detail.run.state === "ASSEMBLING" &&
+    detail.run.pauseReason === "ASSEMBLY_BUDGET_OVERRUN" &&
+    detail.steps.some((step) => step.key === "ASSEMBLING" && step.state === "RUNNING")
+  );
+}
+
 export function runStateLabel(run: RunSummary): string {
   if (run.pauseReason === "PUBLISH_DRY_RUN") return "Dry run";
+  if (run.pauseReason === "ASSEMBLY_BUDGET_OVERRUN") return "Budget hold";
   if (run.pauseReason === "RENDER_RECONCILIATION_REQUIRED") return "Awaiting reconciliation";
   if (run.pauseReason === "RENDER_SHUTDOWN_CONFIRMED") return "Render paused";
   if (run.pauseReason === "PUBLISHING_PACKAGE_INVALID") return "Publishing blocked";

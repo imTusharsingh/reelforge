@@ -1,7 +1,6 @@
 import { consumeRunWake } from "../runs/wake/run-wake-consumer.js";
 import { recordRunWake } from "../runs/wake/run-wake-outbox.js";
 import { randomUUID } from "node:crypto";
-import { DescribeTaskDefinitionCommand } from "@aws-sdk/client-ecs";
 import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { FargateRenderTransport, renderLaunchWindowMs } from "../../render-task/fargate-render.js";
 import { insertRenderAdmission } from "../../render-task/render-handoff.js";
@@ -70,58 +69,6 @@ describe.skipIf(!process.env.DATABASE_URL)("round-nine render recovery", () => {
       expect(await t.db.runRenderTask.findFirst({ where: { runId: run.id } })).toMatchObject({
         taskArn: logical?.taskArn,
       });
-    },
-  );
-
-  it.each(["deployment", "admitted"] as const)(
-    "launches no new ECS task when the ledger crosses the cap during %s",
-    async (phase) => {
-      const { t, run, job } = await createRun(fixture);
-      const ecs = fakeEcs();
-      const correctCost = (): ReturnType<typeof t.store.mutate> =>
-        t.store.mutate(t.context, run.id, "fixture_matched_correction", async (db) => {
-          const envelope = await db.budgetEnvelope.findFirstOrThrow({ where: { runId: run.id } });
-          await db.budgetEnvelope.updateMany({
-            where: { runId: run.id },
-            data: {
-              spentMinor: 801,
-              overageMinor: Math.max(0, 801 + envelope.reservedMinor - envelope.hardCapMinor),
-            },
-          });
-          return { value: null, payload: {} };
-        });
-      if (phase === "deployment") {
-        const verified = FargateRenderTransport.prototype.verifyWriter;
-        vi.spyOn(FargateRenderTransport.prototype, "verifyWriter").mockImplementationOnce(
-          async function (this: FargateRenderTransport, settings) {
-            const result = await verified.call(this, settings);
-            await correctCost();
-            return result;
-          },
-        );
-      } else {
-        const put = t.storage.putObject.bind(t.storage);
-        vi.spyOn(t.storage, "putObject").mockImplementation(async (input) => {
-          if (/\/input-[^/]+\.json$/u.test(input.objectKey)) await correctCost();
-          return put(input);
-        });
-      }
-      await t.engine.process(job);
-      expect(ecs.deliveries).toHaveLength(0);
-      expect(ecs.tasks.size).toBe(0);
-      if (phase === "deployment") {
-        expect(await t.db.runRenderTask.count({ where: { runId: run.id } })).toBe(0);
-        expect((await t.store.get(t.context, run.id)).pauseReason).toBe("ASSEMBLY_BUDGET_OVERRUN");
-      } else {
-        expect(await t.db.runRenderTask.count({ where: { runId: run.id } })).toBe(1);
-        expect((await t.store.get(t.context, run.id)).pauseReason).toBe(
-          RENDER_RECONCILIATION_REQUIRED,
-        );
-      }
-      if (phase === "deployment")
-        expect(
-          ecs.send.mock.calls.some(([cmd]) => cmd instanceof DescribeTaskDefinitionCommand),
-        ).toBe(true);
     },
   );
 
@@ -265,73 +212,83 @@ describe.skipIf(!process.env.DATABASE_URL)("round-nine render recovery", () => {
     },
   );
 
-  it("requires positive proof to retire an expired legacy admission with no ARN", async () => {
-    const { t, run, job } = await createRun(fixture);
-    const ecs = fakeEcs();
-    const old = seedOldAdmission(new Date(Date.now() - 48 * 60 * 60_000));
-    await t.engine.process(job);
-    old.mockRestore();
-    expect(ecs.deliveries).toHaveLength(0);
-    const row = await t.db.runRenderTask.findFirstOrThrow({ where: { runId: run.id } });
-    expect(row.taskArn).toBeNull();
-    expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_RECONCILIATION_REQUIRED);
-    await expect(
-      t.control.resume(t.context, run.id, false, {
-        retireOriginalRender: row.attemptId,
-      }),
-    ).rejects.toThrow();
-    const launch = claims.dispatchSchema.parse(row.launch);
-    const proof = {
-      source: "operator-legacy-non-dispatch",
-      workspaceId: run.workspaceId,
-      runId: run.id,
-      stageId: row.stageId,
-      attemptId: row.attemptId,
-      inputChecksumSha256: row.inputChecksum,
-      admittedAt: launch.admittedAt,
-      cluster: launch.config.cluster,
-      taskDefinition: launch.config.taskDefinition,
-      startedBy: row.attemptId,
-      actor: "offline-operator",
-      reference: "coordinator-egress-disabled",
-      independentReference: "audited-network-policy-and-dispatch-log",
-      evidenceSha256: "a".repeat(64),
-      observedAt: new Date().toISOString(),
-    };
-    await expect(
-      recordLegacyRenderProof(t.db, {
-        ...proof,
-        observedAt: launch.admittedAt,
-      }),
-    ).rejects.toThrow("exact expired admission");
-    await recordLegacyRenderProof(t.db, proof);
-    await recordLegacyRenderProof(t.db, proof);
-    expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_SHUTDOWN_CONFIRMED);
-    expect(ecs.deliveries).toHaveLength(0);
-    await t.control.resume(t.context, run.id, false, { replaceStoppedRender: row.attemptId });
-    await t.engine.process(job);
-    expect(ecs.tasks.size).toBe(1);
-    expect(ecs.deliveries).toHaveLength(1);
-    expect(ecs.deliveries[0]?.clientToken).not.toBe(row.attemptId);
-  });
+  it.each(["legacy", "modern"] as const)(
+    "requires positive proof to retire an expired %s admission with no ARN",
+    async (kind) => {
+      const { t, run, job } = await createRun(fixture);
+      const ecs = fakeEcs();
+      const old = seedOldAdmission(new Date(Date.now() - 48 * 60 * 60_000), kind);
+      await t.engine.process(job);
+      old.mockRestore();
+      expect(ecs.deliveries).toHaveLength(0);
+      const row = await t.db.runRenderTask.findFirstOrThrow({ where: { runId: run.id } });
+      expect(row.taskArn).toBeNull();
+      expect((await t.store.get(t.context, run.id)).pauseReason).toBe(
+        RENDER_RECONCILIATION_REQUIRED,
+      );
+      await expect(
+        t.control.resume(t.context, run.id, false, {
+          retireOriginalRender: row.attemptId,
+        }),
+      ).rejects.toThrow();
+      const launch = claims.dispatchSchema.parse(row.launch);
+      const proof = {
+        ...(kind === "legacy"
+          ? { source: "operator-legacy-non-dispatch" }
+          : { source: "operator-render-non-dispatch", image: config.writer.image }),
+        workspaceId: run.workspaceId,
+        runId: run.id,
+        stageId: row.stageId,
+        attemptId: row.attemptId,
+        inputChecksumSha256: row.inputChecksum,
+        admittedAt: launch.admittedAt,
+        cluster: launch.config.cluster,
+        taskDefinition: launch.config.taskDefinition,
+        startedBy: row.attemptId,
+        actor: "offline-operator",
+        reference: "coordinator-egress-disabled",
+        independentReference: "audited-network-policy-and-dispatch-log",
+        evidenceSha256: "a".repeat(64),
+        observedAt: new Date().toISOString(),
+      };
+      await expect(
+        recordLegacyRenderProof(t.db, {
+          ...proof,
+          observedAt: launch.admittedAt,
+        }),
+      ).rejects.toThrow("exact expired admission");
+      await recordLegacyRenderProof(t.db, proof);
+      await recordLegacyRenderProof(t.db, proof);
+      expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_SHUTDOWN_CONFIRMED);
+      expect(ecs.deliveries).toHaveLength(0);
+      await t.control.resume(t.context, run.id, false, { replaceStoppedRender: row.attemptId });
+      await t.engine.process(job);
+      expect(ecs.tasks.size).toBe(1);
+      expect(ecs.deliveries).toHaveLength(1);
+      expect(ecs.deliveries[0]?.clientToken).not.toBe(row.attemptId);
+    },
+  );
 });
 
 // Historical state is seeded before any dispatch; no modern writer is
 // retroactively relabeled and no test actually contacts ECS.
-function seedOldAdmission(admittedAt: Date): MockInstance<typeof claims.admitFargateRender> {
+function seedOldAdmission(
+  admittedAt: Date,
+  kind: "legacy" | "modern" = "legacy",
+): MockInstance<typeof claims.admitFargateRender> {
   const { writer: _writer, ...legacyConfig } = config;
   return vi
     .spyOn(claims, "admitFargateRender")
     .mockImplementationOnce(async (store, context, scope) => {
       const dispatch = {
         region: "ap-south-1",
-        config: legacyConfig,
+        config: kind === "modern" ? config : legacyConfig,
         admittedAt: admittedAt.toISOString(),
       };
       await store.mutate(
         context,
         scope.runId,
-        "fixture_legacy_admission",
+        "fixture_historical_admission",
         async (db, current, tx) => {
           const { stage, claim } = await claims.currentClaim(db, current, scope);
           await insertRenderAdmission(tx, scope, dispatch, renderLaunchWindowMs);

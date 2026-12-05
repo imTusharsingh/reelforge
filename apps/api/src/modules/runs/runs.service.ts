@@ -4,6 +4,7 @@ import { canOwnerConfirmText } from "../usage-budget/text-attempt-owner.js";
 import { completedStages } from "./completed-stages.js";
 import { approvedRunMaximum, claimedRunCost, pinnedBudget } from "../usage-budget/run-envelope.js";
 import {
+  ASSEMBLY_BUDGET_OVERRUN,
   canAdvancePastRender,
   RENDER_RECONCILIATION_REQUIRED,
   RENDER_SHUTDOWN_CONFIRMED,
@@ -209,6 +210,7 @@ export class RunsService {
     if (
       run.state === "CANCELED" ||
       run.pauseReason === "EMERGENCY_STOP" ||
+      run.pauseReason === ASSEMBLY_BUDGET_OVERRUN ||
       run.pauseReason === RENDER_RECONCILIATION_REQUIRED ||
       run.pauseReason === RENDER_SHUTDOWN_CONFIRMED ||
       run.pauseReason?.startsWith("RECONCILE_REQUIRED") ||

@@ -2760,6 +2760,7 @@ model RunRenderTask {
   inputChecksum  String    @map("input_checksum")
   launch         Json
   admittedAt     DateTime  @map("admitted_at") @db.Timestamptz(6)
+  dispatchAuthorized Boolean? @map("dispatch_authorized")
   taskArn        String?   @map("task_arn")
   reapAfter      DateTime  @map("reap_after") @db.Timestamptz(6)
   stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz(6)
