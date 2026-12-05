@@ -44,20 +44,21 @@ smoke() {
   local i api web proxy caddy
   for i in $(seq 1 30); do
     api=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:3001/api/v1/health || true)
-    web=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:3000/sign-in || true)
+    # The web root exists in every release (a rollback target may predate /sign-in); 2xx/3xx is fine.
+    web=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:3000/ || true)
     proxy=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:3000/api/v1/health || true)
     # Through Caddy on the VM itself. Without the site login Caddy answers 401, which proves TLS,
     # routing and basic auth. If $D/.smoke-netrc exists (netrc format, mode 600), expect 200 instead.
     if [ -r "$D/.smoke-netrc" ]; then
       caddy=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 --resolve "$HOST:443:127.0.0.1" \
-        --netrc-file "$D/.smoke-netrc" "https://$HOST/sign-in" || true)
+        --netrc-file "$D/.smoke-netrc" "https://$HOST/" || true)
       want_caddy=200
     else
       caddy=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 --resolve "$HOST:443:127.0.0.1" \
-        "https://$HOST/sign-in" || true)
+        "https://$HOST/" || true)
       want_caddy=401
     fi
-    if [ "$api" = 200 ] && [ "$web" = 200 ] && [ "$proxy" = 200 ] && [ "$caddy" = "$want_caddy" ]; then
+    if [ "$api" = 200 ] && [[ $web =~ ^[23][0-9][0-9]$ ]] && [ "$proxy" = 200 ] && [ "$caddy" = "$want_caddy" ]; then
       say "smoke ok: api=$api web=$web web-proxy=$proxy caddy=$caddy"
       return 0
     fi
