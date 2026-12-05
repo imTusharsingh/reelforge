@@ -1,4 +1,4 @@
-import { assertCurrentAssemblyCost } from "../composition/assembly-receipts.js";
+import { assertAssemblyBudgetResumable } from "../composition/assembly-receipts.js";
 import {
   closeTextAdmissionForCancel,
   completeCancellationLocked,
@@ -267,7 +267,7 @@ export class RunsControl {
       )
         throw new ForbiddenException("Workspace owner required to resume reconciliation");
       await assertAssemblyResumable(db, current);
-      await assertAssemblyBudgetResumable(db, current);
+      await assertAssemblyBudgetResumable(db, current, tx);
       const hold = await unresolvedSubmissionHold(db, tx, current);
       if (hold) {
         if (hold !== current.pauseReason && current.pauseReason !== "EMERGENCY_STOP")
@@ -391,11 +391,4 @@ export class RunsControl {
     if (current.state === "NEEDS_HUMAN" && (await generationFailure(db, current.id)))
       throw new ConflictException("Required generation input failed");
   }
-}
-
-async function assertAssemblyBudgetResumable(db: Scoped, run: Run): Promise<void> {
-  if (run.pauseReason === "ASSEMBLY_BUDGET_OVERRUN")
-    await assertCurrentAssemblyCost(db, run.id).catch(() => {
-      throw new ConflictException("Reconcile the final charges before resuming assembly.");
-    });
 }

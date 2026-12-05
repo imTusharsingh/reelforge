@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { saveAssemblyOutput } from "../modules/composition/assembly-archive.js";
@@ -45,6 +46,7 @@ const arn = "arn:aws:ecs:ap-south-1:123456789012:task/render-fixture/123abc";
 
 async function preparing(t: Tenant): Promise<{ run: Run; stageId: string }> {
   const db = t.store.scoped(t.context);
+  await db.budgetEnvelope.create({ data: { workspaceId: t.context.workspaceId, runId: t.run.id } });
   await db.videoRun.updateMany({ where: { id: t.run.id }, data: { state: "ASSEMBLING" } });
   const stage = await db.videoRunStep.create({
     data: {
@@ -86,6 +88,35 @@ describe.skipIf(!process.env.DATABASE_URL)("standalone render claim transaction"
       assertRenderLaunchAuthorized(t.store, t.context, scope, dispatch),
     ).rejects.toThrow();
     expect(await t.db.runRenderTask.count({ where: { runId: run.id } })).toBe(1);
+  });
+
+  it("recognizes a committed dispatch migration without replaying or rewriting markers", async () => {
+    const t = await tenant();
+    const check = await readFile(
+      new URL("../../../../infra/render-dispatch-column-preflight.sql", import.meta.url),
+      "utf8",
+    );
+    await t.db.$transaction(async (tx) => {
+      await tx.$executeRaw`CREATE TEMP TABLE render_dispatch_preview (id int PRIMARY KEY) ON COMMIT DROP`;
+      const status = (): Promise<{ dispatch_authority_migration: string }[]> =>
+        tx.$queryRawUnsafe<{ dispatch_authority_migration: string }[]>(
+          check,
+          "pg_temp.render_dispatch_preview",
+        );
+      expect(await status()).toEqual([{ dispatch_authority_migration: "not-applied" }]);
+      await tx.$executeRaw`ALTER TABLE render_dispatch_preview ADD COLUMN dispatch_authorized boolean`;
+      await tx.$executeRaw`INSERT INTO render_dispatch_preview VALUES (1,NULL),(2,false),(3,true)`;
+      expect(await status()).toEqual([{ dispatch_authority_migration: "applied-exactly" }]);
+      expect(
+        await tx.$queryRaw`SELECT dispatch_authorized FROM render_dispatch_preview ORDER BY id`,
+      ).toEqual([
+        { dispatch_authorized: null },
+        { dispatch_authorized: false },
+        { dispatch_authorized: true },
+      ]);
+      await tx.$executeRaw`ALTER TABLE render_dispatch_preview ALTER COLUMN dispatch_authorized SET DEFAULT false`;
+      expect(await status()).toEqual([{ dispatch_authority_migration: "unexpected-definition" }]);
+    });
   });
 
   it("archives only the current result when stale and duplicate workers race", async () => {

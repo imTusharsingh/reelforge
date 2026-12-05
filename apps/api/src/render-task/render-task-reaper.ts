@@ -28,6 +28,7 @@ async function reapOne(
   target: CleanupTarget,
   transport: (region: string) => Transport,
 ): Promise<boolean> {
+  if (target.finalizedUnsent) return true;
   let block = Date.now() >= target.stopRequestedAt.getTime() + renderReconciliationWindowMs;
   try {
     const plan = dispatchSchema.parse(target.launch);

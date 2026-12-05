@@ -41,6 +41,7 @@ const arn = "arn:aws:ecs:ap-south-1:123456789012:task/render-fixture/123abc";
 
 async function preparing(t: Tenant): Promise<{ run: Run; stageId: string }> {
   const db = t.store.scoped(t.context);
+  await db.budgetEnvelope.create({ data: { workspaceId: t.context.workspaceId, runId: t.run.id } });
   await db.videoRun.updateMany({ where: { id: t.run.id }, data: { state: "ASSEMBLING" } });
   const stage = await db.videoRunStep.create({
     data: {
@@ -149,7 +150,7 @@ describe.skipIf(!process.env.DATABASE_URL)("audited ECS preview recovery", () =>
     );
     expect(await t.store.get(t.context, run.id)).toMatchObject({
       revision: initial.revision + 1,
-      pauseReason: "RENDER_SHUTDOWN_CONFIRMED",
+      pauseReason: "RENDER_RECONCILIATION_REQUIRED",
     });
     expect(await t.db.videoRunStep.findUnique({ where: { id: stageId } })).toMatchObject({
       input: { preserved: "fixture" },
@@ -166,6 +167,7 @@ describe.skipIf(!process.env.DATABASE_URL)("audited ECS preview recovery", () =>
       await t.db.runRenderTask.findUnique({ where: { attemptId: scope.attemptId } }),
     ).toMatchObject({
       reapedAt: expect.any(Date),
+      adoptAfterExpiry: true,
       legacyWritesClosed: false,
       replacementAuthorizedActorId: null,
     });

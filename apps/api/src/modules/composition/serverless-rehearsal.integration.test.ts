@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssemblyManifestSchema } from "@reelforge/contracts";
+import { ECSClient, DescribeTaskDefinitionCommand } from "@aws-sdk/client-ecs";
 import { FargateRenderTransport } from "../../render-task/fargate-render.js";
 import { runStoredRenderTask, taskReference } from "../../render-task/stored-render-task.js";
 import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
@@ -16,6 +17,12 @@ const config = {
   subnets: ["subnet-aabb0011"],
   securityGroups: ["sg-aabb0011"],
   publicIp: false,
+  writer: {
+    protocol: "handoff-v2",
+    taskDefinition: "arn:aws:ecs:ap-south-1:123456789012:task-definition/test:3",
+    container: "render",
+    image: "registry.example/render@sha256:" + "a".repeat(64),
+  },
 };
 
 function isolatedEnv(): void {
@@ -78,6 +85,17 @@ describe.skipIf(
 
   it("produces one complete Short through staged rendering and duplicate queue deliveries", async () => {
     isolatedEnv();
+    vi.spyOn(ECSClient.prototype, "send").mockImplementation(async (command) => {
+      if (!(command instanceof DescribeTaskDefinitionCommand))
+        throw new Error("Unexpected ECS request");
+      return {
+        taskDefinition: {
+          status: "ACTIVE",
+          taskDefinitionArn: config.taskDefinition,
+          containerDefinitions: [{ name: config.container, image: config.writer.image }],
+        },
+      };
+    });
     const { t, native, renderer, assembly } = await mediaPipeline(fixture, 800, 6, false, true);
     const narration = vi.spyOn(native.tts, "submit");
     const music = vi.spyOn(native.music, "submit");

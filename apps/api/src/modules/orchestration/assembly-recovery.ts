@@ -1,4 +1,4 @@
-import { stageInput } from "../../render-task/render-task-journal.js";
+import { hasAdmittedFargateRender } from "../../render-task/render-stage-claim.js";
 import { acceptedAudio } from "../runs/run-audio.js";
 import {
   ASSEMBLY_BUDGET_OVERRUN,
@@ -33,7 +33,8 @@ export async function recordAssemblyFailure(
       if (
         current.state === "ASSEMBLING" &&
         failure.code === ASSEMBLY_BUDGET_OVERRUN &&
-        stageInput.safeParse(step.input).data?.standaloneRender?.dispatch
+        (process.env.RENDER_EXECUTOR === "fargate" ||
+          (await hasAdmittedFargateRender(db, current.id)))
       ) {
         const hold = await preserveAssemblyBudgetHold(db, current.id, step.id, failure.code);
         return { ...hold, value: { delay: null, drain: false } };

@@ -1,6 +1,6 @@
 import { renderHandoffEffect } from "./render-handoff-policy.js";
 import {
-  ASSEMBLY_BUDGET_OVERRUN,
+  preservesRenderDuringFinancialHold,
   RENDER_RECONCILIATION_REQUIRED,
   RENDER_SHUTDOWN_CONFIRMED,
 } from "../modules/runs/run-render-stage.js";
@@ -390,7 +390,7 @@ export async function fenceInterruptedRender(
       interrupted:
         run.state === "ASSEMBLING" &&
         (current.state !== "ASSEMBLING" ||
-          (!!current.pauseReason && current.pauseReason !== ASSEMBLY_BUDGET_OVERRUN)),
+          (!!current.pauseReason && !preservesRenderDuringFinancialHold(current.pauseReason))),
     }) !== "revoke"
   )
     return;

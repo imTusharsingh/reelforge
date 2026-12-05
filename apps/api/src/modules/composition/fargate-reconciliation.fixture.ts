@@ -28,7 +28,7 @@ const deployment = {
 export const config = {
   ...deployment,
   writer: {
-    protocol: "handoff-v1" as const,
+    protocol: "handoff-v2" as const,
     taskDefinition: deployment.taskDefinition,
     container: deployment.container,
     image: `example.com/reelfurnace/render@sha256:${"b".repeat(64)}`,
@@ -51,7 +51,7 @@ export function configureFargate(): typeof config {
 export function fakeEcs(): {
   tasks: Map<string, { request: RunTaskCommand["input"]; taskArn: string; stopped: boolean }>;
   deliveries: RunTaskCommand["input"][];
-  fault: { run: null | "before-commit" | "after-commit"; history: boolean };
+  fault: { run: null | "before-commit" | "after-commit" | "denied"; history: boolean | "denied" };
   send: MockInstance<ECSClient["send"]>;
 } {
   vi.mocked(FargateRenderTransport.prototype.verifyWriter).mockRestore();
@@ -60,7 +60,10 @@ export function fakeEcs(): {
     { request: RunTaskCommand["input"]; taskArn: string; stopped: boolean }
   >();
   const deliveries: RunTaskCommand["input"][] = [];
-  const fault = { run: null as null | "before-commit" | "after-commit", history: true };
+  const fault = {
+    run: null as null | "before-commit" | "after-commit" | "denied",
+    history: true as boolean | "denied",
+  };
   const send = vi.spyOn(ECSClient.prototype, "send").mockImplementation(async (command) => {
     if (command instanceof DescribeTaskDefinitionCommand) {
       if (command.input.taskDefinition !== config.taskDefinition)
@@ -81,6 +84,10 @@ export function fakeEcs(): {
       if (!token) throw new Error("Missing ECS client token");
       const fail = fault.run;
       fault.run = null;
+      if (fail === "denied")
+        throw Object.assign(new Error("IAM denied this delivery"), {
+          name: "AccessDeniedException",
+        });
       if (fail === "before-commit") throw new Error("RunTask did not reach ECS");
       let task = tasks.get(token);
       if (task && !isDeepStrictEqual(task.request, request))
@@ -97,6 +104,8 @@ export function fakeEcs(): {
       return { tasks: [{ taskArn: task.taskArn }], $metadata: {} };
     }
     if (command instanceof DescribeTasksCommand) {
+      if (fault.history === "denied")
+        throw Object.assign(new Error("IAM denied status"), { name: "AccessDeniedException" });
       return {
         tasks: fault.history
           ? [...tasks.values()]
@@ -127,10 +136,17 @@ export function fakeEcs(): {
 
 export async function createRun(
   fixture: ReturnType<typeof runsFixture>,
+  useLegacyInputs = false,
 ): ReturnType<typeof setupAssembly> {
   configureFargate();
+  if (useLegacyInputs) vi.stubEnv("RENDER_EXECUTOR", undefined);
   const data = await setupAssembly(fixture);
+  if (useLegacyInputs) vi.stubEnv("RENDER_EXECUTOR", "fargate");
   const { t, run, plan, bindings } = data;
+  if (useLegacyInputs)
+    vi.spyOn(t.artifacts, "putRenderSource").mockImplementation((context, _run, kind, body, type) =>
+      t.artifacts.put(context, kind, body, type),
+    );
   vi.mocked(bindings.planning.saved).mockResolvedValue({
     ...plan,
     manifest: {

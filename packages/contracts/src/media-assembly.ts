@@ -17,7 +17,11 @@ export const MediaReceiptSchema = z
     providerDurationSeconds: z.number().nonnegative().optional(),
     costMinor: z.int().nonnegative(),
     postedNetMinor: z.int().nonnegative().optional(),
-    objectKey: z.string().regex(/^runs\/(?:permanent|draft\/\d+)\/[a-f0-9]{64}$/),
+    objectKey: z
+      .string()
+      .regex(
+        /^runs\/(?:permanent|draft\/\d+|(?:render-input|render-output)\/[a-f0-9-]{36})\/[a-f0-9]{64}$/,
+      ),
     checksumSha256: z.string().regex(/^[a-f0-9]{64}$/),
     mimeType: z.string().min(1),
   })

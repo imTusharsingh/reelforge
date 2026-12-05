@@ -121,7 +121,13 @@ export async function seedPlayableShotReceipts(
   // Audio recovery starts after generation. Seed playable receipts without opening paid jobs.
   for (const shot of leaveFirstShotPending ? shots.slice(1) : shots) {
     const key = `shot-${shot.ordinal}`;
-    const artifact = await t.artifacts.put(t.context, "clips", Buffer.from(key), "video/mp4");
+    const artifact = await t.artifacts.putRenderSource(
+      t.context,
+      t.run.id,
+      "clips",
+      Buffer.from(key),
+      "video/mp4",
+    );
     const receipt = MediaReceiptSchema.parse({
       key,
       providerId: "gemini",

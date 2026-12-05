@@ -1,3 +1,4 @@
+import { PENDING_RENDER_RECEIPT_HOLD_PREFIX } from "../runs/run-render-stage.js";
 import {
   lockVideoJob,
   mergeVideoEvidence,
@@ -134,7 +135,7 @@ export function carryRefusalBill(step: Step): { output: Json } | Record<never, n
 }
 
 export function correctionHold(stepId: string): string {
-  return `RECONCILE_REQUIRED: pending receipt correction (${stepId})`;
+  return `${PENDING_RENDER_RECEIPT_HOLD_PREFIX}${stepId})`;
 }
 
 function receiptMarker(step: Step, receipt: VideoReceipt): z.infer<typeof pendingPrice> {

@@ -206,7 +206,13 @@ export class MediaJobs {
       throw new TerminalMediaJobFailure("PROVIDER_INVALID_AUDIO");
     });
     const body = await this.bytes(context, media);
-    const artifact = await this.access.artifacts.put(context, mediaKind(key), body, media.mimeType);
+    const artifact = await this.access.artifacts.putRenderSource(
+      context,
+      step.runId,
+      mediaKind(key),
+      body,
+      media.mimeType,
+    );
     const receipt = MediaReceiptSchema.parse({
       key,
       providerId: "gemini",

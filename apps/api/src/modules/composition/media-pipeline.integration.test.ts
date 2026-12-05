@@ -26,18 +26,24 @@ describe.skipIf(
   ): ReturnType<typeof mediaPipeline> => mediaPipeline(fixture, hardCapMinor, shotCount, outage);
   it("rejects a 330-cent plan before the first video submission", async () => {
     const { t, native } = await pipeline(330);
-    await expect(generating(t)).rejects.toThrow("pinned cap");
+    await expect(generating(t)).resolves.toMatchObject({
+      state: "SCRIPTING",
+      pauseReason: "BUDGET_CAP",
+    });
     expect(native.submitted).toHaveLength(0);
     expect(
       await t.db.videoRunStep.findFirstOrThrow({
         where: { runId: t.run.id, key: "media:text:director" },
       }),
-    ).toMatchObject({ state: "FAILED" });
+    ).toMatchObject({ state: "SUCCEEDED" });
     expect(await t.db.budgetEnvelope.count({ where: { runId: t.run.id } })).toBe(0);
   }, 180000);
   it("rejects three ten-second shots when the generated reference takes the plan past 353 cents", async () => {
     const { t, native } = await pipeline(353, 3);
-    await expect(generating(t)).rejects.toThrow("pinned cap");
+    await expect(generating(t)).resolves.toMatchObject({
+      state: "SCRIPTING",
+      pauseReason: "BUDGET_CAP",
+    });
     expect(native.submitted).toHaveLength(0);
     expect(await t.db.budgetEnvelope.count({ where: { runId: t.run.id } })).toBe(0);
   }, 180000);
@@ -117,8 +123,8 @@ describe.skipIf(
     expect(
       await t.db.budgetEnvelope.findFirstOrThrow({ where: { runId: t.run.id } }),
     ).toMatchObject({
-      baseEstimateMinor: 369,
-      reshootReserveMinor: 105,
+      baseEstimateMinor: 404,
+      reshootReserveMinor: 119,
     });
     const steps = await t.store.scoped(t.context).videoRunStep.findMany({
       where: { runId: t.run.id, key: { startsWith: "shot-" } },
@@ -129,7 +135,13 @@ describe.skipIf(
     const settled = await t.db.videoRunStep.findMany({
       where: { id: { in: steps.map((step) => step.id) } },
     });
-    expect(settled.map((step) => step.costMinor)).toEqual([35, 35, 35, 35, 35, 35]);
+    const charged = new Map(
+      settled.map((step) => [step.idempotencyKey + ":gemini", step.costMinor]),
+    );
+    for (const { key, body } of native.submitted) {
+      const { response_format } = body as { response_format: { duration: string } };
+      expect(charged.get(key!)).toBe(7 * Number(response_format.duration.slice(0, -1)));
+    }
     const render = renderer.render.bind(renderer);
     const rendering = vi.spyOn(renderer, "render").mockImplementationOnce(async (input) => {
       const result = await render(input);

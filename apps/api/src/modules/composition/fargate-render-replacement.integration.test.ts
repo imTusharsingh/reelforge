@@ -1,3 +1,5 @@
+import { renderControlKey } from "../../render-task/render-task-result.js";
+import { parseStoredRenderInvocation } from "../../render-task/render-task-protocol.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FargateRenderTransport } from "../../render-task/fargate-render.js";
@@ -8,7 +10,7 @@ import {
   RENDER_SHUTDOWN_CONFIRMED,
 } from "../runs/run-render-stage.js";
 import { runsFixture } from "../runs/runs.fixture.js";
-import { arn, config, createRun, getLaunch } from "./fargate-reconciliation.fixture.js";
+import { arn, config, createRun, fakeEcs, getLaunch } from "./fargate-reconciliation.fixture.js";
 
 const accessDenied = (): Error =>
   Object.assign(new Error("IAM denied"), { name: "AccessDeniedException" });
@@ -161,74 +163,94 @@ describe.skipIf(!process.env.DATABASE_URL)("explicit ECS replacement recovery", 
     },
   );
 
-  it.each(["before replacement", "in flight at replacement", "before grant consumption"] as const)(
-    "adopts the original completion %s without a second charge",
+  it.each(["before owner grant", "after owner grant", "close wins"] as const)(
+    "adopts the original when the actual publication lands %s",
     async (timing) => {
       const { t, run, job, bindings } = await createRun(fixture);
-      const start = vi.spyOn(FargateRenderTransport.prototype, "start").mockResolvedValue(arn);
-      const status = vi
-        .spyOn(FargateRenderTransport.prototype, "status")
-        .mockResolvedValue("stopped");
+      const ecs = fakeEcs();
       await t.engine.process(job);
-      const { reference } = getLaunch(start);
-      const entered = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
+      const launch = ecs.deliveries[0]!;
+      const reference = parseStoredRenderInvocation(
+        launch.overrides!.containerOverrides![0]!.command!.slice(2),
+      );
+      const task = ecs.tasks.get(reference.attemptId)!;
+      const entered = Promise.withResolvers<void>(),
+        release = Promise.withResolvers<void>();
       const put = t.storage.putObject.bind(t.storage);
       vi.spyOn(t.storage, "putObject").mockImplementation(async (input) => {
-        if (input.objectKey.includes("/completion-")) {
+        if (
+          input.objectKey.includes("/publication-") &&
+          !input.body.toString().includes('"state":"closed"')
+        ) {
           entered.resolve();
           await release.promise;
         }
         return put(input);
       });
-      // Delay only the task's original PUT. Recovery uses its own storage client.
       const original = runStoredRenderTask(reference, bindings.renderer, t.storage);
       try {
         await entered.promise;
-        vi.mocked(t.storage.putObject).mockRestore();
-        status.mockRejectedValueOnce(accessDenied());
+        // Park through the transport's real no-history result; keep the writer's
+        // conditional publication absent until the selected read has completed.
+        ecs.fault.history = "denied";
         await t.engine.process(job);
-        await expect(
-          t.control.resume(t.context, run.id, false, {
-            retireOriginalRender: reference.attemptId,
-          }),
-        ).rejects.toThrow("The original render is complete");
-        // Keep the late-write race coverage by simulating a negative read at
-        // retirement, even though the actual verifier must reject this case.
-        vi.spyOn(t.artifacts, "hasVerifiedRenderCompletion").mockResolvedValueOnce(false);
+        ecs.fault.history = true;
+        task.stopped = true;
         await t.control.resume(t.context, run.id, false, {
           retireOriginalRender: reference.attemptId,
         });
-        expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_SHUTDOWN_CONFIRMED);
-        if (timing === "before replacement") {
+        if (timing === "before owner grant") {
           release.resolve();
           await original;
-        }
-        if (timing === "before grant consumption") {
-          // No durable result was visible to the authorization check. The worker
-          // must independently verify before spending the authority.
-          vi.spyOn(t.artifacts, "hasVerifiedRenderCompletion").mockResolvedValueOnce(false);
         }
         await t.control.resume(t.context, run.id, false, {
           replaceStoppedRender: reference.attemptId,
         });
-        if (timing === "before grant consumption") {
+        if (timing === "after owner grant") {
           expect(
             await t.db.runRenderTask.findUnique({ where: { attemptId: reference.attemptId } }),
           ).toMatchObject({ replacementAuthorizedActorId: t.context.userId });
           release.resolve();
           await original;
         }
+        if (timing === "close wins") {
+          await t.engine.process(job);
+          release.resolve();
+          await expect(original).rejects.toThrow("fenced");
+          expect(ecs.deliveries).toHaveLength(2);
+          expect(ecs.tasks.size).toBe(2);
+          expect(ecs.deliveries[1]?.clientToken).not.toBe(reference.attemptId);
+          expect(
+            await t.db.runRenderTask.findUnique({ where: { attemptId: reference.attemptId } }),
+          ).toMatchObject({
+            replacementAuthorizedActorId: null,
+            replacementDecisionId: null,
+            adoptAfterExpiry: false,
+          });
+          const closed = await t.storage.getObject({
+            workspaceId: run.workspaceId,
+            objectKey: renderControlKey(reference, "publication"),
+          });
+          expect(JSON.parse(closed.toString())).toMatchObject({
+            state: "closed",
+            decisionId: expect.any(String),
+          });
+          return;
+        }
         await t.engine.process(job);
         expect(await t.store.get(t.context, run.id)).toMatchObject({
           state: "CRITIC",
           pauseReason: null,
         });
+        expect(ecs.deliveries).toHaveLength(1);
+        expect(ecs.tasks.size).toBe(1);
         expect(await t.db.runRenderTask.count({ where: { runId: run.id } })).toBe(1);
-        expect(start).toHaveBeenCalledOnce();
+        expect(bindings.renderer.renderFromAssets).toHaveBeenCalledOnce();
       } finally {
         release.resolve();
-        await original;
+        await original.catch((error: unknown) => {
+          if (timing !== "close wins") throw error;
+        });
       }
     },
   );

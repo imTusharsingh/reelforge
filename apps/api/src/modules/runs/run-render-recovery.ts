@@ -160,7 +160,7 @@ async function recordObservedStop(
   await runs.events?.publish(saved.event);
 }
 
-/** Reopen only the original preview coordinator's two stopped-task failures. */
+/** Reopen only a recognized historical failure after the exact task is confirmed stopped. */
 async function repairPreviewFailure(
   runs: RunsService,
   context: Context,

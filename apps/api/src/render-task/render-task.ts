@@ -11,7 +11,11 @@ import { maxRenderReceiptBytes, renderResultSchema, stagingKey } from "./render-
 
 const renderAssetSchema = z
   .strictObject({
-    objectKey: z.string().regex(/^runs\/(?:permanent|draft\/\d+)\/[a-f0-9]{64}$/u),
+    objectKey: z
+      .string()
+      .regex(
+        /^runs\/(?:permanent|draft\/\d+|(?:render-input|render-output)\/[a-f0-9-]{36})\/[a-f0-9]{64}$/u,
+      ),
     checksumSha256: z.string().regex(/^[a-f0-9]{64}$/u),
   })
   .refine(({ objectKey, checksumSha256 }) => objectKey.endsWith(`/${checksumSha256}`), {
@@ -40,6 +44,15 @@ export const renderTaskSchema = z
     language: z.string().trim().min(1).max(100),
     pace: NarratorPaceSchema,
   })
+  .refine(
+    ({ runId, clips, narration, music }) =>
+      [...clips.map(({ receipt }) => receipt), narration, music].every(
+        ({ objectKey }) =>
+          !objectKey.startsWith("runs/render-") ||
+          objectKey.startsWith(`runs/render-input/${runId}/`),
+      ),
+    { message: "A retained render input must belong to its run" },
+  )
   .refine(
     ({ clips }) => {
       const duration = clips.reduce((sum, clip) => sum + clip.seconds, 0);

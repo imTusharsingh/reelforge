@@ -45,6 +45,13 @@ export async function canAdvancePastRender(
 
 export const RENDER_SHUTDOWN_CONFIRMED = "RENDER_SHUTDOWN_CONFIRMED";
 export const ASSEMBLY_BUDGET_OVERRUN = "ASSEMBLY_BUDGET_OVERRUN";
+export const PENDING_RENDER_RECEIPT_HOLD_PREFIX =
+  "RECONCILE_REQUIRED: pending receipt correction (";
+export function preservesRenderDuringFinancialHold(reason: string | null): boolean {
+  return (
+    reason === ASSEMBLY_BUDGET_OVERRUN || !!reason?.startsWith(PENDING_RENDER_RECEIPT_HOLD_PREFIX)
+  );
+}
 export const RENDER_RECONCILIATION_REQUIRED = "RENDER_RECONCILIATION_REQUIRED";
 export const SAVED_CAPTION_PLAN_UNUSABLE = "SAVED_CAPTION_PLAN_UNUSABLE";
 const terminalError = z.object({ code: z.string().min(1), message: z.string().optional() });
