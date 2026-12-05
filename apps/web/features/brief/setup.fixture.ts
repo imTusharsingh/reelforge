@@ -1,10 +1,14 @@
+import { providerKeyIssue } from "../../../../packages/ai-providers/src/v2/config";
 import { defaultBrief } from "../../../../packages/contracts/src/channel-brief";
 import type {
   ChannelBrief,
   ProviderCapability,
 } from "../../../../packages/contracts/src/foundations";
+import type { KeyStatus } from "./client";
 import type { WorkspaceModels } from "./provider-models";
 export const workspaceId = "11111111-1111-4111-8111-111111111111";
+export const geminiFixtureKey = "AIza" + "aB1".repeat(12);
+export const xaiFixtureKey = "xai-" + "bC2".repeat(12);
 export const channelId = "22222222-2222-4222-8222-222222222222";
 export const brief: ChannelBrief = {
   ...defaultBrief({
@@ -71,18 +75,32 @@ export const fixtureModels: WorkspaceModels = {
 
 export const runId = "55555555-5555-4555-8555-555555555555";
 
-/** Explicit test-only V2/V3 stub. It stores configuration booleans, never secret values. */
+/** Explicit test-only V2/V3 stub. It retains only the public key status. */
 type SetupStub = {
   fetch: typeof fetch;
   calls: { path: string; method: string }[];
   versions: ChannelBrief[];
-  keys: { gemini: boolean; xai: boolean };
+  keys: KeyStatus;
   failRun: boolean;
   fail: boolean;
   approved: number;
 };
+function readProviderKey(body: RequestInit["body"]): string | undefined {
+  if (typeof body !== "string") return undefined;
+  try {
+    const input: unknown = JSON.parse(body);
+    if (typeof input !== "object" || input === null || !("key" in input)) return undefined;
+    const { key } = input;
+    if (Object.keys(input).length === 1 && typeof key === "string" && key.length <= 4096)
+      return key;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 export function setupStub(): SetupStub {
-  const state = {
+  const state: SetupStub = {
     calls: [] as { path: string; method: string }[],
     versions: [structuredClone(brief)],
     keys: { gemini: false, xai: false },
@@ -125,10 +143,28 @@ export function setupStub(): SetupStub {
       return Response.json(state.versions);
     }
     if (path.endsWith("/providers/models")) return Response.json(fixtureModels);
-    if (path.endsWith("/providers/keys")) return Response.json(state.keys);
+    if (path.endsWith("/providers/keys?hints=1")) return Response.json(state.keys);
+    if (path.endsWith("/providers/keys")) {
+      const { keyLast4: _hints, ...status } = state.keys;
+      return Response.json(status);
+    }
     if (path.endsWith("/key")) {
       const provider = path.split("/").at(-2);
-      if (provider === "gemini" || provider === "xai") state.keys[provider] = true;
+      if (provider === "gemini" || provider === "xai") {
+        if (method !== "PUT" && method !== "DELETE") return new Response(null, { status: 405 });
+        const key = method === "PUT" ? readProviderKey(init?.body) : undefined;
+        if (method === "PUT" && providerKeyIssue(provider, key))
+          return Response.json({ code: "INVALID_KEY" }, { status: 400 });
+        state.keys[provider] = method === "PUT";
+        const unreadable = state.keys.unreadable?.filter((vendor) => vendor !== provider);
+        if (unreadable?.length) state.keys.unreadable = unreadable;
+        else delete state.keys.unreadable;
+        delete state.keys.keyLast4?.[provider];
+        if (key !== undefined && key.length >= 8)
+          (state.keys.keyLast4 ??= {})[provider] = key.slice(-4);
+        if (state.keys.keyLast4 && Object.keys(state.keys.keyLast4).length === 0)
+          delete state.keys.keyLast4;
+      }
       return new Response(null, { status: 204 });
     }
     if (path.endsWith("/providers/health")) return Response.json([capability]);

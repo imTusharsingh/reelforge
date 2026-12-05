@@ -24,6 +24,7 @@ type KeyFormProps = {
   provider: keyof typeof providers;
   configured: boolean | null;
   unreadable?: boolean;
+  keyLast4?: string | undefined;
   client: SetupPorts;
   editable: boolean;
   onSaved: () => void;
@@ -87,7 +88,7 @@ function useKeyForm({ provider, configured, client, onSaved }: KeyFormProps): {
 }
 
 export function ProviderKeyForm(props: KeyFormProps): JSX.Element {
-  const { provider, configured, editable, unreadable } = props;
+  const { provider, configured, editable, unreadable, keyLast4 } = props;
   const saved = unreadable ? true : configured;
   const state = useKeyForm({ ...props, configured: saved });
   const info = providers[provider];
@@ -107,6 +108,12 @@ export function ProviderKeyForm(props: KeyFormProps): JSX.Element {
                 : configured
                   ? "Configured"
                   : "Not configured"}
+            {configured && !unreadable && keyLast4 && (
+              <>
+                <span aria-hidden="true"> ••••{keyLast4}</span>
+                <span className={styles.visuallyHidden}> key ending in {keyLast4}</span>
+              </>
+            )}
           </Badge>
         </div>
       </header>
@@ -153,7 +160,7 @@ function EditableKey({
             aria-describedby={configured ? `key-${provider}-hint` : undefined}
             autoCapitalize="off"
             spellCheck={false}
-            placeholder={configured ? "••••••••••••  Saved key" : "Paste API key"}
+            placeholder={configured ? "Saved key" : "Paste API key"}
             required
             disabled={busy || configured === null}
           />

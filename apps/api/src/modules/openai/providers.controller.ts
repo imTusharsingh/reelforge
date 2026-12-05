@@ -1,10 +1,14 @@
-import { Body, Controller, Delete, Get, Param, Put, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Param, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { capabilityCatalog, videoHealth } from "@reelforge/ai-providers";
-import type { ProviderCapability } from "@reelforge/contracts";
+import {
+  ProviderKeyStatusSchema,
+  type ProviderKeyStatus,
+  type ProviderCapability,
+} from "@reelforge/contracts";
 import { AuthGuard, type AuthenticatedRequest } from "../identity/auth.guard.js";
 import { WorkspaceService } from "../workspace/workspace.service.js";
 import { ProvidersRuntime } from "./providers.runtime.js";
-import { ProviderKeys, parseVendor, type ProviderKeyStatus } from "./provider-keys.js";
+import { ProviderKeys, parseVendor } from "./provider-keys.js";
 
 @Controller("workspaces/:workspaceId/providers")
 @UseGuards(AuthGuard)
@@ -42,9 +46,10 @@ export class ProvidersController {
   public async status(
     @Req() request: AuthenticatedRequest,
     @Param("workspaceId") workspaceId: string,
+    @Query("hints") hints?: unknown,
   ): Promise<ProviderKeyStatus> {
     const context = await this.workspaces.context(request.principal.userId, workspaceId);
-    return this.keys.configured(context);
+    return ProviderKeyStatusSchema.parse(await this.keys.configured(context, hints === "1"));
   }
   @Get("health")
   public async health(

@@ -9,6 +9,10 @@ import {
   BriefInputSchema,
   type BriefInput,
 } from "../../../../packages/contracts/src/channel-brief";
+import {
+  ProviderKeyStatusSchema,
+  type ProviderKeyStatus as KeyStatus,
+} from "../../../../packages/contracts/src/provider-key-status";
 import { withCsrf } from "../../lib/csrf";
 import { parseWorkspaceModels, type ModelSelection, type WorkspaceModels } from "./provider-models";
 
@@ -27,7 +31,7 @@ export class GenerationKeyRequiredError extends Error {
     );
   }
 }
-export type KeyStatus = { gemini: boolean; xai: boolean; unreadable?: ("gemini" | "xai")[] };
+export type { KeyStatus };
 export interface SetupPorts {
   keys(): Promise<KeyStatus>;
   saveKey(provider: "gemini" | "xai", key: string): Promise<void>;
@@ -139,32 +143,10 @@ export class BriefClient implements SetupPorts {
     return data.id;
   }
   public async keys(): Promise<KeyStatus> {
-    const data = await this.json(`${this.root()}/providers/keys`);
-    if (
-      typeof data !== "object" ||
-      data === null ||
-      !("gemini" in data) ||
-      !("xai" in data) ||
-      typeof data.gemini !== "boolean" ||
-      typeof data.xai !== "boolean" ||
-      Object.keys(data).some((key) => !["gemini", "xai", "unreadable"].includes(key))
-    )
-      throw new Error("Invalid key status.");
-    const unreadable = "unreadable" in data ? data.unreadable : undefined;
-    if (
-      unreadable !== undefined &&
-      (!Array.isArray(unreadable) ||
-        !unreadable.every(
-          (key: unknown): key is "gemini" | "xai" =>
-            (key === "gemini" || key === "xai") && data[key] === false,
-        ))
-    )
-      throw new Error("Invalid key status.");
-    return {
-      gemini: data.gemini,
-      xai: data.xai,
-      ...(unreadable === undefined ? {} : { unreadable }),
-    };
+    const data = await this.json(`${this.root()}/providers/keys?hints=1`);
+    const parsed = ProviderKeyStatusSchema.safeParse(data);
+    if (!parsed.success) throw new Error("Invalid key status.");
+    return parsed.data;
   }
   public async saveKey(provider: "gemini" | "xai", key: string): Promise<void> {
     if (!key.trim()) throw new Error("Enter a provider key.");

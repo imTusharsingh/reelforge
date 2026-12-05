@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { expect, it, vi } from "vitest";
 import { Onboarding } from "./onboarding";
-import { workspaceId } from "./setup.fixture";
+import { geminiFixtureKey, workspaceId } from "./setup.fixture";
 import {
   change,
   container,
@@ -121,16 +121,22 @@ it("allows first-time owners to save either key or leave without queueing a Shor
     ),
   ).toBe(true);
 
-  const entered = "fixture-only-" + crypto.randomUUID();
+  const entered = geminiFixtureKey;
   await change("#key-gemini", entered);
   await submit('section[aria-labelledby="provider-gemini"] form');
   expect(stub.calls).toContainEqual({
     path: `/api/v1/workspaces/${workspaceId}/providers/gemini/key`,
     method: "PUT",
   });
-  expect(container.querySelector<HTMLInputElement>("#key-gemini")?.value).toBe("");
-  expect(JSON.stringify(history.state)).not.toContain(entered);
-  expect(JSON.stringify(sessionStorage)).not.toContain(entered);
+  expect(container.querySelector<HTMLInputElement>("#key-gemini")?.value === "").toBe(true);
+  const badge = container.querySelector(
+    'section[aria-labelledby="provider-gemini"] [role="status"]',
+  );
+  const suffix = entered.slice(-4);
+  expect(badge?.textContent === `Configured ••••${suffix} key ending in ${suffix}`).toBe(true);
+  expect(container.innerHTML.includes(entered)).toBe(false);
+  expect(JSON.stringify(history.state).includes(entered)).toBe(false);
+  expect(JSON.stringify(sessionStorage).includes(entered)).toBe(false);
 
   const continueButton = [...container.querySelectorAll("button")].find(
     (button) => button.textContent === "Continue to Studio",
