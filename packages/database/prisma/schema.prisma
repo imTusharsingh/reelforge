@@ -254,6 +254,8 @@ model Workspace {
   budgetEnvelopeRows              BudgetEnvelope[]
   runEventRows                    RunEvent[]
   providerKeyRows                 ProviderKey[]
+  providerModels                  Json?                         @map("provider_models")
+  providerCredentialVersions      ProviderKeyVersion[]
   providerCapabilityRows          ProviderCapability[]
   providerVideoHealth             ProviderVideoHealth[]
   shotSpecRows                    ShotSpec[]
@@ -2675,6 +2677,7 @@ model VideoRun {
   pauseReason           String?         @map("pause_reason")
   channel               Channel         @relation(fields: [workspaceId, channelId], references: [workspaceId, id], onDelete: Cascade)
   brief                 ChannelBrief    @relation(fields: [workspaceId, channelBriefId, channelBriefVersion], references: [workspaceId, id, version], onDelete: Restrict)
+  wakes                 RunWake[]
   steps                 VideoRunStep[]
   shots                 ShotSpec[]
   events                RunEvent[]
@@ -2687,6 +2690,30 @@ model VideoRun {
   @@unique([workspaceId, id])
   @@index([workspaceId, channelId, state])
   @@map("video_runs")
+}
+
+// Transactional wake intent. Application state and provider evidence remain in VideoRun/VideoRunStep.
+model RunWake {
+  id           String    @id @default(uuid()) @db.Uuid
+  workspaceId  String    @map("workspace_id") @db.Uuid
+  runId        String    @map("run_id") @db.Uuid
+  dedupeKey    String    @map("dedupe_key")
+  job          Json
+  availableAt  DateTime  @map("available_at") @db.Timestamptz(6)
+  leaseToken   String?   @map("lease_token") @db.Uuid
+  leaseUntil   DateTime? @map("lease_until") @db.Timestamptz(6)
+  failures     Int       @default(0)
+  repairAttempts Int     @default(0) @map("repair_attempts")
+  publishedAt  DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  processingToken String? @map("processing_token") @db.Uuid
+  processingUntil DateTime? @map("processing_until") @db.Timestamptz(6)
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+  run          VideoRun  @relation(fields: [workspaceId, runId], references: [workspaceId, id], onDelete: Cascade, map: "run_wakes_run_fk")
+
+  @@unique([workspaceId, runId, dedupeKey], map: "run_wakes_dedupe")
+  @@index([publishedAt, availableAt, id], map: "run_wakes_due")
+  @@map("run_wakes")
 }
 
 model VideoRunStep {
@@ -2708,7 +2735,9 @@ model VideoRunStep {
   startedAt      DateTime?              @map("started_at") @db.Timestamptz(6)
   finishedAt     DateTime?              @map("finished_at") @db.Timestamptz(6)
   run            VideoRun               @relation(fields: [workspaceId, runId], references: [workspaceId, id], onDelete: Cascade)
+  renderTasks  RunRenderTask[]
   events         RunEvent[]
+  textRecoveryWork TextRecoveryWork?
   textEvidence   TextAttemptEvidence[]
   textProjection TextAttemptProjection?
   textCredits    UsageAdjustment[]
@@ -2721,6 +2750,52 @@ model VideoRunStep {
   @@unique([workspaceId, runId, id])
   @@unique([workspaceId, id])
   @@map("video_run_steps")
+}
+
+model RunRenderTask {
+  attemptId      String    @id @map("attempt_id") @db.Uuid
+  workspaceId    String    @map("workspace_id") @db.Uuid
+  runId          String    @map("run_id") @db.Uuid
+  stageId        String    @map("stage_id") @db.Uuid
+  inputChecksum  String    @map("input_checksum")
+  launch         Json
+  admittedAt     DateTime  @map("admitted_at") @db.Timestamptz(6)
+  dispatchAuthorized Boolean? @map("dispatch_authorized")
+  taskArn        String?   @map("task_arn")
+  reapAfter      DateTime  @map("reap_after") @db.Timestamptz(6)
+  stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz(6)
+  adoptAfterExpiry Boolean @default(false) @map("adopt_after_expiry")
+  nextReapAt     DateTime? @map("next_reap_at") @db.Timestamptz(6)
+  reconciliationBlockedAt DateTime? @map("reconciliation_blocked_at") @db.Timestamptz(6)
+  cleanupBlockedAt DateTime? @map("cleanup_blocked_at") @db.Timestamptz(6)
+  verifyBeforeReplacement Boolean @default(false) @map("verify_before_replacement")
+  replacementAuthorizedActorId String? @map("replacement_authorized_actor_id") @db.Uuid
+  replacementDecisionId String? @map("replacement_decision_id") @db.Uuid
+  replacementPublicationClosed Boolean @default(false) @map("replacement_publication_closed")
+  legacyWritesClosed Boolean @default(false) @map("legacy_writes_closed")
+  reapedAt       DateTime? @map("reaped_at") @db.Timestamptz(6)
+  stage          VideoRunStep @relation(fields: [workspaceId, runId, stageId], references: [workspaceId, runId, id], onDelete: Cascade, map: "run_render_tasks_stage_fk")
+
+  @@index([reapedAt, reapAfter], map: "run_render_tasks_reap")
+  @@map("run_render_tasks")
+}
+
+model TextRecoveryWork {
+  dormant Boolean @default(false)
+  workspaceId String @map("workspace_id") @db.Uuid
+  attemptId String @map("attempt_id") @db.Uuid
+  token String @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  hasSpool Boolean @default(false) @map("has_spool")
+  directorCollections String[] @default([]) @map("director_collections") @db.Uuid
+  directorReaderIdentities Json @default("{}") @map("director_reader_identities")
+  directorCollectionCleanup String[] @default([]) @map("director_collection_cleanup") @db.Uuid
+  preparedDirectorCollections String[] @default([]) @map("prepared_director_collections") @db.Uuid
+  lastProbedAt DateTime @default(now()) @map("last_probed_at") @db.Timestamptz(6)
+  attempt VideoRunStep @relation(fields: [workspaceId, attemptId], references: [workspaceId, id], onDelete: Cascade)
+  @@id([workspaceId, attemptId])
+  @@index([workspaceId, lastProbedAt, attemptId], map: "text_recovery_work_oldest")
+  @@index([workspaceId, dormant, lastProbedAt, attemptId], map: "text_recovery_work_runnable_oldest")
+  @@map("text_recovery_work")
 }
 
 model TextAttemptEvidence {
@@ -2895,6 +2970,21 @@ model ChannelReferenceDefaults {
 enum BudgetRoute {
   PRIMARY
   FALLBACK
+}
+
+model ProviderKeyVersion {
+  workspaceId String    @map("workspace_id") @db.Uuid
+  providerId  String    @map("provider_id")
+  id          String    @db.VarChar(64)
+  ciphertext  String
+  nonce       String
+  tag         String
+  keyVersion  String    @map("key_version")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, providerId, id])
+  @@map("provider_key_versions")
 }
 
 model ProviderKey {

@@ -6,26 +6,49 @@ export type ProviderModels = Readonly<{
   music: string;
   xaiVideo: string;
 }>;
-export function providerModels(env: Record<string, string | undefined>): ProviderModels {
-  const read = (name: string): string => {
-    const value = env[name]?.trim();
-    if (!value) throw new Error(`Missing provider model configuration: ${name}`);
-    return value;
-  };
-  return {
-    video: read("GEMINI_VIDEO_MODEL"),
-    image: read("GEMINI_IMAGE_MODEL"),
-    text: read("GEMINI_TEXT_MODEL"),
-    tts: read("GEMINI_TTS_MODEL"),
-    music: read("GEMINI_MUSIC_MODEL"),
-    xaiVideo: read("XAI_VIDEO_MODEL"),
-  };
+export const defaultProviderModels: ProviderModels = Object.freeze({
+  video: "gemini-omni-1.2-flash",
+  image: "gemini-nano-banana-2.1",
+  text: "gemini-3.8-flash",
+  tts: "gemini-3.8-flash-tts",
+  music: "lyria-3.5",
+  xaiVideo: "grok-imagine-video-1.5",
+});
+
+// Each admitted model must match a supported adapter, capabilities and our pricing.
+export const providerModelOptions: Readonly<Record<keyof ProviderModels, readonly string[]>> =
+  Object.freeze({
+    video: Object.freeze([defaultProviderModels.video]),
+    image: Object.freeze([defaultProviderModels.image]),
+    text: Object.freeze([defaultProviderModels.text]),
+    tts: Object.freeze([defaultProviderModels.tts]),
+    music: Object.freeze([defaultProviderModels.music]),
+    xaiVideo: Object.freeze([defaultProviderModels.xaiVideo]),
+  });
+
+export function parseProviderModels(value: unknown): ProviderModels | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const selected = value as Record<string, unknown>;
+  const keys = Object.keys(providerModelOptions) as (keyof ProviderModels)[];
+  if (
+    Object.keys(selected).length !== keys.length ||
+    !keys.every((key) => {
+      const model = selected[key];
+      return (
+        Object.hasOwn(selected, key) &&
+        typeof model === "string" &&
+        providerModelOptions[key].includes(model)
+      );
+    })
+  )
+    return null;
+  return Object.fromEntries(keys.map((key) => [key, selected[key]])) as ProviderModels;
 }
+
 // Gemini issues both standard keys and authorization keys.
 const keyPrefixes = {
   gemini: /^(?:AIza|AQ\.)/,
   xai: /^xai-/,
-  openai: /^sk-(?:(?:proj|svcacct)-)?/,
 };
 
 export function providerKeyIssue(
@@ -43,11 +66,4 @@ export function providerKeyIssue(
   )
     return "INVALID_KEY";
   return undefined;
-}
-
-export function providerKey(
-  vendor: "gemini" | "xai",
-  env: Record<string, string | undefined>,
-): string | undefined {
-  return env[vendor === "gemini" ? "GEMINI_API_KEY" : "XAI_API_KEY"] || undefined;
 }

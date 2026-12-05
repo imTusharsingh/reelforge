@@ -10,7 +10,7 @@ describe("V4 prompt versions", () => {
   it.each(["scriptwriter", "director", "art-director"] as const)(
     "adds immutable %s and captures exact M05 version",
     async (role) => {
-      const version = role === "scriptwriter" ? 3 : 2;
+      const version = role === "art-director" ? 2 : 3;
       const templateId = randomUUID();
       const versionId = randomUUID();
       const body = {

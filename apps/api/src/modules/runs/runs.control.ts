@@ -1,3 +1,4 @@
+import { assertCurrentAssemblyCost } from "../composition/assembly-receipts.js";
 import {
   closeTextAdmissionForCancel,
   completeCancellationLocked,
@@ -5,14 +6,15 @@ import {
 } from "../usage-budget/text-attempt-cancel.js";
 import { audioOwnerHold, completeAudioOwnerResume, setSubmissionHold } from "./run-audio.js";
 import { confirmTextAttempt } from "../usage-budget/text-attempt-owner.js";
-import { terminalRenderFailure } from "./run-render-stage.js";
+import { assertAssemblyResumable, terminalRenderFailure } from "./run-render-stage.js";
+import { resumeTarget } from "./run-resume-target.js";
+import { checkParkedRender, type RenderRecoveryRequest } from "./run-render-recovery.js";
 import {
   preserveRateLimitPause,
   rateLimitReason,
   retryRateLimitedShots,
 } from "./run-rate-limit-retry.js";
 import { rearmDeniedKeyframes } from "./run-keyframe-budget-recovery.js";
-import { SAVED_CAPTION_PLAN_UNUSABLE } from "../usage-budget/run-caption-admission.js";
 import { releaseSteps } from "./run-close-steps.js";
 import { refusalRewrite } from "../orchestration/video-run.refusal.js";
 import { writeDecisionLocked } from "../autonomy/run-decision.js";
@@ -36,16 +38,8 @@ import {
 } from "../usage-budget/run-admission-state.js";
 import { closeReleasedMedia } from "../usage-budget/run-paid-admission.js";
 import { openCritics } from "../usage-budget/critic-admission.js";
-
-const resumableStoppedStages = [
-  "PLANNING",
-  "SCRIPTING",
-  "SHOT_PLANNING",
-  "GENERATING",
-  "ASSEMBLING",
-  "CRITIC",
-  "AWAITING_APPROVAL",
-];
+import { resumeSavedNarration } from "./run-narration-resume.js";
+import { recordActiveRunWake, saveResume } from "./wake/wake-queue.js";
 
 @Injectable()
 export class RunsControl {
@@ -76,6 +70,9 @@ export class RunsControl {
             data: { state: "SUCCEEDED" },
           });
           if (!changed.count) throw new ConflictException("No stage awaiting approval");
+          if (current.state !== run.state) throw new ConflictException("Stage changed");
+          if (this.runs.store.useWakeOutbox)
+            await recordActiveRunWake(tx, current, current.revision + 1, context.userId);
           return { value: null, payload: { stage: run.state } };
         },
       );
@@ -104,7 +101,7 @@ export class RunsControl {
             runId: id,
             key: "REEDIT",
             idempotencyKey: key,
-            input: {},
+            input: { unchanged: true },
           },
         });
         return { value: null, payload: { fullReedits: 1 } };
@@ -246,10 +243,17 @@ export class RunsControl {
       });
   }
 
-  public async resume(context: Context, id: string): Promise<void> {
+  public async resume(
+    context: Context,
+    id: string,
+    reuseSavedNarration = false,
+    renderAction: RenderRecoveryRequest = {},
+  ): Promise<void> {
+    if (reuseSavedNarration) return resumeSavedNarration(this.runs, this.boundary, context, id);
     this.runs.editor(context);
     const run = await this.runs.store.get(context, id);
     await this.boundary.check(context, run);
+    if (await checkParkedRender(this.runs, context, run, renderAction)) return;
     const result = await this.runs.store.mutate(context, id, "resumed", async (db, current, tx) => {
       if (current.revision !== run.revision) throw new ConflictException("Run changed");
       if (current.pauseReason === textCancellationRequested)
@@ -263,6 +267,7 @@ export class RunsControl {
       )
         throw new ForbiddenException("Workspace owner required to resume reconciliation");
       await assertAssemblyResumable(db, current);
+      await assertAssemblyBudgetResumable(db, current);
       const hold = await unresolvedSubmissionHold(db, tx, current);
       if (hold) {
         if (hold !== current.pauseReason && current.pauseReason !== "EMERGENCY_STOP")
@@ -276,19 +281,12 @@ export class RunsControl {
       await this.assertGenerationResumable(db, current);
       const state = resumeTarget(current);
       if (state === "GENERATING") {
-        const { unresolvedStepIds } = await retryRateLimitedShots(db, tx, current);
-        if (unresolvedStepIds.length) {
-          await preserveRateLimitPause(db, current);
-          return {
-            value: false,
-            payload: { reason: rateLimitReason, unresolvedStepIds },
-            eventType: "resume_blocked",
-          };
-        }
+        const blocked = await this.blockRateLimitedGeneration(db, tx, current);
+        if (blocked) return blocked;
       }
       if (current.state === "PAUSED_BUDGET") await rearmDeniedKeyframes(db, tx, current);
       if (audioHold) await completeAudioOwnerResume(db, id);
-      await db.videoRun.updateMany({ where: { id }, data: { state, pauseReason: null } });
+      await saveResume(db, current, state, context.userId);
       return {
         value: true,
         payload: { from: current.state, to: state, reason: null },
@@ -304,6 +302,25 @@ export class RunsControl {
     if (!result.value) throw new ConflictException("Reconcile the unknown attempt before resuming");
     await this.runs.enqueue(context, await this.runs.store.get(context, id));
   }
+  private async blockRateLimitedGeneration(
+    db: Scoped,
+    tx: Transaction,
+    run: Run,
+  ): Promise<{
+    value: false;
+    payload: { reason: typeof rateLimitReason; unresolvedStepIds: string[] };
+    eventType: "resume_blocked";
+  } | null> {
+    const { unresolvedStepIds } = await retryRateLimitedShots(db, tx, run);
+    if (!unresolvedStepIds.length) return null;
+    await preserveRateLimitPause(db, run);
+    return {
+      value: false,
+      payload: { reason: rateLimitReason, unresolvedStepIds },
+      eventType: "resume_blocked",
+    };
+  }
+
   public async reshoot(
     context: Context,
     id: string,
@@ -376,27 +393,9 @@ export class RunsControl {
   }
 }
 
-function resumeTarget(current: Run): Run["state"] {
-  if (current.state === "PAUSED_BUDGET") return "GENERATING";
-  const clearedStop =
-    current.pauseReason === "EMERGENCY_STOP" && resumableStoppedStages.includes(current.state);
-  const abandoned = current.pauseReason === "OPERATOR_ABANDONED";
-  const resolved =
-    current.pauseReason?.startsWith("RECONCILE_REQUIRED") &&
-    ["SCRIPTING", "SHOT_PLANNING", "GENERATING", "ASSEMBLING", "CRITIC"].includes(current.state);
-  if (clearedStop || resolved || abandoned) return current.state;
-  if (current.state === "NEEDS_HUMAN") return "GENERATING";
-  throw new ConflictException("Run cannot resume");
-}
-
-async function assertAssemblyResumable(db: Scoped, run: Run): Promise<void> {
-  const failure = await terminalRenderFailure(db, run);
-  if (!failure) return;
-  if (failure.code === SAVED_CAPTION_PLAN_UNUSABLE)
-    throw new ConflictException(
-      failure.message ?? "The saved plan cannot resume. Start a new Short.",
-    );
-  throw new ConflictException(
-    "The local render cannot resume. Check the recorded assembly failure before making a new Short.",
-  );
+async function assertAssemblyBudgetResumable(db: Scoped, run: Run): Promise<void> {
+  if (run.pauseReason === "ASSEMBLY_BUDGET_OVERRUN")
+    await assertCurrentAssemblyCost(db, run.id).catch(() => {
+      throw new ConflictException("Reconcile the final charges before resuming assembly.");
+    });
 }

@@ -1,6 +1,14 @@
 "use client";
 
-import { useId, useState, type JSX, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Button, Panel } from "./primitives";
 import { Icon } from "./icon";
 
@@ -93,7 +101,12 @@ export function VideoPlayer({
           playsInline
         />
       ) : image ? (
-        <img src={poster} alt={label} loading="lazy" onError={() => setFailedPoster(poster)} />
+        <RetryingPoster
+          key={poster}
+          src={poster!}
+          alt={label}
+          unavailable={() => setFailedPoster(poster)}
+        />
       ) : (
         <span className="rf-frame-label">
           <Icon name="film" />
@@ -102,4 +115,33 @@ export function VideoPlayer({
       )}
     </div>
   );
+}
+
+function RetryingPoster({
+  src,
+  alt,
+  unavailable,
+}: {
+  src: string;
+  alt: string;
+  unavailable: () => void;
+}): JSX.Element {
+  const [attempt, setAttempt] = useState(0);
+  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => (): void => clearTimeout(pending.current), []);
+  const retry = (): void => {
+    if (pending.current !== undefined) return;
+    if (attempt >= 2) {
+      unavailable();
+      return;
+    }
+    pending.current = setTimeout(
+      () => {
+        pending.current = undefined;
+        setAttempt((value) => value + 1);
+      },
+      350 * (attempt + 1),
+    );
+  };
+  return <img key={attempt} src={src} alt={alt} loading="lazy" onError={retry} />;
 }

@@ -1,14 +1,9 @@
-# ReelForge brand assets — M21 proposal
+# ReelFurnace brand assets
 
-The proposed **Forge / Play R** symbol combines an R-shaped production mark with a restrained signal-orange play wedge. It is an original, flat vector direction for owner review, not a final trademark or originality clearance.
+The owner selected the **Flaming Reel** direction: a warm flame rising behind a cinema reel and its film strip.
 
-- `public/brand/reelforge-mark.svg`: light-background compact icon (64x64 viewBox).
-- `public/brand/reelforge-mark-inverse.svg`: graphite-background compact icon.
-- `components/brand-logo.tsx`: shared wordmark/compact component; accessible name is ReelForge.
-- `app/globals.css`: imports design-system tokens and applies the mark in a responsive header.
+- `public/brand/reelfurnace-mark.svg`: fixed compact 64×64 SVG used by the app and favicon. Its amber flame, ember-red reel and dark housing stay the same across every palette and mode.
+- `components/brand-logo.tsx`: shared lockup with a separately rendered wordmark and accessible name, ReelFurnace.
+- `styles/design-tokens.css`: Studio, Film, Aperture, Ember, Saffron, Moss, Fjord, Iris, Rose and Slate all support light, dark and system mode. Ember is the default for browsers without a saved choice; existing preferences and legacy aliases keep their previous meaning.
 
-The wordmark uses system typography until the brand font is approved. Do not rasterize the logo for normal UI use. Preserve aspect ratio and clear space; do not apply gradients, glows, or independent feature-area colours. The orange is the design-system signal orange (#E85B2A); graphite is #17191C; warm canvas is #F5F2EC.
-
-## Review before approval
-
-Check the mark at 16, 24, 32, and 44 CSS pixels; verify dark/light contrast, desktop and mobile breakpoints, assistive-technology announcement, and trademark clearance. Run repository lint/typecheck/build. This proposal does not claim M21 is complete or production ready.
+Keep the solid logo colors and its clear space. Test the favicon at 16 and 32 pixels, the compact app logo at desktop and phone widths, and text and control contrast in both modes. These assets do not constitute trademark clearance.

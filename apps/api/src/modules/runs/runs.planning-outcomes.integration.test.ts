@@ -80,7 +80,7 @@ it.skipIf(!process.env.DATABASE_URL)(
     const access = { modules, runs: t.runs, paid, artifacts: t.artifacts, boundary };
     const accounts = new MediaAccounts(access);
     const jobs = new MediaJobs(access, accounts, t.storage);
-    const ports = { get: vi.fn().mockResolvedValue({ text }) } as unknown as MediaPorts;
+    const ports = { forRun: vi.fn().mockResolvedValue({ text }) } as unknown as MediaPorts;
     const planning = new MediaPlanning(access, accounts, jobs, ports);
     const plan = async (): Promise<never> => {
       await planning.plan(t.context, run, t.brief);

@@ -1,3 +1,4 @@
+import type { PlanningRun } from "../orchestration/narration-budget-floor.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { ConflictException, Inject, Injectable } from "@nestjs/common";
@@ -25,6 +26,8 @@ class TerminalMediaJobFailure extends ConflictException {}
 export class MediaChecksumMismatch extends Error {}
 
 type CompletedMedia = { receipt: MediaReceipt; artifact: Artifact };
+export type AudioDrainPurpose = "may-render" | "settlement-only";
+const fullNarration = z.object({ spec: z.object({ fullAudio: z.literal(true) }) });
 @Injectable()
 export class MediaJobs {
   public constructor(
@@ -34,7 +37,7 @@ export class MediaJobs {
   ) {}
   public async tick<T>(
     context: Context,
-    run: Run,
+    run: PlanningRun,
     key: string,
     port: MediaJobPort<T>,
     spec: T,
@@ -64,6 +67,7 @@ export class MediaJobs {
           claimed,
           () => port.submit(spec, claimed.idempotencyKey),
           assertLocked,
+          run.planningFloor,
         );
         await this.access.paid.recordJob(context, claimed, job.providerJobId);
         step = await this.access.runs.attachJob(context, claimed, job.providerJobId);
@@ -148,6 +152,7 @@ export class MediaJobs {
     step: Step,
     port: MediaJobPort<T>,
     seconds: number,
+    purpose: AudioDrainPurpose,
   ): Promise<void> {
     const pending = step.providerJobId ? step : await this.recoverIntent(context, step);
     if (!pending) return;
@@ -160,6 +165,7 @@ export class MediaJobs {
         pending,
         key === "media:narration" ? "channel-narrator:v1" : "instrumental-bed:v1",
         seconds,
+        purpose === "settlement-only" && !fullNarration.safeParse(pending.input).success,
       );
     } catch (error) {
       if (!(error instanceof TerminalMediaJobFailure)) throw error;
@@ -173,6 +179,7 @@ export class MediaJobs {
     step: Step,
     promptVersion: string,
     seconds: number,
+    trimLegacyNarration = false,
   ): Promise<CompletedMedia | null> {
     const status = await port.poll(step.providerJobId!);
     if (status === "queued" || status === "running") return null;
@@ -182,22 +189,22 @@ export class MediaJobs {
       await this.access.runs.events?.publish(event);
       throw new TerminalMediaJobFailure(code);
     }
-    const media = await port
-      .fetch(step.providerJobId!, seconds || undefined)
-      .catch(async (error: unknown) => {
-        if (key !== "narration" && key !== "music") throw error;
-        if (!(error instanceof InvalidProviderMedia || error instanceof InvalidAudioPayload))
-          throw error;
-        const media = error instanceof InvalidAudioPayload ? error.media : error;
-        const event = await this.access.paid.finalizeInvalidAudio(
-          context,
-          step,
-          error.message,
-          media,
-        );
-        await this.access.runs.events?.publish(event);
-        throw new TerminalMediaJobFailure("PROVIDER_INVALID_AUDIO");
-      });
+    // Only terminal settlement may trim an older narration admission.
+    const trim = key === "narration" && !trimLegacyNarration ? undefined : seconds || undefined;
+    const media = await port.fetch(step.providerJobId!, trim).catch(async (error: unknown) => {
+      if (key !== "narration" && key !== "music") throw error;
+      if (!(error instanceof InvalidProviderMedia || error instanceof InvalidAudioPayload))
+        throw error;
+      const media = error instanceof InvalidAudioPayload ? error.media : error;
+      const event = await this.access.paid.finalizeInvalidAudio(
+        context,
+        step,
+        error.message,
+        media,
+      );
+      await this.access.runs.events?.publish(event);
+      throw new TerminalMediaJobFailure("PROVIDER_INVALID_AUDIO");
+    });
     const body = await this.bytes(context, media);
     const artifact = await this.access.artifacts.put(context, mediaKind(key), body, media.mimeType);
     const receipt = MediaReceiptSchema.parse({

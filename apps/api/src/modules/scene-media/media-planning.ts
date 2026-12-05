@@ -1,4 +1,8 @@
-import { pendingTextReask } from "../usage-budget/text-reask.js";
+import { narrationBudgetFloor, type PlanningRun } from "../orchestration/narration-budget-floor.js";
+import { runProviderModels } from "../openai/run-provider-models.js";
+import { collectDirectorBackground } from "./director-background.js";
+import { materializeDirectorShots } from "../script/director-shots.js";
+import { needsPlanningTextDispatch, pendingTextReask } from "../usage-budget/text-reask.js";
 import type { PaidTextResult } from "../usage-budget/text-attempt-runtime.js";
 import {
   InvalidCompletedScript,
@@ -17,7 +21,6 @@ import { textReceiptReference } from "../usage-budget/text-evidence.js";
 import { checkPlanningFailures, rejectSavedOutput } from "./planning-failure.js";
 import { ConflictException, Injectable } from "@nestjs/common";
 import { z } from "zod";
-import { reservationCents } from "@reelforge/ai-providers";
 import {
   StoredPlanningScriptSchema,
   ShotSpecSchema,
@@ -34,12 +37,11 @@ import { PlanningReferenceAssetsService } from "../asset/planning-reference-asse
 import { PlanningPromptService } from "../config/planning-prompt.service.js";
 import { planningPromptReceiptSchema, PlanningService } from "../script/planning.service.js";
 import { type Context, type Run, type Step } from "../runs/runs.types.js";
-import { pinnedBudget, runEstimate } from "../usage-budget/run-envelope.js";
 import { MediaAccess } from "./media-access.js";
 import { MediaAccounts } from "./media-accounts.js";
 import { MediaJobs } from "./media-jobs.js";
 import { MediaPorts } from "./media-ports.js";
-import { MEDIA_OVERHEAD, textCallCents } from "./media-prices.js";
+import { imageCallCents, textCallCents } from "./media-prices.js";
 const textIntent = z.object({
   modelId: z.string().min(1),
   spec: z.object({ promptVersion: planningPromptReceiptSchema }),
@@ -68,10 +70,11 @@ export class MediaPlanning {
     if (saved) return saved;
     const prompts = this.access.modules.get(PlanningPromptService, { strict: false });
     const library = this.access.modules.get(ReferenceLibraryService, { strict: false });
+    const planningRun: PlanningRun = { ...run };
     const text: TextPort = {
-      generate: (input): Promise<unknown> => this.text(context, run, input),
+      generate: (input): Promise<unknown> => this.text(context, planningRun, input),
     };
-    const images = this.imagePort(context, run);
+    const images = this.imagePort(context, planningRun);
     const art = new ArtDirectorService(
       text,
       images,
@@ -87,17 +90,20 @@ export class MediaPlanning {
       art,
       library,
     );
-    return service.plan(context, {
-      runId: run.id,
-      brief,
-      idea: brief.topic,
-      format: brief.formatKey as "explainer",
-    });
+    return service.plan(
+      context,
+      { runId: run.id, brief, idea: brief.topic, format: brief.formatKey as "explainer" },
+      async (shots, art) => {
+        const canShorten = brief.formatKey === "explainer";
+        await narrationBudgetFloor(this.access.runs, context, run, shots, canShorten, art);
+        planningRun.planningFloor = { shots, canShorten, art };
+      },
+    );
   }
   private imagePort(context: Context, run: Run): ImageGenPort {
     return {
       generate: async (input): ReturnType<ImageGenPort["generate"]> => {
-        const ports = await this.ports.get(context);
+        const ports = await this.ports.forRun(context, run);
         const references = await this.ports.references(context, {
           references: input.references.map((ref) => ({
             referenceAssetId: ref.referenceId,
@@ -111,8 +117,8 @@ export class MediaPlanning {
           key,
           ports.image,
           { prompt: input.prompt, references },
-          reservationCents({ currency: "USD", microUsd: MEDIA_OVERHEAD.imageMicroUsd }),
-          process.env.GEMINI_IMAGE_MODEL ?? "",
+          imageCallCents(),
+          runProviderModels(run.inputSnapshot).image,
           "art-director:v2",
           0,
           input.assertLocked,
@@ -240,15 +246,13 @@ export class MediaPlanning {
       input = { ...input, prompt: saved.prompt, promptVersion: saved.promptVersion };
     }
     const cost = textCallCents();
-    const modelId = process.env.GEMINI_TEXT_MODEL?.trim() ?? "";
+    const modelId = runProviderModels(run.inputSnapshot).text;
     const pending =
       previous &&
-      !pendingTextReask(previous) &&
-      !this.accounts.abandoned(previous) &&
+      !needsPlanningTextDispatch(previous) &&
       !(await this.accounts.recoverUndispatched(context, previous))
         ? previous
         : null;
-    if (!pending && !modelId) throw new ConflictException("Planning text model is not configured");
     const step =
       pending ??
       (await this.accounts.begin(
@@ -261,9 +265,17 @@ export class MediaPlanning {
         true,
       ));
     const result = pending
-      ? replayPlanningText(step)
-      : await dispatchPlanningText(this.ports, this.accounts, context, step, input);
-    await this.validateAcceptedPlan(context, run, step, input, result.output);
+      ? ((await collectDirectorBackground(this.access, this.ports, context, step)) ??
+        replayPlanningText(step))
+      : await dispatchPlanningText(this.ports, this.accounts, context, run, step, input);
+    await this.validateAcceptedPlan(
+      context,
+      run,
+      step,
+      input,
+      result.output,
+      key === "media:text:director" ? savedPlanningSpec(step).promptVersion.version : 3,
+    );
     return this.saveTextReceipt(context, step, input, result);
   }
 
@@ -305,8 +317,11 @@ export class MediaPlanning {
     try {
       const schema =
         version === 2 && step.key === scriptwriterKey ? StoredPlanningScriptSchema : input.schema;
-      input.validateOutput?.(schema.parse(output), version);
-      this.validatePlan(run, input.promptVersion.role, output);
+      input.validateOutput?.(
+        step.key === "media:text:director" ? output : schema.parse(output),
+        version,
+      );
+      this.validatePlan(run, input.promptVersion.role, output, version);
     } catch (error) {
       // A legacy receipt can be recovered or rejected, but it lacks proof of a journaled completion.
       const writer =
@@ -324,12 +339,17 @@ export class MediaPlanning {
       throw error;
     }
   }
-  private validatePlan(run: Run, role: string, output: unknown): void {
+  private validatePlan(run: Run, role: string, output: unknown, version: 2 | 3): void {
     if (role === "director") {
-      const shots = z.array(ShotSpecSchema).parse(output);
+      const shots = materializeDirectorShots(
+        output,
+        { workspaceId: run.workspaceId, runId: run.id },
+        version,
+      );
       if (shots.some((shot) => !Number.isInteger(shot.durationSeconds)))
         throw new Error("Omni requires integer-second shots");
-      runEstimate(shots, false, pinnedBudget(run).hardCapMinor);
+      // Budget admission belongs to SHOT_PLANNING, after the valid paid plan is saved.
+      // That boundary checks the cheapest feasible cut, then the actual fitted requests.
     }
   }
   private async textReceipt(

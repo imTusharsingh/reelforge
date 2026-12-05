@@ -1,7 +1,7 @@
 import { isSecretKey, REDACTED, redactString } from "@reelforge/observability";
 import { ProviderFailure, record, requiredString } from "./http.js";
 import { Interactions } from "./interactions.js";
-import type { TextCompletion, TextPort, TextSpec } from "./ports.js";
+import type { BackgroundTextResult, TextCompletion, TextPort, TextSpec } from "./ports.js";
 
 /** The provider completed the call and returned billing evidence, but no usable output. */
 export class InvalidCompletedText extends ProviderFailure {
@@ -72,6 +72,16 @@ function diagnosticPreview(value: string, limit: number): string {
   return safe.length > limit ? safe.slice(0, limit - 1).toWellFormed() + "…" : safe.toWellFormed();
 }
 
+function textBody<T>(spec: TextSpec<T>, model: string): Record<string, unknown> {
+  return {
+    model,
+    input: [{ type: "text", text: spec.prompt }, ...(spec.media ?? [])],
+    ...(spec.systemPrompt ? { system_instruction: spec.systemPrompt } : {}),
+    ...(spec.grounding ? { tools: [{ type: "google_search" }] } : {}),
+    response_format: { type: "text", mime_type: "application/json", schema: spec.jsonSchema },
+  };
+}
+
 export class GeminiText implements TextPort {
   public constructor(
     private readonly client: Interactions,
@@ -97,23 +107,57 @@ export class GeminiText implements TextPort {
     return this.synchronous(spec, dispatchKey, onBodySent);
   }
 
+  public submitPaidBackground<T>(
+    spec: TextSpec<T>,
+    dispatchKey: string,
+    onBodySent: () => Promise<void>,
+  ): Promise<string> {
+    if (!dispatchKey.trim() || !spec.prompt.trim()) throw new ProviderFailure("INVALID", false);
+    return this.client.submitPaidText(textBody(spec, this.model), dispatchKey, onBodySent);
+  }
+
+  public async readBackground<T>(
+    providerJobId: string,
+    dispatchKey: string,
+    parse: (value: unknown) => T,
+  ): Promise<BackgroundTextResult<T>> {
+    if (!dispatchKey.trim() || providerJobId === dispatchKey)
+      throw new ProviderFailure("INVALID", false);
+    const response = await this.client.get(providerJobId);
+    if (response.id !== providerJobId) throw new ProviderFailure("INVALID", true);
+    switch (response.status) {
+      case "queued":
+      case "in_progress":
+        return { status: "pending" };
+      case "failed":
+      case "cancelled":
+      case "refused":
+        return {
+          status: "terminal-without-output",
+          providerStatus: response.status,
+          usage: response.usage ? record(response.usage) : {},
+        };
+      case "completed":
+        return {
+          status: "completed",
+          result: {
+            ...this.parseResponse(response, parse, { dispatchKey, providerJobId }),
+            providerJobId,
+            dispatchKey,
+          },
+        };
+      default:
+        throw new ProviderFailure("INVALID", true);
+    }
+  }
+
   private async synchronous<T>(
     spec: TextSpec<T>,
     key: string,
     onBodySent?: () => Promise<void>,
   ): Promise<TextCompletion<T>> {
     if (!key.trim() || !spec.prompt.trim()) throw new ProviderFailure("INVALID", false);
-    const response = await this.client.result(
-      {
-        model: this.model,
-        input: [{ type: "text", text: spec.prompt }, ...(spec.media ?? [])],
-        ...(spec.systemPrompt ? { system_instruction: spec.systemPrompt } : {}),
-        ...(spec.grounding ? { tools: [{ type: "google_search" }] } : {}),
-        response_format: { type: "text", mime_type: "application/json", schema: spec.jsonSchema },
-      },
-      key,
-      onBodySent,
-    );
+    const response = await this.client.result(textBody(spec, this.model), key, onBodySent);
     // Unstored completions may omit id. The dispatch key is local evidence, never a Google ID.
     const providerJobId =
       typeof response.id === "string" && response.id.trim() ? response.id : null;
@@ -129,16 +173,7 @@ export class GeminiText implements TextPort {
 
   public async submit<T>(spec: TextSpec<T>, key: string): Promise<{ providerJobId: string }> {
     if (!spec.prompt.trim()) throw new ProviderFailure("INVALID", false);
-    return this.client.submit(
-      {
-        model: this.model,
-        input: [{ type: "text", text: spec.prompt }, ...(spec.media ?? [])],
-        ...(spec.systemPrompt ? { system_instruction: spec.systemPrompt } : {}),
-        ...(spec.grounding ? { tools: [{ type: "google_search" }] } : {}),
-        response_format: { type: "text", mime_type: "application/json", schema: spec.jsonSchema },
-      },
-      key,
-    );
+    return this.client.submit(textBody(spec, this.model), key);
   }
   public poll(id: string): ReturnType<Interactions["poll"]> {
     return this.client.poll(id);

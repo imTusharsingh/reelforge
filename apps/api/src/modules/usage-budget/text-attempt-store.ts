@@ -1,3 +1,4 @@
+import { applyDirectorObservation } from "./director-text-evidence.js";
 import { isDefinitiveProviderRejection } from "@reelforge/ai-providers";
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import { isDeepStrictEqual } from "node:util";
@@ -38,6 +39,9 @@ export type TextEvidenceKind =
   | "ARMED"
   | "SENT_EVIDENCE"
   | "SENDER_RETIRED"
+  | "DIRECTOR_ACCEPTED"
+  | "DIRECTOR_ENDED"
+  | "DIRECTOR_UNREADABLE"
   | "NOT_DISPATCHED"
   | "REJECTED"
   | "SUCCEEDED"
@@ -46,7 +50,7 @@ export type TextEvidenceKind =
   | "QUARANTINED"
   | "CREDIT";
 
-export type TextAttemptPhase =
+type TextAttemptPhase =
   | "PREPARED"
   | "ARMED"
   | "SENT"
@@ -72,6 +76,8 @@ export type TextAttemptState = {
   senderRetired: boolean;
   ownerConfirmed: boolean;
   googleId: string | null;
+  directorAccepted: boolean;
+  directorEnded: "failed" | "cancelled" | "refused" | "unavailable" | null;
   usage: Record<string, Json | null> | null;
   output: Json | null;
   usable: boolean;
@@ -145,6 +151,8 @@ function initial(dispatchKey: string, event: Evidence): TextAttemptState {
     senderRetired: false,
     ownerConfirmed: false,
     googleId: null,
+    directorAccepted: false,
+    directorEnded: null,
     usage: null,
     output: null,
     usable: false,
@@ -279,6 +287,11 @@ function applyObservation(state: TextAttemptState, event: Evidence): void {
         observation: z.object({}),
       }).parse(event.data);
       return;
+    case "DIRECTOR_ACCEPTED":
+    case "DIRECTOR_UNREADABLE":
+    case "DIRECTOR_ENDED":
+      applyDirectorObservation(state, event, mergeObservation);
+      break;
     case "SUCCEEDED":
       applyTextSuccess(state, event.data);
       break;

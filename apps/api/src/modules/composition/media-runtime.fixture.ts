@@ -18,6 +18,7 @@ export const readyProbeOutput = (binary: string, args: string[] = []): Buffer =>
     return Buffer.from(" ... subtitles  V->V   Render text subtitles onto input video\n");
   if (binary === mediaProbeEnv.FFPROBE_PATH) return Buffer.from("ffprobe version fixture");
   if (binary === mediaProbeEnv.ALIGNMENT_PYTHON_PATH) return Buffer.from('{"eng":"en"}');
+  if (binary === "fc-list") return Buffer.from("fixture font");
   if (binary === "espeak") return Buffer.concat([Buffer.from("RIFF1234WAVE"), Buffer.alloc(100)]);
   return Buffer.alloc(0);
 };

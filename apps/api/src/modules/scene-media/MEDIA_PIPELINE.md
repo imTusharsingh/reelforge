@@ -38,15 +38,15 @@ The stage handler may wait on persisted narration/music jobs inside the worker,
 never in a browser HTTP request. Known jobs resume by polling, including after a
 worker restart. A missing job id on an interrupted paid intent requires human
 reconciliation. The output is real 720p video normalized to 1080x1920/24 fps
-H.264/AAC, with cuts/crossfades, native ambience at -18 dB, a ducked instrumental
-music bed, -14 LUFS normalization, captions inside the safe zone and a cover.
+H.264/AAC with cuts and crossfades. Only narration and the voice-ducked instrumental bed enter the final −14 LUFS mix. Clip audio is discarded. Captions stay inside the safe zone and the render includes a cover.
 
 ## Local alignment deployment
 
 Install **aeneas==1.7.3.0**, local eSpeak language data and FFmpeg/FFprobe. The
 alignment Python interpreter is selected by `ALIGNMENT_PYTHON_PATH` (default
 `python3`); `FFMPEG_PATH`/`FFPROBE_PATH` select local media binaries. Install fonts
-covering the channel's language. Put `espeak` and its language data on PATH.
+covering the channel's language and the fontconfig CLI. Put `fc-list` and
+`espeak` on PATH and install the required eSpeak language data.
 The API and worker preflight the configured Python/aeneas, eSpeak (including
 reference speech synthesis), FFmpeg with libass, and FFprobe before starting the
 HTTP listener or consuming jobs. Before each new reservation and dispatch, a
@@ -63,7 +63,7 @@ Italian, supported short aliases such as en and it, and available ISO 639-3 code
 use the same resolver as rendering. Preflight is entirely local and uses no
 provider credentials.
 
-ReelForge aligns to the paced narration before
+ReelFurnace aligns to the paced narration before
 adding the final mix's silence. Aeneas analyzes both the narration and eSpeak
 reference at 22,050 Hz. A separate phrase alignment controls how long the whole
 caption is displayed. Each unrepaired, usable word timing retains at least one
@@ -151,12 +151,36 @@ The endpoint does not contact Google,
 replace the generated output, treat reported usage as verified cost, or settle
 the reservation. Terminal confirmation remains a separate operation.
 
+### Background director requests
+
+The director step uses a stored Gemini background interaction so the worker can
+recover that same interaction after a restart. Google retains the director prompt
+and response for retrieval; the other synchronous text steps still use
+`store: false`. The worker sends one POST per authorized attempt, stores the
+returned Gemini ID in the text attempt journal, then performs only GETs for that
+ID. Loss of the POST acknowledgement without a persisted ID remains an unknown
+submission and does not authorize an automatic retry.
+
+Polling slows after 15 minutes and stops after 30 minutes or a permanent read denial. After restoring access, a workspace owner can issue one read-only probe of the pinned interaction via `POST /api/v1/workspaces/:workspaceId/runs/:runId/steps/:stepId/probe-director`. An unavailable interaction retains its budget reservation and
+requires reconciliation; it is not evidence of a refund or a new charge. An
+accepted interaction can still be collected after cancellation without restarting
+planning. Each GET prepares a durable intent and authorizes it on the original
+attempt immediately before calling Google. A terminal result retires preparations
+that were never authorized, without discarding any in-flight read. Existing
+pre-upgrade tokens have no separate preparation marker and remain conservative. Completed output or reported terminal usage is copied under that
+intent before journal ingestion, so losing database access cannot hide a stored
+receipt from recovery even if Google later expires the interaction. If a process
+dies before either store accepts the response, no copy can be recovered; keep the
+original hold rather than starting another paid submission. Completing or folding
+the intent stops further storage reads. Drain older workers before enabling this
+revision, as they cannot read the new journal observations.
+
 ## Local aeneas installation
 
 On Debian-based hosts, install eSpeak and its development library alongside Python 3.10 with venv support. Use the same interpreter for API and worker preflight.
 
 ```sh
-sudo apt install espeak libespeak-dev
+sudo apt install espeak libespeak-dev fontconfig
 python3.10 -m venv ~/reelforge-alignment
 ~/reelforge-alignment/bin/pip install numpy==1.26.4 setuptools==59.8.0 wheel
 AENEAS_WITH_CEW=False ~/reelforge-alignment/bin/pip install --no-build-isolation aeneas==1.7.3.0

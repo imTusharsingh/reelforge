@@ -1,0 +1,94 @@
+.sectionHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rf-space-3);
+}
+
+.sectionHeading h2,
+.sectionHeading h3 {
+  margin: 0;
+}
+
+.accountList {
+  display: grid;
+  gap: var(--rf-space-3);
+  list-style: none;
+  padding: 0;
+}
+
+.accountCard {
+  display: grid;
+  min-width: 0;
+  gap: var(--rf-space-3);
+  padding: var(--rf-space-4);
+  border: 1px solid var(--rf-border);
+  border-radius: var(--rf-radius-sm);
+  background: var(--rf-bg);
+}
+
+.cardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--rf-space-3);
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--rf-space-3);
+}
+
+.identity h3,
+.identity p,
+.linkedChannel {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.identity p,
+.accountId {
+  color: var(--rf-muted);
+  font-size: var(--rf-type-sm);
+}
+
+.mark {
+  display: inline-grid;
+  flex: 0 0 2.5rem;
+  block-size: 2.5rem;
+  place-items: center;
+  border-radius: var(--rf-radius-sm);
+  color: var(--rf-danger);
+  background: var(--rf-raised);
+}
+
+.details {
+  min-width: 0;
+  padding-block-start: var(--rf-space-3);
+  border-block-start: 1px solid var(--rf-border);
+}
+
+.details > summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--rf-text);
+  font-size: var(--rf-type-sm);
+}
+
+.details[open] > * + * {
+  margin-block-start: var(--rf-space-3);
+}
+
+.accountId {
+  overflow-wrap: anywhere;
+}
+
+.connectForm {
+  display: grid;
+  gap: var(--rf-space-3);
+  max-inline-size: 36rem;
+}

@@ -46,6 +46,7 @@ import {
   PublishingSessionVault,
   type EncryptedPublishingSession,
 } from "./publishing-session-vault.js";
+import { legacyDryRunEnabled, studioDryRunEnabled } from "./publishing-mode.js";
 import type {
   PublishingDestinationView,
   PublishingPlatformView,
@@ -99,9 +100,6 @@ type RenderRecord = Prisma.RenderJobGetPayload<{
 }>;
 
 const dryRunMarker = "PUBLISH_DRY_RUN";
-function dryRunEnabled(): boolean {
-  return process.env.PUBLISH_DRY_RUN?.trim().toLowerCase() !== "false";
-}
 
 @Injectable()
 export class PublishingService {
@@ -192,7 +190,10 @@ export class PublishingService {
           : destination.platform === "INSTAGRAM"
             ? { publishable: false, reasonCode: "INSTAGRAM_NOT_VERIFIED" as const }
             : { publishable: true, reasonCode: null };
-      if (!availability?.publishable && !(dryRunEnabled() && destination.platform === "YOUTUBE")) {
+      if (
+        !availability?.publishable &&
+        !(legacyDryRunEnabled() && destination.platform === "YOUTUBE")
+      ) {
         throw new UnprocessableEntityException({
           code: availability?.reasonCode ?? "PLATFORM_NOT_CONFIGURED",
           message: `Publishing to ${destination.platform} is unavailable`,
@@ -269,6 +270,8 @@ export class PublishingService {
         platform: "YOUTUBE",
         connectable: configured,
         publishable,
+        studioShortsMode: studioDryRunEnabled() ? "DRY_RUN" : "UNAVAILABLE",
+        legacyUploadMode: legacyDryRunEnabled() ? "DRY_RUN" : publishable ? "LIVE" : "UNAVAILABLE",
         reasonCode: !configured
           ? "PLATFORM_NOT_CONFIGURED"
           : !publishable
@@ -279,6 +282,8 @@ export class PublishingService {
         platform: "INSTAGRAM",
         connectable: false,
         publishable: false,
+        studioShortsMode: "UNAVAILABLE",
+        legacyUploadMode: "UNAVAILABLE",
         reasonCode: "INSTAGRAM_NOT_VERIFIED",
       },
     ];
@@ -415,7 +420,7 @@ export class PublishingService {
       ),
     );
 
-    const dryRun = dryRunEnabled() && destination.platform === "YOUTUBE";
+    const dryRun = legacyDryRunEnabled() && destination.platform === "YOUTUBE";
     gates.push(...(await this.connectionGates(context, destination, dryRun)));
 
     const policyContext = this.policyContext(destination);
@@ -521,7 +526,7 @@ export class PublishingService {
     if (destination.status === "FAILED_RETRYABLE") return this.retry(context, destinationId);
     const preflight = await this.preflight(context, destinationId);
     this.requirePassingPreflight(preflight);
-    return dryRunEnabled()
+    return legacyDryRunEnabled()
       ? this.completeDryRun(context, destination)
       : this.startNewUpload(context, destination);
   }
@@ -529,7 +534,7 @@ export class PublishingService {
   public async retry(context: WorkspaceContext, destinationId: string): Promise<ScheduledPostView> {
     this.requireEditor(context);
     const current = await this.requireDestination(context.workspaceId, destinationId);
-    if (dryRunEnabled() && current.publishJob?.attempts.length === 0) {
+    if (legacyDryRunEnabled() && current.publishJob?.attempts.length === 0) {
       const preflight = await this.preflight(context, destinationId);
       this.requirePassingPreflight(preflight);
       return this.completeDryRun(context, current);
@@ -559,7 +564,7 @@ export class PublishingService {
       throw new ConflictException("Only a retryable publish job can be retried");
     const preflight = await this.preflight(context, destinationId);
     this.requirePassingPreflight(preflight);
-    if (dryRunEnabled())
+    if (legacyDryRunEnabled())
       throw new ConflictException("Dry-run cannot continue an existing live upload");
     if (lastAttempt?.sessionCiphertext) {
       return this.resumeUpload(context, destination, lastAttempt);

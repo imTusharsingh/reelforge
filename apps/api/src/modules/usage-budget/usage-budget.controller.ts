@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Param, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Put,
+  Query,
+  Req,
+  UseGuards,
+} from "@nestjs/common";
 import { AuthGuard, type AuthenticatedRequest } from "../identity/auth.guard.js";
 import type { WorkspaceContext } from "../identity/identity.types.js";
 import { WorkspaceService } from "../workspace/workspace.service.js";
@@ -9,6 +20,7 @@ import {
   type CostBreakdownView,
   type UsageSummaryView,
 } from "./usage-budget.service.js";
+import type { RunUsagePage } from "./run-usage-page.js";
 import type { BudgetStatusView } from "./usage-budget.types.js";
 import { parseUsageId } from "./usage-budget.validation.js";
 
@@ -51,6 +63,20 @@ export class UsageBudgetController {
   ): Promise<CostBreakdownView> {
     const context = await this.context(request, workspaceId);
     return this.usage.videoBreakdown(context, parseUsageId(scriptId));
+  }
+
+  @Get("runs")
+  public async runs(
+    @Req() request: AuthenticatedRequest,
+    @Param("workspaceId") workspaceId: string,
+    @Query("page") rawPage: unknown,
+  ): Promise<RunUsagePage> {
+    if (rawPage !== undefined && (typeof rawPage !== "string" || !/^[1-9]\d{0,4}$/u.test(rawPage)))
+      throw new BadRequestException("Page must be a positive integer up to 99999");
+    return this.usage.listRunUsage(
+      await this.context(request, workspaceId),
+      rawPage === undefined ? 1 : Number(rawPage),
+    );
   }
 
   @Get("runs/:runId")

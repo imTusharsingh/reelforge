@@ -1,3 +1,6 @@
+import { writeImmutableRenderObject } from "../../render-task/render-task.js";
+import { verifyStagedRender } from "../../render-task/render-task-result.js";
+import { readRenderCompletion, verifyStoppedRender } from "../../render-task/stored-render-task.js";
 import { refreshAssemblyManifests } from "../composition/assembly-manifest-refresh.js";
 import {
   deliveryChunkHashes,
@@ -5,7 +8,7 @@ import {
   readMediaBody,
   type MediaResponseOptions,
 } from "../asset/content-delivery.js";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   ForbiddenException,
   Inject,
@@ -23,26 +26,62 @@ import {
   type Step,
 } from "./runs.types.js";
 import { verifyLargeLegacyArtifact, type VerifiedArtifactFile } from "./legacy-artifact.js";
+import { runArtifactSigningKey } from "./run-artifact-signing.js";
 import { RunsStore } from "./runs.store.js";
+
+const signedLinkTtlMs = 5 * 60_000;
+const replicaClockSkewMs = 5_000;
 
 @Injectable()
 export class RunsArtifacts {
-  private readonly signingKey = randomBytes(32);
+  private readonly signingKey = runArtifactSigningKey();
   public constructor(
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     private readonly store: RunsStore,
   ) {}
+  public async hasVerifiedRenderCompletion(
+    scope: Parameters<typeof verifyStoppedRender>[1],
+    recoverStaged = false,
+    allowPendingBackup = true,
+  ): Promise<boolean> {
+    if (recoverStaged) return verifyStoppedRender(this.storage, scope, allowPendingBackup);
+    const completion = await readRenderCompletion(this.storage, scope);
+    if (!completion) return false;
+    await verifyStagedRender(this.storage, scope, completion);
+    return true;
+  }
   public async put(
     context: Context,
     kind: Artifact["kind"],
     body: Buffer,
     contentType: string,
+    immutable = false,
+  ): Promise<Artifact> {
+    return this.storeArtifact(
+      context,
+      kind,
+      body,
+      contentType,
+      kind === "final" || kind === "manifest",
+      immutable,
+    );
+  }
+  public async putCover(context: Context, body: Buffer, immutable = false): Promise<Artifact> {
+    // Keep the persisted descriptor readable by older API replicas during rollout.
+    return this.storeArtifact(context, "refs", body, "image/jpeg", true, immutable);
+  }
+  private async storeArtifact(
+    context: Context,
+    kind: Artifact["kind"],
+    body: Buffer,
+    contentType: string,
+    permanent: boolean,
+    immutable: boolean,
   ): Promise<Artifact> {
     if (body.byteLength > maxDeliveryBytes)
       throw new PayloadTooLargeException("Run artifact exceeds 128 MiB");
     const checksumSha256 = createHash("sha256").update(body).digest("hex");
     // Distinct retention namespaces prevent draft cleanup deleting a final with identical bytes.
-    const permanent = kind === "final" || kind === "manifest";
     const expiresAt = permanent ? null : new Date(Date.now() + 14 * 86400000).toISOString();
     const objectKey = `runs/${permanent ? "permanent" : `draft/${Date.parse(expiresAt!)}`}/${checksumSha256}`;
     const artifact = ArtifactSchema.parse({
@@ -54,6 +93,18 @@ export class RunsArtifacts {
       deliveryChunkHashes: deliveryChunkHashes(body),
       expiresAt,
     });
+    if (immutable) {
+      if (!permanent) throw new Error("Immutable assembly output must be permanent");
+      await writeImmutableRenderObject(
+        this.storage,
+        context.workspaceId,
+        objectKey,
+        body,
+        contentType,
+        checksumSha256,
+      );
+      return artifact;
+    }
     await this.storage.putObject({
       workspaceId: context.workspaceId,
       objectKey,
@@ -62,13 +113,41 @@ export class RunsArtifacts {
     });
     return artifact;
   }
-  public async writeTextSpool(context: Context, objectKey: string, body: Buffer): Promise<void> {
+  public async writeTextSpool(
+    context: Context,
+    objectKey: string,
+    body: Buffer,
+    activeSender = false,
+    ifAbsent = false,
+  ): Promise<void> {
     await this.storage.putObject({
       workspaceId: context.workspaceId,
       objectKey,
       body,
       contentType: "application/json",
+      ifAbsent,
     });
+    const attemptId = /^runs\/text-evidence\/([^/]+)\/[^/]+\/[A-Z_]+\.json$/u.exec(objectKey)?.[1];
+    if (attemptId && z.uuid().safeParse(attemptId).success) {
+      // Every active sender already has a transactional wake. Also wake a retired arm
+      // when independently recovered evidence is delivered after owner settlement.
+      const token = randomUUID();
+      await this.store.db.textRecoveryWork
+        .upsert({
+          where: { workspaceId_attemptId: { workspaceId: context.workspaceId, attemptId } },
+          create: { workspaceId: context.workspaceId, attemptId, token, hasSpool: true },
+          update: { token, hasSpool: true },
+        })
+        .catch((error: unknown) => {
+          // A committed arm stays indexed until both its outcome and retirement are folded.
+          if (!activeSender) throw error;
+        });
+    }
+  }
+  public async retireDirectorTextSpool(context: Context, objectKey: string): Promise<void> {
+    const input = { workspaceId: context.workspaceId, objectKey };
+    if (this.storage.retireDirectorCopy) await this.storage.retireDirectorCopy(input);
+    else await this.storage.deleteObject(input);
   }
   public readTextSpool(context: Context, objectKey: string): Promise<Buffer> {
     return this.storage.getObject({ workspaceId: context.workspaceId, objectKey });
@@ -87,7 +166,7 @@ export class RunsArtifacts {
     await this.storage.deleteObject({ workspaceId: context.workspaceId, objectKey });
   }
   public sign(context: Context, runId: string, stepId: string, artifact: Artifact): string {
-    const expires = Date.now() + 5 * 60000;
+    const expires = Date.now() + signedLinkTtlMs;
     const path = `/api/v1/runs/${runId}/artifacts/${stepId}/${artifact.checksumSha256}`;
     const signature = this.mac(`${context.workspaceId}:${path}:${expires}`);
     return `${path}?workspaceId=${context.workspaceId}&expires=${expires}&signature=${signature}`;
@@ -106,23 +185,24 @@ export class RunsArtifacts {
     contentType: string;
     byteSize: number;
     file?: VerifiedArtifactFile;
+    redirectUrl?: string;
   }> {
-    const path = `/api/v1/runs/${runId}/artifacts/${stepId}/${checksum}`;
-    const expected = this.mac(`${context.workspaceId}:${path}:${expires}`);
-    if (
-      !Number.isSafeInteger(expires) ||
-      expires < Date.now() ||
-      expires > Date.now() + 5 * 60000 ||
-      signature.length !== expected.length ||
-      !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
-    )
-      throw new ForbiddenException("Invalid artifact signature");
+    this.assertSignature(context, runId, stepId, checksum, expires, signature);
     await this.store.get(context, runId);
     const step = await this.deliveryStep(context, runId, stepId, checksum);
-    const artifacts = this.descriptors(step?.output);
+    const artifacts = this.forStep(step);
     const artifact = artifacts.find((item) => item.checksumSha256 === checksum);
     if (!artifact || (artifact.expiresAt && Date.parse(artifact.expiresAt) < Date.now()))
       throw new NotFoundException("Artifact unavailable");
+    const redirectUrl = await this.directDelivery(context, artifact, expires, options);
+    if (redirectUrl)
+      return {
+        redirectUrl,
+        body: Buffer.alloc(0),
+        bodyOffset: undefined,
+        contentType: artifact.contentType,
+        byteSize: artifact.byteSize,
+      };
     if (artifact.byteSize > maxDeliveryBytes) return this.getHistorical(context, artifact, options);
     const { body, bodyOffset, legacyHashes } = await readMediaBody(
       {
@@ -141,6 +221,59 @@ export class RunsArtifacts {
     const { contentType, byteSize } = artifact;
     return { body, bodyOffset, contentType, byteSize };
   }
+  private assertSignature(
+    context: Context,
+    runId: string,
+    stepId: string,
+    checksum: string,
+    expires: number,
+    signature: string,
+  ): void {
+    const path = `/api/v1/runs/${runId}/artifacts/${stepId}/${checksum}`;
+    const expected = this.mac(`${context.workspaceId}:${path}:${expires}`);
+    const now = Date.now();
+    if (
+      !Number.isSafeInteger(expires) ||
+      expires < now ||
+      expires > now + signedLinkTtlMs + replicaClockSkewMs ||
+      !/^[a-f0-9]{64}$/u.test(signature) ||
+      !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+    )
+      throw new ForbiddenException("Invalid artifact signature");
+  }
+
+  private async directDelivery(
+    context: Context,
+    artifact: Artifact,
+    expires: number,
+    options: MediaResponseOptions,
+  ): Promise<string | undefined> {
+    if (
+      !options.allowStorageRedirect ||
+      options.head ||
+      options.ifRangeHeader ||
+      artifact.kind !== "final" ||
+      artifact.contentType !== "video/mp4"
+    )
+      return;
+    const validTo = Math.min(
+      expires,
+      artifact.expiresAt ? Date.parse(artifact.expiresAt) : expires,
+    );
+    const expiresInSeconds = Math.min(60, Math.floor((validTo - Date.now()) / 1000));
+    if (expiresInSeconds < 1) return;
+    // A storage-side metadata/signing failure falls back to the existing verified body path.
+    return this.storage
+      .signedVersionedDownload?.({
+        workspaceId: context.workspaceId,
+        objectKey: artifact.objectKey,
+        checksumSha256: artifact.checksumSha256,
+        byteSize: artifact.byteSize,
+        expiresInSeconds,
+      })
+      .catch(() => undefined);
+  }
+
   private async deliveryStep(
     context: Context,
     runId: string,
@@ -204,6 +337,7 @@ export class RunsArtifacts {
     }
   }
   public async sweep(context: Context): Promise<void> {
+    if (this.storage.expiresRunDrafts) return;
     const db = this.store.scoped(context);
     const steps = await db.videoRunStep.findMany({ where: {} });
     for (const step of steps) {
@@ -228,6 +362,22 @@ export class RunsArtifacts {
       runId,
     );
   }
+  public forStep(step: Pick<Step, "key" | "state" | "output"> | null): Artifact[] {
+    const artifacts = this.descriptors(step?.output);
+    if (
+      !step ||
+      artifacts.length ||
+      step.state !== "SUCCEEDED" ||
+      !/^media:keyframe:\d+:v\d+$/.test(step.key)
+    )
+      return artifacts;
+    const saved = z
+      .object({ result: z.object({ artifact: ArtifactSchema }) })
+      .safeParse(step.output);
+    const poster = saved.data?.result.artifact;
+    return poster?.kind === "keyframes" && poster.contentType.startsWith("image/") ? [poster] : [];
+  }
+
   public descriptors(output: unknown): Artifact[] {
     const parsed = z
       .object({ storageArtifacts: z.array(ArtifactSchema) })

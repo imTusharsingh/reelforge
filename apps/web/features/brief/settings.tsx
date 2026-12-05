@@ -1,296 +1,77 @@
 "use client";
-import { useEffect, useRef, useState, type FormEvent, type JSX } from "react";
-import { Alert, Badge, Button, Panel, StateMessage } from "../../components/ui/primitives";
+import type { JSX, ReactNode } from "react";
+import { Alert, Button, Panel } from "../../components/ui/primitives";
 import { useActiveWorkspace } from "../../components/studio-workspace-context";
-import { BriefClient, type KeyStatus, type SetupPorts } from "./client";
-import { ensureCsrfToken } from "../../lib/csrf";
+import { BriefClient } from "./client";
+import { useGenerationKeys } from "../../components/studio-resources";
+import { ProviderKeyForm } from "./provider-key-form";
+import { ProviderModelSettings } from "./provider-model-settings";
 import { StudioLink } from "../../components/studio-link";
 import { Skeleton } from "../../components/ui/studio";
-import type { ProviderCapability } from "../../../../packages/contracts/src/foundations";
+import styles from "./provider-settings.module.css";
+
+const ownerHint = "Keys are encrypted and never displayed. Configured means saved, not tested.";
+const memberHint = "Only workspace owners can add or replace provider keys.";
 
 export function ProviderSettings(): JSX.Element {
   const workspace = useActiveWorkspace();
   return (
-    <Settings
-      key={`${workspace.id}:${workspace.role}`}
-      workspaceId={workspace.id}
-      editable={workspace.role !== "VIEWER"}
-    />
+    <div className="rf-stack" key={`${workspace.id}:${workspace.role}`}>
+      <WorkspaceProviderKeys workspaceId={workspace.id} editable={workspace.role === "OWNER"} />
+      <ProviderModelSettings workspaceId={workspace.id} editable={workspace.role === "OWNER"} />
+    </div>
   );
 }
-function Settings({
+export function WorkspaceProviderKeys({
   workspaceId,
   editable,
+  footer,
 }: {
   workspaceId: string;
   editable: boolean;
+  footer?: (configured: boolean) => ReactNode;
 }): JSX.Element {
-  const [status, setStatus] = useState<KeyStatus | null>(null);
-  const [error, setError] = useState("");
-  const load = (): void => {
-    void new BriefClient(workspaceId)
-      .keys()
-      .then((data) => {
-        setStatus(data);
-        setError("");
-      })
-      .catch(() =>
-        setError("Provider key settings are unavailable until the provider service is ready."),
-      );
-  };
-  useEffect(load, [workspaceId]);
+  const { data: status, error, loading, retry } = useGenerationKeys(workspaceId);
   return (
-    <Panel>
-      <h2>Provider keys</h2>
-      <p>
-        Paste each key once. The provider service stores it encrypted. Only configuration status is
-        shown.
-      </p>
+    <Panel aria-labelledby="provider-keys-heading">
+      <header className={styles.header}>
+        <div>
+          <h2 id="provider-keys-heading">Provider keys</h2>
+          <p>Connect Gemini to generate Shorts. Add Grok if you want a video fallback.</p>
+        </div>
+      </header>
       {error && (
         <Alert tone="danger" title="Settings unavailable">
-          {error}
+          Provider key settings are unavailable. Try checking the status again.
         </Alert>
       )}
-      {!error && !status && <Skeleton label="Checking key configuration…" />}
+      {loading && !status && <Skeleton label="Checking key configuration…" />}
       {error && (
-        <Button tone="secondary" onClick={load}>
+        <Button tone="secondary" onClick={retry}>
           Retry key status
         </Button>
       )}
-      <div className="rf-ideas">
+      <div className={styles.grid}>
         {(["gemini", "xai"] as const).map((provider) => (
-          <KeyForm
+          <ProviderKeyForm
             key={provider}
             provider={provider}
-            configured={status?.[provider] ?? null}
+            configured={loading || error ? null : (status?.[provider] ?? null)}
+            unreadable={!loading && !error && status?.unreadable?.includes(provider) === true}
             client={new BriefClient(workspaceId)}
             editable={editable}
-            onSaved={load}
+            onSaved={retry}
           />
         ))}
       </div>
-      <StudioLink href="/settings/providers">Provider health and capabilities</StudioLink>
+      <div className={styles.footer}>
+        <p className="rf-field-hint">{editable ? ownerHint : memberHint}</p>
+        {!footer && (
+          <StudioLink href="/settings/providers">View model capabilities and rates</StudioLink>
+        )}
+      </div>
+      {footer?.(status?.gemini === true || status?.xai === true)}
     </Panel>
   );
 }
-function KeyForm({
-  provider,
-  configured,
-  client,
-  editable,
-  onSaved,
-}: {
-  provider: "gemini" | "xai";
-  configured: boolean | null;
-  client: SetupPorts;
-  editable: boolean;
-  onSaved: () => void;
-}): JSX.Element {
-  const state = useKeyFormState({ provider, configured, client, editable, onSaved });
-  return <KeyFormView {...state} />;
-}
-type KeyFormState = {
-  provider: "gemini" | "xai";
-  configured: boolean | null;
-  editable: boolean;
-  input: import("react").RefObject<HTMLInputElement | null>;
-  busy: boolean;
-  error: string;
-  submit: (event: FormEvent) => Promise<void>;
-};
-function useKeyFormState({
-  provider,
-  configured,
-  client,
-  editable,
-  onSaved,
-}: {
-  provider: "gemini" | "xai";
-  configured: boolean | null;
-  client: SetupPorts;
-  editable: boolean;
-  onSaved: () => void;
-}): KeyFormState {
-  const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const submit = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
-    let secret = input.current?.value ?? "";
-    if (input.current) input.current.value = "";
-    setBusy(true);
-    setError("");
-    try {
-      await ensureCsrfToken();
-      await client.saveKey(provider, secret);
-      onSaved();
-    } catch (error) {
-      setError(
-        error instanceof Error && error.message.trim()
-          ? error.message
-          : "Key was not saved. Paste it again to retry.",
-      );
-    } finally {
-      secret = "";
-      setBusy(false);
-    }
-  };
-  return { provider, configured, editable, input, busy, error, submit };
-}
-function KeyFormView({
-  provider,
-  configured,
-  editable,
-  input,
-  busy,
-  error,
-  submit,
-}: ReturnType<typeof useKeyFormState>): JSX.Element {
-  return (
-    <form onSubmit={submit} className="rf-form rf-panel">
-      <h3>{provider === "gemini" ? "Google (Gemini)" : "xAI fallback"}</h3>
-      <p role="status">
-        <Badge tone={configured ? "success" : "neutral"}>
-          {configured === null
-            ? "Configuration unknown"
-            : configured
-              ? "Configured"
-              : "Not configured"}
-        </Badge>
-      </p>
-      {error && (
-        <Alert tone="danger" title="Unable to save key">
-          {error}
-        </Alert>
-      )}
-      <label htmlFor={`key-${provider}`}>New {provider} API key</label>
-      <input
-        ref={input}
-        id={`key-${provider}`}
-        className="rf-input"
-        type="password"
-        autoComplete="off"
-        required
-        disabled={!editable || busy}
-      />
-      <Button type="submit" disabled={!editable} loading={busy}>
-        Save {provider} key
-      </Button>
-    </form>
-  );
-}
-export function ProviderHealth(): JSX.Element {
-  const workspace = useActiveWorkspace();
-  return <Health key={workspace.id} workspaceId={workspace.id} />;
-}
-function Health({ workspaceId }: { workspaceId: string }): JSX.Element {
-  const state = useHealthState({ workspaceId });
-  return <HealthView {...state} />;
-}
-function useHealthState({ workspaceId }: { workspaceId: string }): {
-  capabilities: ProviderCapability[] | null;
-  error: string;
-} {
-  const [capabilities, setCapabilities] = useState<ProviderCapability[] | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let active = true;
-    void new BriefClient(workspaceId)
-      .capabilities()
-      .then((data) => {
-        if (active) setCapabilities(data);
-      })
-      .catch(() => {
-        if (active) setError("Provider health is unavailable until the provider service is ready.");
-      });
-    return (): void => {
-      active = false;
-    };
-  }, [workspaceId]);
-  return { capabilities, error };
-}
-function HealthView({ capabilities, error }: ReturnType<typeof useHealthState>): JSX.Element {
-  return (
-    <Panel>
-      <h2>Provider health and capabilities</h2>
-      <p>Registry data only. Opening this page never probes a live provider.</p>
-      {error && (
-        <Alert tone="danger" title="Health unavailable">
-          {error}
-        </Alert>
-      )}
-      {!capabilities && !error && (
-        <StateMessage kind="loading" description="Loading capabilities…" />
-      )}
-      {capabilities?.length === 0 && <p>No capabilities configured.</p>}
-      {capabilities && capabilities.length > 0 && (
-        <div
-          className="rf-table-scroll"
-          role="region"
-          aria-label="Provider capabilities"
-          tabIndex={0}
-        >
-          <CapabilityMatrix capabilities={capabilities} />
-        </div>
-      )}
-    </Panel>
-  );
-}
-
-function CapabilityMatrix({ capabilities }: { capabilities: ProviderCapability[] }): JSX.Element {
-  return (
-    <table>
-      <caption>Provider capability matrix</caption>
-      <thead>
-        <tr>
-          {[
-            "Provider / model",
-            "Health",
-            "Kind",
-            "Duration",
-            "Aspects / fps",
-            "References",
-            "Features",
-            "USD per second",
-          ].map((title) => (
-            <th scope="col" key={title}>
-              {title}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {capabilities.map((item) => (
-          <tr key={item.id}>
-            <th scope="row">
-              {item.providerId} / {item.modelId}
-            </th>
-            <td>{item.health}</td>
-            <td>{item.kind}</td>
-            <td>
-              {item.minDurationSeconds}–{item.maxDurationSeconds}s
-            </td>
-            <td>
-              {item.aspects.join(", ")} / {item.frameRates.join(", ")}
-            </td>
-            <td>{item.maxReferenceImages}</td>
-            <td>
-              {item.firstLastFrame ? "Pinned frames. " : ""}
-              {item.nativeAudio ? "Native audio. " : ""}Extension {item.maxExtensionSeconds}s.{" "}
-              {item.asynchronous ? "Async. " : ""}
-              {item.polling ? "Polling." : ""}
-            </td>
-            <td>
-              {Object.entries(item.pricePerSecond)
-                .map(
-                  ([resolution, price]) =>
-                    `${resolution}: ${price === null ? "unavailable" : `$${price / 1_000_000}`}`,
-                )
-                .join("; ")}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
+export { ProviderHealth } from "./provider-capabilities";

@@ -33,11 +33,13 @@ export const RunSummarySchema = z.object({
   effectiveAutonomy: AutonomyLevelSchema,
   approvedShortsAtStart: z.int().nonnegative(),
   pauseReason: z.string().nullable(),
+  publishingSlotReserved: z.boolean().optional(),
 });
 export const RunSummariesSchema = z.array(RunSummarySchema);
 export const SavedCaptionPlanDetailSchema = z.enum(["MALFORMED_PLAN", "CAPTIONS_TOO_LONG"]);
 export const RunDetailViewSchema = z.object({
   run: RunSummarySchema,
+  canCheckStoppedRender: z.boolean().optional(),
   steps: z.array(
     z.object({
       id: z.uuid(),
@@ -139,3 +141,9 @@ export function humanGatesPass(report: RunCriticReport | null): boolean {
     report.gates.permission
   );
 }
+
+export const RunProgressProbeSchema = z.strictObject({
+  revision: z.int().nonnegative(),
+  quiet: z.boolean(),
+});
+export type RunProgressProbe = z.infer<typeof RunProgressProbeSchema>;

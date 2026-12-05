@@ -1,4 +1,4 @@
-# ReelForge visual regression and accessibility convention (M21)
+# ReelFurnace visual regression and accessibility convention (M21)
 
 **Initial status:** repeatable manual process; not an automated screenshot suite. No Playwright/Storybook/dependency/CI additions are authorized by M21.
 

@@ -1,3 +1,4 @@
+import { watchRunPolling } from "./progress-poll";
 import {
   EffectiveCapsViewSchema,
   RunDetailViewSchema,
@@ -90,10 +91,15 @@ const eventTypes = [
   "step_started",
   "step_completed",
   "step_failed",
+  "planning_invalid",
+  "text_attempt_folded",
   "shot_refused",
   "assembly_input_failed",
   "assembly_local_failure",
+  "assembly_budget_hold",
   "assembly_failed",
+  "render_reconciliation_required",
+  "render_shutdown_confirmed",
   "shot_started",
   "shot_completed",
   "approved",
@@ -113,17 +119,23 @@ const eventTypes = [
   "step_abandoned",
   "resumed",
   "publish_dry_run",
+  "publishing_package_invalid",
   "media_completed",
   "media_intent",
   "provider_submitted",
   "text_evidence_recorded",
   "text_rejection_reconciled",
   "budget_estimated",
+  "budget_paused",
   "fallback",
   "reedit_requested",
   "critic_packaged",
   "critic_assembly_invalidated",
 ];
+export function usesRunProgressPolling(): boolean {
+  return process.env.NEXT_PUBLIC_REELFURNACE_PROGRESS_POLLING === "1";
+}
+
 /** V3 emits named SSE events. Native EventSource reconnects using Last-Event-ID. */
 export function watchRun(
   workspaceId: string,
@@ -131,6 +143,7 @@ export function watchRun(
   update: () => void,
   connection: (state: string) => void,
 ): () => void {
+  if (usesRunProgressPolling()) return watchRunPolling(workspaceId, id, update, connection);
   const source = new EventSource(
     `/api/v1/runs/${id}/events?workspaceId=${encodeURIComponent(workspaceId)}`,
     { withCredentials: true },

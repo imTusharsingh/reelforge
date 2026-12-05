@@ -14,6 +14,19 @@ export const PublishingPackageSchema = z
   })
   .strict();
 export type PublishingPackage = z.infer<typeof PublishingPackageSchema>;
+export const VideoRunPublishingPackageSchema = z
+  .object({
+    source: z.literal("video_run"),
+    videoChecksumSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+    title: z.string().trim().min(1).max(100),
+    description: z.string().max(5000),
+    tags: z.array(z.string().trim().min(1).max(100)).max(30),
+    coverFrameTimestampMs: z.number().int().nonnegative(),
+    containsSyntheticMedia: z.literal(true),
+  })
+  .strict();
+export type AutoSlotPackage = PublishingPackage | z.infer<typeof VideoRunPublishingPackageSchema>;
+
 export const AutoSlotViewSchema = z.object({
   id: z.uuid(),
   runId: z.uuid(),
@@ -23,7 +36,7 @@ export const AutoSlotViewSchema = z.object({
   status: z.string(),
   scheduledPostId: z.uuid().nullable(),
   lastError: z.string().nullable(),
-  package: PublishingPackageSchema,
+  package: z.union([PublishingPackageSchema, VideoRunPublishingPackageSchema]),
 });
 export const AutoSlotViewsSchema = z.array(AutoSlotViewSchema);
 export type AutoSlotView = z.infer<typeof AutoSlotViewSchema>;

@@ -249,3 +249,60 @@ describe("paid Gemini text wire evidence", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 });
+
+describe("recoverable Gemini background text", () => {
+  it("sends one stored background POST and polls the returned ID without resending", async () => {
+    const receiptId = "google-director-fixture";
+    const paid = vi.fn<PaidTextTransport>(async (_url, init, sent) => {
+      expect(JSON.parse(init.body)).toMatchObject({
+        model: "fixture",
+        background: true,
+        store: true,
+        response_format: { mime_type: "application/json" },
+      });
+      await sent();
+      return Response.json({ id: receiptId, status: "in_progress" });
+    });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ id: receiptId, status: "in_progress" }))
+      .mockResolvedValueOnce(
+        Response.json({
+          id: receiptId,
+          status: "completed",
+          usage,
+          steps: [{ type: "model_output", content: [{ type: "text", text: '{"ok":true}' }] }],
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ id: "wrong-job", status: "completed" }));
+    const port = new GeminiText(
+      new Interactions(new ProviderHttp(key, "gemini", fetcher, 1000, paid), {
+        save: async (): Promise<never> => {
+          throw new Error("unexpected media request");
+        },
+      }),
+      "fixture",
+    );
+    const sent = vi.fn(async (): Promise<void> => {});
+    expect(await port.submitPaidBackground(spec, dispatchKey, sent)).toBe(receiptId);
+    expect(await port.readBackground(receiptId, dispatchKey, spec.parse)).toEqual({
+      status: "pending",
+    });
+    expect(await port.readBackground(receiptId, dispatchKey, spec.parse)).toMatchObject({
+      status: "completed",
+      result: { providerJobId: receiptId, dispatchKey, output: { ok: true }, usage },
+    });
+    await expect(port.readBackground(receiptId, dispatchKey, spec.parse)).rejects.toMatchObject({
+      kind: "INVALID",
+    });
+    expect(sent).toHaveBeenCalledOnce();
+    expect(paid).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(
+      fetcher.mock.calls.every(
+        ([url, options]) =>
+          String(url).endsWith(`/interactions/${receiptId}`) && options?.method === "GET",
+      ),
+    ).toBe(true);
+  });
+});

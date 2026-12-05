@@ -1,3 +1,6 @@
+import { ProviderKeys } from "../openai/provider-keys.js";
+import { WorkspaceModels } from "../openai/workspace-models.js";
+import { ProvidersModule } from "../openai/providers.module.js";
 import { Module } from "@nestjs/common";
 import { AnalyticsModule } from "../analytics/analytics.module.js";
 import { IdentityModule } from "../identity/identity.module.js";
@@ -7,25 +10,24 @@ import { UsageBudgetModule } from "../usage-budget/usage-budget.module.js";
 import { PerformanceIntelligenceController } from "./performance-intelligence.controller.js";
 import { PerformanceIntelligenceService } from "./performance-intelligence.service.js";
 import { INSIGHT_REPORT_LLM } from "./performance-intelligence.tokens.js";
-import {
-  NotConfiguredInsightReportLlm,
-  type InsightReportLlmPort,
-} from "./performance-intelligence.ports.js";
-import { OpenAiInsightReportLlm, openAiRuntimeConfig } from "../openai/openai.adapters.js";
+import { workspaceInsightLlm } from "./performance-intelligence.provider.js";
 
 @Module({
-  imports: [IdentityModule, WorkspaceModule, AnalyticsModule, PublishingModule, UsageBudgetModule],
+  imports: [
+    IdentityModule,
+    WorkspaceModule,
+    AnalyticsModule,
+    PublishingModule,
+    UsageBudgetModule,
+    ProvidersModule,
+  ],
   controllers: [PerformanceIntelligenceController],
   providers: [
     PerformanceIntelligenceService,
     {
       provide: INSIGHT_REPORT_LLM,
-      useFactory: (): InsightReportLlmPort => {
-        const config = openAiRuntimeConfig();
-        return config.key === undefined || !config.textFallbackEnabled
-          ? new NotConfiguredInsightReportLlm()
-          : new OpenAiInsightReportLlm(config.key, config.textModel, fetch, config.providerId);
-      },
+      inject: [ProviderKeys, WorkspaceModels],
+      useFactory: workspaceInsightLlm,
     },
   ],
   exports: [PerformanceIntelligenceService],

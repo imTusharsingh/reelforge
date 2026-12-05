@@ -108,3 +108,34 @@ it("retries failed subscriptions on a timer without a new Redis ready event, but
     vi.useRealTimers();
   }
 });
+
+it("keeps one Postgres-backed stream alive without Redis and clears its timers on close", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.clearAllMocks();
+    const store = { events: vi.fn().mockResolvedValue([]) };
+    const events = new RunsEvents(store as unknown as RunsStore);
+    const context = { workspaceId: "scope", userId: "viewer", role: "VIEWER" as const };
+    const keepalive = vi.fn();
+    const completed = vi.fn();
+    const subscription = events.stream(context, "run", 12).subscribe({
+      next: keepalive,
+      complete: completed,
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(completed).not.toHaveBeenCalled();
+    expect(keepalive).toHaveBeenCalledTimes(2);
+    expect(store.events.mock.calls).toEqual([
+      [context, "run", 12],
+      [context, "run", 12],
+    ]);
+    expect(redis.duplicate).not.toHaveBeenCalled();
+    subscription.unsubscribe();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(store.events).toHaveBeenCalledTimes(2);
+    expect(keepalive).toHaveBeenCalledTimes(2);
+    await events.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});

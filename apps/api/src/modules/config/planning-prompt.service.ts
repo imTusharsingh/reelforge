@@ -44,7 +44,7 @@ export class PlanningPromptService {
       allowedAdditionSections: ["instructions"],
     };
     const checksumSha256 = jsonFingerprint(body);
-    const promptVersion = role === "scriptwriter" ? 3 : 2;
+    const promptVersion = role === "art-director" ? 2 : 3;
     const version = await this.db.promptTemplateVersion.upsert({
       where: {
         workspaceId_templateId_version: {

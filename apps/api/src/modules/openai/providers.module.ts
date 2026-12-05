@@ -9,11 +9,14 @@ import { ProviderLedger } from "./provider-ledger.js";
 import { ProviderVideoHealth } from "./provider-video-health.js";
 import { ProvidersRuntime } from "./providers.runtime.js";
 import { ProvidersController } from "./providers.controller.js";
+import { WorkspaceModels } from "./workspace-models.js";
+import { WorkspaceModelsController } from "./workspace-models.controller.js";
 @Module({
   imports: [IdentityModule, WorkspaceModule, AssetModule, UsageBudgetModule],
-  controllers: [ProvidersController],
+  controllers: [ProvidersController, WorkspaceModelsController],
   providers: [
     ProviderKeys,
+    WorkspaceModels,
     ProviderLedger,
     ProvidersRuntime,
     ProviderVideoHealth,
@@ -22,6 +25,6 @@ import { ProvidersController } from "./providers.controller.js";
       useFactory: (): TokenVault => new TokenVault(process.env.PROVIDER_KEY_ENCRYPTION_KEY),
     },
   ],
-  exports: [ProvidersRuntime],
+  exports: [ProviderKeys, ProvidersRuntime, WorkspaceModels],
 })
 export class ProvidersModule {}

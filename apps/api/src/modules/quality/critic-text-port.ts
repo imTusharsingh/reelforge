@@ -1,3 +1,4 @@
+import { runProviderModels } from "../openai/run-provider-models.js";
 import { pendingTextReask } from "../usage-budget/text-reask.js";
 import { QualityRubricSchema } from "@reelforge/contracts";
 import { ConflictException } from "@nestjs/common";
@@ -46,14 +47,14 @@ type CriticDependencies = {
   attempt: number;
 };
 
-async function drainEarlierReviews(
+export async function drainCriticReviews(
   { access, accounts, context, run }: CriticDependencies,
-  key: string,
+  exceptKey?: string,
 ): Promise<void> {
   const steps = await access.runs.store.scoped(context).videoRunStep.findMany({
     where: {
       runId: run.id,
-      key: { startsWith: "media:text:critic:", not: key },
+      key: { startsWith: "media:text:critic:", ...(exceptKey && { not: exceptKey }) },
       state: { in: ["RUNNING", "WAITING_EXTERNAL"] },
     },
   });
@@ -78,14 +79,28 @@ export function criticTextPort(deps: CriticDependencies): TextPort {
       const key = `media:text:critic:${attempt}`;
       const fingerprint = inputFingerprint(spec);
       const db = access.runs.store.scoped(context);
-      if (attempt > 1) await drainEarlierReviews(deps, key);
+      if (attempt > 1) await drainCriticReviews(deps, key);
       const previous = await db.videoRunStep.findFirst({
         where: { runId: run.id, key },
         orderBy: { attempt: "desc" },
       });
       if (previous) verifyInput(previous.input, fingerprint);
-      if (previous?.state === "SUCCEEDED") {
-        const saved = savedResult.parse(previous.output).result;
+      const settled =
+        previous?.state === "SUCCEEDED"
+          ? previous
+          : !previous && attempt > 1
+            ? await db.videoRunStep.findFirst({
+                where: {
+                  runId: run.id,
+                  key: { startsWith: "media:text:critic:" },
+                  state: "SUCCEEDED",
+                  input: { path: ["spec", "fingerprint"], equals: fingerprint },
+                },
+                orderBy: { finishedAt: "desc" },
+              })
+            : null;
+      if (settled) {
+        const saved = savedResult.parse(settled.output).result;
         return {
           ...saved,
           providerJobId: saved.providerJobId ?? "",
@@ -118,11 +133,10 @@ async function submitCritic<T>(
   spec: TextSpec<T>,
 ): Promise<{ output: T; providerJobId: string; usage: Record<string, unknown> }> {
   const db = access.runs.store.scoped(context);
-  const modelId = process.env.GEMINI_TEXT_MODEL?.trim();
-  if (!modelId) throw new ConflictException("Critic text model is not configured");
+  const modelId = runProviderModels(run.inputSnapshot).text;
   const budget = await db.budgetEnvelope.findFirst({ where: { runId: run.id } });
   if (!budget) throw new ConflictException("Critic budget envelope is unavailable");
-  const native = await ports.get(context);
+  const native = await ports.forRun(context, run);
   const cost = criticReservationCents();
   const paid = native.text.completePaid?.bind(native.text);
   const step = await accounts.begin(

@@ -18,9 +18,9 @@ export const planningPrompts = {
   },
   director: {
     sections: {
-      instructions: `Turn the script into ShotSpec JSON, about six 6–8 second shots, each 3–10 seconds, sum within 1 second of target. 9:16 at 24 fps. Preserve all narration in voLine, once in order. Include keyframePrompt, motionPrompt, camera, transition, continuityNotes, onScreenText, negativePrompt, dialogue, nullable seed and firstFrameFrom (previousShotOrdinal or reference pin). Use single continuous shots, no dialogue; all speech is TTS. Pin references in character, scenery, prop, style order, at most six images. Non-English clips have no on-screen speech. ${safety}`,
+      instructions: `Turn the script into shot drafts. Use about six shots. Each shot lasts a whole number of seconds from 3 to 10, and their durations must add up to the target duration. 9:16 at 24 fps. Preserve all narration in voLine, once in order. Include keyframePrompt, motionPrompt, camera, transition, continuityNotes, onScreenText, negativePrompt, dialogue, nullable seed and firstFrameFrom (previousShotOrdinal or reference pin). Use single continuous shots, no dialogue; all speech is TTS. Pin references in character, scenery, prop, style order, at most six images. Non-English clips have no on-screen speech. ${safety}`,
       output:
-        "Strict JSON array of frozen V1 ShotSpec objects. Use supplied workspaceId, runId, schemaVersion 1.0, sequential zero-based ordinal, version 1, unique UUID id, width 720, height 1280, fps 24. References are supplied pins.",
+        "Strict JSON array of shot drafts. Do not return IDs, workspaceId, runId, ordinal, version, or schemaVersion; the server assigns them. Use width 720, height 1280 and fps 24. References are supplied pins.",
     },
     variables: [],
     allowedAdditionSections: ["instructions"],

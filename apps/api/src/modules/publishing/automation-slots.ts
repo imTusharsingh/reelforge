@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import { ConflictException, Inject, Injectable } from "@nestjs/common";
 import {
   StoredChannelBriefSchema,
-  type PublishingPackage,
+  type AutoSlotPackage,
   type ChannelBrief,
 } from "@reelforge/contracts";
 import { type PrismaClient, type Prisma } from "@reelforge/database";
 import type { Context, Run } from "../runs/runs.types.js";
 import { nextPublishingSlot } from "./automation-cadence.js";
+import { INVALID_PUBLISHING_PACKAGE_HOLD } from "./publishing-mode.js";
 export type AutoSlot = Prisma.V9PublishSlotGetPayload<object>;
 
 @Injectable()
@@ -16,7 +17,7 @@ export class AutomationSlots {
   public async reserve(
     context: Context,
     run: Run,
-    packaged: PublishingPackage,
+    packaged: AutoSlotPackage,
     now: Date,
   ): Promise<AutoSlot> {
     const snapshot = run.inputSnapshot;
@@ -38,11 +39,12 @@ export class AutomationSlots {
     tx: Prisma.TransactionClient,
     context: Context,
     run: Run,
-    packaged: PublishingPackage,
+    packaged: AutoSlotPackage,
     cadence: ChannelBrief["cadence"],
     now: Date,
   ): Promise<AutoSlot> {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`v9:slots:${context.workspaceId}:${run.channelId}`}))`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`v9:slots:${context.workspaceId}:${run.channelId}`}))::text`;
+    if ("source" in packaged) await lockNativeApprovedRun(tx, context, run);
     const existing = await tx.v9PublishSlot.findFirst({
       where: { workspaceId: context.workspaceId, runId: run.id },
     });
@@ -92,4 +94,21 @@ export class AutomationSlots {
       },
     });
   }
+}
+
+async function lockNativeApprovedRun(
+  tx: Prisma.TransactionClient,
+  context: Context,
+  run: Run,
+): Promise<void> {
+  if (run.pauseReason !== null && run.pauseReason !== INVALID_PUBLISHING_PACKAGE_HOLD)
+    throw new ConflictException("The approved Short changed");
+  const eligible = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM video_runs
+    WHERE id = ${run.id}::uuid AND workspace_id = ${context.workspaceId}::uuid
+      AND revision = ${run.revision} AND state = 'SCHEDULED'
+      AND pause_reason IS NOT DISTINCT FROM ${run.pauseReason}::text
+    FOR UPDATE
+  `;
+  if (eligible.length !== 1) throw new ConflictException("The approved Short changed");
 }

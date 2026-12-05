@@ -14,8 +14,19 @@ vi.mock("../../components/studio-link", () => ({
 }));
 
 const runB = "66666666-6666-4666-8666-666666666666";
-const newerBrief = { ...brief, id: "77777777-7777-4777-8777-777777777777", version: 2 };
-type Attempt = { workspaceId: string; channelBriefId: string; idempotencyKey: string };
+const newerBrief = {
+  ...brief,
+  targetDurationSeconds: 30,
+  budgetPolicy: { ...brief.budgetPolicy, targetMinor: 350, hardCapMinor: 400 },
+  id: "77777777-7777-4777-8777-777777777777",
+  version: 2,
+};
+type Attempt = {
+  workspaceId: string;
+  channelBriefId: string;
+  idempotencyKey: string;
+  approvedMaxMinor: number;
+};
 let host: HTMLDivElement;
 let root: Root;
 
@@ -32,7 +43,10 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function transport(reply: (index: number) => Response | Promise<Response>): {
+function transport(
+  reply: (index: number) => Response | Promise<Response>,
+  gemini = true,
+): {
   attempts: Attempt[];
   setNewerBrief: () => void;
   briefReads: () => number;
@@ -50,6 +64,7 @@ function transport(reply: (index: number) => Response | Promise<Response>): {
         reads++;
         return Response.json([latest]);
       }
+      if (url.endsWith("/providers/keys")) return Response.json({ gemini, xai: false });
       if (url.endsWith("/auth/csrf")) return new Response(null, { status: 204 });
       if (url.endsWith("/runs") && init?.method === "POST") {
         attempts.push(JSON.parse(String(init.body)) as Attempt);
@@ -108,14 +123,39 @@ it("queues a second Short against the latest brief after reopening a confirmed s
   f.setNewerBrief();
   await click("New Short");
   expect(host.querySelector(`a[href="/runs/${runId}"]`)).toBeNull();
+  expect(host.textContent).toContain("30-second target · $3.50 maximum for this Short");
   await click("Queue Short");
   expect(host.querySelector(`a[href="/runs/${runB}"]`)).not.toBeNull();
   expect(f.attempts.map(({ channelBriefId }) => channelBriefId)).toEqual([brief.id, newerBrief.id]);
   expect(f.attempts[0]?.idempotencyKey).not.toBe(f.attempts[1]?.idempotencyKey);
+  expect(f.attempts[1]?.approvedMaxMinor).toBe(350);
   expect(f.briefReads()).toBe(2);
   expect(onQueued).toHaveBeenCalledTimes(2);
 });
 
+it("requires a fresh opt-in for headroom and keeps it for an ambiguous replay", async () => {
+  const f = transport((index) => {
+    if (index === 1) throw new TypeError("Request timed out");
+    return Response.json({ id: runId }, { status: 202 });
+  });
+  await mount();
+  f.setNewerBrief();
+  await click("New Short");
+  const box = host.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+  expect(box.checked).toBe(false);
+  await act(async () => box.click());
+  expect(host.textContent).toContain("$4.00 maximum for this Short");
+  await click("Queue Short");
+  expect(f.attempts[0]?.approvedMaxMinor).toBe(400);
+  await click("Close");
+  await click("New Short");
+  expect(host.querySelector("input[type=checkbox]")).toBeNull();
+  await click("Retry earlier submission");
+  expect(f.attempts[1]).toEqual(f.attempts[0]);
+  await click("Close");
+  await click("New Short");
+  expect(host.querySelector<HTMLInputElement>("input[type=checkbox]")?.checked).toBe(false);
+});
 it("retries an ambiguous request with its original key and brief after reopening", async () => {
   const f = transport((index) => {
     if (index === 1) throw new TypeError("Request timed out after submission");
@@ -167,8 +207,20 @@ it("loads a corrected brief after a definitive unsupported-language rejection", 
   await click("Queue Short");
   expect(host.textContent).toContain("narration language isn’t supported");
   f.setNewerBrief();
+  await click("Reload Brief");
   await click("Queue Short");
   expect(host.querySelector(`a[href="/runs/${runId}"]`)).not.toBeNull();
   expect(f.attempts.map(({ channelBriefId }) => channelBriefId)).toEqual([brief.id, newerBrief.id]);
   expect(f.attempts[0]?.idempotencyKey).not.toBe(f.attempts[1]?.idempotencyKey);
+});
+
+it("blocks a new Short until a workspace Gemini key is available", async () => {
+  const f = transport(() => Response.json({ id: runId }, { status: 202 }), false);
+  await mount();
+  await click("New Short");
+  expect(host.textContent).toContain("Add a Gemini API key to generate a Short");
+  expect(host.querySelector('a[href="/settings"]')).not.toBeNull();
+  expect(button("Queue Short")?.disabled).toBe(true);
+  await click("Queue Short");
+  expect(f.attempts).toHaveLength(0);
 });

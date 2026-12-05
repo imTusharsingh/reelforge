@@ -4,7 +4,7 @@ import type { VideoGenPort } from "../orchestration/video-run.handlers.js";
 import { pendingCorrection } from "./run-pending-receipt.js";
 import { readReceiptBudget } from "./run-shot-receipt.js";
 import { ConflictException } from "@nestjs/common";
-import { reservationCents } from "@reelforge/ai-providers";
+import { reservationCents, type ProviderModels } from "@reelforge/ai-providers";
 import { clipMoney, plannedRunOverheadCents } from "../scene-media/media-prices.js";
 import {
   BudgetPolicySchema,
@@ -16,10 +16,19 @@ import {
 import { z } from "zod";
 import type { Run, Scoped, Step } from "../runs/runs.types.js";
 
-const snapshotPolicy = z.object({ brief: z.object({ budgetPolicy: BudgetPolicySchema }) });
-export function pinnedBudget(run: Run): ChannelBrief["budgetPolicy"] {
-  const { budgetPolicy } = snapshotPolicy.parse(run.inputSnapshot).brief;
-  const hardCapMinor = Math.min(800, budgetPolicy.hardCapMinor);
+const snapshotPolicy = z.object({
+  brief: z.object({ budgetPolicy: BudgetPolicySchema }),
+  approvedMaxMinor: z.int().positive().max(800).optional(),
+});
+export function approvedRunMaximum(run: Pick<Run, "inputSnapshot">): number | undefined {
+  return snapshotPolicy.parse(run.inputSnapshot).approvedMaxMinor;
+}
+export function pinnedBudget(run: Pick<Run, "inputSnapshot">): ChannelBrief["budgetPolicy"] {
+  const {
+    brief: { budgetPolicy },
+    approvedMaxMinor,
+  } = snapshotPolicy.parse(run.inputSnapshot);
+  const hardCapMinor = Math.min(800, budgetPolicy.hardCapMinor, approvedMaxMinor ?? Infinity);
   return {
     ...budgetPolicy,
     hardCapMinor,
@@ -48,7 +57,12 @@ export async function assertPaidRunLimits(
   return cumulative;
 }
 
-export function claimedRunCost(steps: Step[]): number {
+export function claimedRunCost(
+  steps: readonly Pick<
+    Step,
+    "state" | "costMinor" | "key" | "output" | "error" | "providerId" | "providerJobId"
+  >[],
+): number {
   return steps.reduce((total, claim) => {
     if (claim.state === "CANCELLED") return total;
     const retained = claim.state === "SUCCEEDED" ? readReceiptBudget(claim.output)?.bufferMinor : 0;
@@ -73,6 +87,7 @@ export function shotReceiptBufferMinor(estimateMinor: number): number {
 function clipCoverage(
   shots: readonly PlanShot[],
   fallback: boolean,
+  models?: ProviderModels,
 ): {
   clipsMinor: number;
   receiptBufferMinor: number;
@@ -80,7 +95,7 @@ function clipCoverage(
   let clipsMinor = 0;
   let receiptBufferMinor = 0;
   for (const shot of shots) {
-    const quote = reservationCents(clipMoney(shot, fallback));
+    const quote = reservationCents(clipMoney(shot, fallback, models));
     clipsMinor += quote;
     receiptBufferMinor += shotReceiptBufferMinor(quote);
   }
@@ -92,9 +107,12 @@ export function runEstimate(
   fallback = false,
   hardCapMinor = 800,
   planningSpentMinor?: number,
+  models?: ProviderModels,
+  narration?: "settled" | number,
 ): Estimate & { expectedSpendMinor: number; receiptBufferMinor: number } {
-  const { clipsMinor, receiptBufferMinor } = clipCoverage(shots, fallback);
-  const expectedSpendMinor = clipsMinor + plannedRunOverheadCents(shots, planningSpentMinor);
+  const { clipsMinor, receiptBufferMinor } = clipCoverage(shots, fallback, models);
+  const expectedSpendMinor =
+    clipsMinor + plannedRunOverheadCents(shots, planningSpentMinor, narration);
   const baseEstimateMinor = expectedSpendMinor + receiptBufferMinor;
   if (baseEstimateMinor > hardCapMinor)
     throw new ConflictException({
@@ -115,8 +133,9 @@ export function fallbackEstimate(
   remaining: readonly PlanShot[],
   overheadRemaining = 0,
   hardCapMinor = 800,
+  models?: ProviderModels,
 ): Estimate {
-  const { clipsMinor, receiptBufferMinor } = clipCoverage(remaining, true);
+  const { clipsMinor, receiptBufferMinor } = clipCoverage(remaining, true, models);
   const baseEstimateMinor =
     envelope.spentMinor +
     envelope.reservedMinor +

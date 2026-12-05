@@ -1,4 +1,5 @@
-import { acceptedAudio, setSubmissionHold } from "../runs/run-audio.js";
+import { reclaimProviderKeys } from "../openai/provider-key-version.js";
+import { acceptedAudio, isAudioStage, setSubmissionHold } from "../runs/run-audio.js";
 import { SessionLockBusy } from "../runs/session-lock.js";
 import { isRenderStage, terminalRenderFailure } from "../runs/run-render-stage.js";
 import { assemblyFailure, LocalAssemblyFailure } from "../composition/local-assembly-failure.js";
@@ -38,7 +39,13 @@ import { MissingVideoPricing } from "../scene-media/media-prices.js";
 import { transitionLocked } from "../runs/runs.store.js";
 import { InvalidVideoFormat, ShotBillingFailure, ShotMediaFailure } from "./video-run.handlers.js";
 import { RunGeneration } from "./video-run.generation.js";
+import { DirectorPending, directorPollDelayMs } from "../scene-media/director-background.js";
+import { DirectorSubmitted } from "../usage-budget/text-attempt-runtime.js";
 import { RunPlanning } from "./video-run.planning.js";
+
+function scriptBudgetHold(run: Run): boolean {
+  return run.state === "SCRIPTING" && run.pauseReason === "BUDGET_CAP";
+}
 
 @Injectable()
 export class VideoRunEngine {
@@ -66,7 +73,7 @@ export class VideoRunEngine {
         withSpan(
           `run.step.${job.stepId ? "GENERATING" : run.state}`,
           async () => {
-            if (run.state === "FAILED") {
+            if (run.state === "FAILED" || scriptBudgetHold(run)) {
               if (!job.stepId) return null;
               const [accepted] = await collectibleFailedSteps(
                 this.runs.store.scoped(context),
@@ -93,7 +100,8 @@ export class VideoRunEngine {
               ["EMERGENCY_STOP", "OPERATOR_ABANDONED", "CANCEL_REQUESTED"].includes(
                 run.pauseReason ?? "",
               ) ||
-              run.pauseReason?.startsWith("RECONCILE_REQUIRED")
+              run.pauseReason?.startsWith("RECONCILE_REQUIRED") ||
+              (run.state === "SHOT_PLANNING" && run.pauseReason === "BUDGET_CAP")
             )
               return null;
             await this.boundary.check(context, run);
@@ -113,7 +121,12 @@ export class VideoRunEngine {
     error: unknown,
   ): Promise<number | null> {
     if (error instanceof SessionLockBusy) return 12000;
-    if (error instanceof AssemblyInterrupted) return error.delay;
+    if (error instanceof DirectorPending) return error.delay;
+    if (error instanceof DirectorSubmitted) return directorPollDelayMs;
+    if (error instanceof AssemblyInterrupted) {
+      if (error.event) await this.runs.events?.publish(error.event);
+      return error.delay;
+    }
     const rejected = isRenderStage(run.state) && savedCaptionRejection(error);
     if (rejected) return pauseRejectedAssembly(this.runs, context, run, rejected);
     const local = isRenderStage(run.state) ? assemblyFailure(error) : undefined;
@@ -217,20 +230,17 @@ export class VideoRunEngine {
       const current = await this.runs.store.get(context, run.id);
       if (isRenderStage(run.state) && (current.state !== run.state || current.pauseReason))
         return null;
-      if (run.state === "SHOT_PLANNING") await this.planning.prepare(context, current);
+      const ready =
+        run.state === "SHOT_PLANNING"
+          ? await this.planning.prepareClips(context, current)
+          : current;
       const next = {
         SCRIPTING: "SHOT_PLANNING",
         SHOT_PLANNING: "GENERATING",
         ASSEMBLING: "CRITIC",
         CRITIC: "AWAITING_APPROVAL",
       } as const;
-      if (
-        !(await this.runs.move(
-          context,
-          run.state === "SHOT_PLANNING" ? await this.runs.store.get(context, run.id) : current,
-          next[run.state as keyof typeof next],
-        ))
-      )
+      if (!(await this.runs.move(context, ready, next[run.state as keyof typeof next])))
         return 12000;
     } else if (run.state === "GENERATING") return this.generate(context, run);
     else return null;
@@ -310,16 +320,18 @@ export class VideoRunEngine {
         step.run.revision,
       );
   }
-  public async recover(): Promise<void> {
+  public async recover(options: { settlementsOnly?: boolean } = {}): Promise<void> {
     // Enumerate tenant roots only. Every run/step/event/envelope access uses the ADR-003 guard.
     const workspaces = await this.runs.store.listRecoveryWorkspaces();
     for (const workspace of workspaces) {
+      await reclaimProviderKeys(this.runs.store.db, workspace.id);
       const context: Context = {
         workspaceId: workspace.id,
         userId: RECOVERY_PRINCIPAL,
         role: "OWNER",
       };
-      await this.planning.recoverText(context);
+      await this.planning.recoverText(context, workspace.archivedAt !== null);
+      if (workspace.archivedAt) continue;
       await this.artifacts.sweep(context);
       const db = this.runs.store.scoped(context);
       await this.enqueuePendingCorrections(context, db);
@@ -348,13 +360,13 @@ export class VideoRunEngine {
           run.pauseReason
         ) {
           await this.enqueueAdmitted(context, db, run);
-        } else await this.runs.enqueue(context, run);
+        } else if (!options.settlementsOnly) await this.runs.enqueue(context, run);
       }
     }
   }
   private async enqueueAdmitted(context: Context, db: Scoped, run: Run): Promise<void> {
     if (
-      (run.state === "CANCELED" || isRenderStage(run.state)) &&
+      (run.state === "CANCELED" || isAudioStage(run.state)) &&
       (await acceptedAudio(db, this.runs.store.db, run)).length
     )
       await this.runs.queue?.enqueue(
@@ -362,7 +374,7 @@ export class VideoRunEngine {
         run.revision,
       );
     const admitted =
-      run.state === "FAILED"
+      run.state === "FAILED" || scriptBudgetHold(run)
         ? await collectibleFailedSteps(db, this.runs.store.db, run)
         : await db.videoRunStep.findMany({
             where: {

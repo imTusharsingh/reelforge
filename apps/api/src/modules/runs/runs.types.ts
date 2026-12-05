@@ -19,6 +19,7 @@ export const RunCreateSchema = z
     workspaceId: z.uuid(),
     channelBriefId: z.uuid(),
     idempotencyKey: z.string().trim().min(1).max(160),
+    approvedMaxMinor: z.int().positive().max(800).optional(),
   })
   .strict();
 export const RunJobSchema = z

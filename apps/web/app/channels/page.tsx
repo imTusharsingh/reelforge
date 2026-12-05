@@ -1,13 +1,15 @@
 "use client";
 import type { JSX } from "react";
-import { AuthWorkspace } from "../../components/auth-workspace";
+import { PageHeading } from "../../components/ui/page-heading";
 import { StudioLink } from "../../components/studio-link";
 import { ChannelPicker } from "../../features/brief/channel-picker";
 import { PublishingScope } from "../../features/publishing/session";
 export default function Channels(): JSX.Element {
   return (
-    <AuthWorkspace>
-      <h1>Channels</h1>
+    <>
+      <PageHeading label="05 / Workspace" title="Channels">
+        Choose a channel to view its Brief and settings.
+      </PageHeading>
       <PublishingScope>
         <ChannelPicker>
           {(channel) => (
@@ -15,6 +17,6 @@ export default function Channels(): JSX.Element {
           )}
         </ChannelPicker>
       </PublishingScope>
-    </AuthWorkspace>
+    </>
   );
 }

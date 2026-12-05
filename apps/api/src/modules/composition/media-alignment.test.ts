@@ -27,6 +27,7 @@ describe("local word forced alignment", () => {
         expect(args[0]).toBe("-m");
         expect(args[1]).toBe("aeneas.tools.execute_task");
         expect(args[4]).toContain("task_adjust_boundary_no_zero=False");
+        expect(args[4]).not.toContain("task_adjust_boundary_nonspeech_");
         expect(args[6]).toContain("mfcc_mask_nonspeech=True");
         expect(args[6]).toContain("ffmpeg_sample_rate=22050");
         expect(await readFile(args[3]!, "utf8")).toBe("Hello\nworld");
@@ -50,6 +51,41 @@ describe("local word forced alignment", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it("asks Aeneas to exclude long narration pauses from phrase timings only", async () => {
+    const root = await mkdtemp(join(tmpdir(), "v5-align-test-"));
+    try {
+      mocked.command.mockImplementation(async (_file: string, args: string[]): Promise<void> => {
+        expect(args[4]).toContain("task_adjust_boundary_no_zero=True");
+        expect(args[4]).toContain("task_adjust_boundary_nonspeech_min=1.500");
+        expect(args[4]).toContain("task_adjust_boundary_nonspeech_string=REMOVE");
+        expect(await readFile(args[3]!, "utf8")).toBe("Hello world.\nHere we go.");
+        await writeFile(
+          args[5]!,
+          JSON.stringify({
+            fragments: [
+              { begin: "0.1", end: "1.2", lines: ["Hello world."] },
+              { begin: "3.4", end: "4.6", lines: ["Here we go."] },
+            ],
+          }),
+        );
+      });
+      expect(
+        await new LocalWordAligner().alignPhrases(
+          "voice.wav",
+          "Hello world. Here we go.",
+          "eng",
+          root,
+          5,
+        ),
+      ).toEqual([
+        { text: "Hello world.", start: 0.1, end: 1.2 },
+        { text: "Here we go.", start: 3.4, end: 4.6 },
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("repairs clustered dropped words without changing the remaining measured pause", async () => {
     const root = await mkdtemp(join(tmpdir(), "v5-align-test-"));
     try {

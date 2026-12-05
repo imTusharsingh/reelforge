@@ -1,8 +1,14 @@
+import { parkedRenderTask } from "../../render-task/render-task-journal.js";
 import { supersededText } from "../usage-budget/text-reask.js";
 import { canOwnerConfirmText } from "../usage-budget/text-attempt-owner.js";
 import { completedStages } from "./completed-stages.js";
-import { claimedRunCost, pinnedBudget } from "../usage-budget/run-envelope.js";
-import { canAdvancePastRender } from "./run-render-stage.js";
+import { approvedRunMaximum, claimedRunCost, pinnedBudget } from "../usage-budget/run-envelope.js";
+import {
+  ASSEMBLY_BUDGET_OVERRUN,
+  canAdvancePastRender,
+  RENDER_RECONCILIATION_REQUIRED,
+  RENDER_SHUTDOWN_CONFIRMED,
+} from "./run-render-stage.js";
 import { MAX_SHOT_RESHOOTS, shotReshoots } from "./shot-reshoots.js";
 import { currentContext, formatTraceparent, parseTraceparent } from "@reelforge/observability";
 import { countApprovedShorts } from "../channel/brief-approvals.js";
@@ -13,14 +19,30 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Optional,
+  Inject,
   NotFoundException,
 } from "@nestjs/common";
 import { autonomyPolicy, StoredChannelBriefSchema, type VideoRunState } from "@reelforge/contracts";
 import { audioOwnerHold, setSubmissionHold } from "./run-audio.js";
 import { activeSubmissionHold, clearResolvedSubmissionHold } from "./run-outcomes.js";
 import { RunsStore, transitionLocked } from "./runs.store.js";
-import { json, type Context, type Run, type RunJob, type Step, type Json } from "./runs.types.js";
-import type { RunQueueHealth, RunsQueue } from "./runs.queue.js";
+import {
+  json,
+  type Context,
+  type Run,
+  type RunJob,
+  type Step,
+  type Json,
+  type Transaction,
+} from "./runs.types.js";
+import type { RunQueueHealth, RunQueuePort } from "./runs.queue.js";
+import type { ProviderKeyPins } from "../openai/provider-key-version.js";
+import { defaultProviderModels, type ProviderModels } from "@reelforge/ai-providers";
+import { WorkspaceModels } from "../openai/workspace-models.js";
+import { ProviderKeys } from "../openai/provider-keys.js";
+import { bestEffortRelayNudge } from "./wake/wake-nudge.js";
+import { recordActiveRunWake } from "./wake/wake-queue.js";
 import type { RunsEvents } from "./runs.events.js";
 
 @Injectable()
@@ -29,20 +51,31 @@ export class RunsService {
     return this.queue?.health() ?? "NOT_CONFIGURED";
   }
 
-  public queue: RunsQueue | null = null;
+  public probeHeldDirector?: (context: Context, runId: string, stepId: string) => Promise<void>;
+  public queue: RunQueuePort | null = null;
   public events: RunsEvents | null = null;
   public constructor(
     public readonly store: RunsStore,
     public readonly artifacts: RunsArtifacts,
+    @Inject(ProviderKeys) private readonly keys: Pick<
+      ProviderKeys,
+      "requireGenerationKey" | "pinGenerationKeys"
+    >,
+    @Optional() private readonly workspaceModels?: WorkspaceModels,
   ) {}
   public editor(context: Context): void {
     if (context.role === "VIEWER") throw new ForbiddenException("Editor permission required");
   }
-  public async create(context: Context, briefId: string, idempotencyKey: string): Promise<Run> {
+  public async create(
+    context: Context,
+    briefId: string,
+    idempotencyKey: string,
+    approvedMaxMinor?: number,
+  ): Promise<Run> {
     this.editor(context);
     const db = this.store.scoped(context);
     const previous = await db.videoRun.findFirst({ where: { idempotencyKey } });
-    if (previous) return this.replay(previous, briefId);
+    if (previous) return this.replay(previous, briefId, approvedMaxMinor);
     const briefRow = await db.channelBrief.findFirst({ where: { id: briefId } });
     if (!briefRow) throw new NotFoundException("Brief not found");
     const brief = StoredChannelBriefSchema.parse(briefRow.document);
@@ -53,13 +86,13 @@ export class RunsService {
       brief.channelId !== briefRow.channelId
     )
       throw new ConflictException("Brief ownership/version mismatch");
-    assertVideoRunPace(brief.narratorVoice?.pace);
-    assertVideoRunLanguage(() => brief.languages.narration);
+    assertApprovedMaximum(approvedMaxMinor, brief.budgetPolicy.hardCapMinor);
+    await this.assertAdmission(context, brief);
     const approvedShorts = await countApprovedShorts(db, brief.channelId);
-    const requestContext = currentContext();
-    const traceparent = requestContext && formatTraceparent(requestContext);
+    const requestContext = currentContext(),
+      traceparent = requestContext && formatTraceparent(requestContext);
     try {
-      return await this.store.db.$transaction(async (tx) => {
+      const created = await this.store.db.$transaction(async (tx) => {
         const scoped = this.store.scoped(context, tx);
         const run = await scoped.videoRun.create({
           data: {
@@ -75,31 +108,60 @@ export class RunsService {
             revision: 1,
             inputSnapshot: json({
               brief,
+              ...(approvedMaxMinor !== undefined && { approvedMaxMinor }),
               actorId: context.userId,
+              ...(await this.providerSnapshot(context, tx)),
               ...(traceparent ? { traceparent } : {}),
             }),
           },
         });
-        await scoped.runEvent.create({
-          data: {
-            workspaceId: context.workspaceId,
-            runId: run.id,
-            sequence: 1,
-            type: "created",
-            correlationId: run.correlationId,
-            payload: { state: "PLANNING" },
-          },
-        });
+        await this.recordCreation(scoped, tx, run);
         return run;
       });
+      if (this.store.useWakeOutbox) await bestEffortRelayNudge();
+      return created;
     } catch (error) {
       const winner = await db.videoRun.findFirst({ where: { idempotencyKey } });
-      if (winner) return this.replay(winner, briefId);
+      if (winner) return this.replay(winner, briefId, approvedMaxMinor);
       throw error;
     }
   }
-  private replay(run: Run, briefId: string): Run {
-    if (run.channelBriefId !== briefId)
+  private async recordCreation(
+    scoped: ReturnType<RunsStore["scoped"]>,
+    tx: Transaction,
+    run: Run,
+  ): Promise<void> {
+    await scoped.runEvent.create({
+      data: {
+        workspaceId: run.workspaceId,
+        runId: run.id,
+        sequence: 1,
+        type: "created",
+        correlationId: run.correlationId,
+        payload: { state: "PLANNING" },
+      },
+    });
+    if (this.store.useWakeOutbox) await recordActiveRunWake(tx, run, run.revision);
+  }
+  private async providerSnapshot(
+    context: Context,
+    tx: Transaction,
+  ): Promise<{ providerKeyPins?: ProviderKeyPins; providerModels: ProviderModels }> {
+    const pins = await this.keys.pinGenerationKeys(context, tx);
+    const providerModels =
+      (await this.workspaceModels?.resolve(context, tx)) ?? defaultProviderModels;
+    return { providerModels, ...(pins && { providerKeyPins: pins }) };
+  }
+  private async assertAdmission(
+    context: Context,
+    brief: ReturnType<typeof StoredChannelBriefSchema.parse>,
+  ): Promise<void> {
+    assertVideoRunPace(brief.narratorVoice?.pace);
+    assertVideoRunLanguage(() => brief.languages.narration);
+    await this.keys.requireGenerationKey(context);
+  }
+  private replay(run: Run, briefId: string, approvedMaxMinor?: number): Run {
+    if (run.channelBriefId !== briefId || approvedRunMaximum(run) !== approvedMaxMinor)
       throw new ConflictException("Idempotency key reused with different input");
     return run;
   }
@@ -148,6 +210,9 @@ export class RunsService {
     if (
       run.state === "CANCELED" ||
       run.pauseReason === "EMERGENCY_STOP" ||
+      run.pauseReason === ASSEMBLY_BUDGET_OVERRUN ||
+      run.pauseReason === RENDER_RECONCILIATION_REQUIRED ||
+      run.pauseReason === RENDER_SHUTDOWN_CONFIRMED ||
       run.pauseReason?.startsWith("RECONCILE_REQUIRED") ||
       run.pauseReason === "OPERATOR_ABANDONED" ||
       run.pauseReason === "CANCEL_REQUESTED" ||
@@ -225,7 +290,7 @@ export class RunsService {
     await this.artifacts.refreshManifests(context, id);
     const run = await this.store.get(context, id),
       db = this.store.scoped(context);
-    const [steps, envelope, requests, completed] = await Promise.all([
+    const [steps, envelope, requests, completed, slot, heldRender] = await Promise.all([
       db.videoRunStep.findMany({
         where: { runId: id },
         orderBy: [{ key: "asc" }, { attempt: "asc" }],
@@ -233,10 +298,23 @@ export class RunsService {
       db.budgetEnvelope.findFirst({ where: { runId: id } }),
       shotReshoots(db, id),
       completedStages(db, id, run.revision),
+      run.state === "SCHEDULED"
+        ? this.store.db.v9PublishSlot.findFirst({
+            where: { workspaceId: context.workspaceId, runId: id },
+            select: { id: true },
+          })
+        : null,
+      context.role === "OWNER" &&
+      ["LOCAL_RENDER_FAILED", "RENDER_SHUTDOWN_CONFIRMED"].includes(run.pauseReason ?? "")
+        ? parkedRenderTask(this.store, context, run)
+        : null,
     ]);
     const cap = pinnedBudget(run).hardCapMinor;
     return {
-      run,
+      run: { ...run, publishingSlotReserved: slot !== null },
+      canCheckStoppedRender:
+        !!heldRender &&
+        (heldRender.verifyBeforeReplacement || run.pauseReason === "LOCAL_RENDER_FAILED"),
       steps: await this.stepViews(context, run, steps),
       envelope,
       pinnedHardCapMinor: cap,
@@ -252,12 +330,7 @@ export class RunsService {
       ),
       artifactUrls: steps.map((step) => ({
         stepId: step.id,
-        artifacts: this.artifacts.views(
-          context,
-          id,
-          step.id,
-          this.artifacts.descriptors(step.output),
-        ),
+        artifacts: this.artifacts.views(context, id, step.id, this.artifacts.forStep(step)),
       })),
     };
   }
@@ -298,4 +371,12 @@ export class RunsService {
       ...(stepId ? { stepId } : {}),
     };
   }
+}
+
+function assertApprovedMaximum(approved: number | undefined, briefMax: number): void {
+  if (
+    approved !== undefined &&
+    (!Number.isSafeInteger(approved) || approved <= 0 || approved > Math.min(800, briefMax))
+  )
+    throw new ConflictException("Approved maximum exceeds the saved Brief limit or is invalid");
 }

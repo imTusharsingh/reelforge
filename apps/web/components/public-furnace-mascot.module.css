@@ -1,0 +1,400 @@
+.stage {
+  position: fixed;
+  /* Above every homepage section; interactive controls still receive clicks through it. */
+  z-index: 2147483647;
+  inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) auto
+    env(safe-area-inset-left, 0px);
+  /* The small viewport stays steady as mobile browser chrome shows or hides. */
+  block-size: calc(100svh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  pointer-events: none;
+}
+
+.mascot {
+  position: absolute;
+  right: clamp(12px, 2.4vw, 36px);
+  bottom: clamp(12px, 1.9svh, 20px);
+  display: grid;
+  inline-size: clamp(76px, 8.1vw, 113px);
+  aspect-ratio: 1;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  translate: var(--furnace-x, 0px) var(--furnace-y, 0px);
+}
+
+.mascot[data-mascot-motion="dragging"],
+.mascot:active {
+  cursor: grabbing;
+}
+
+.mascot[data-mascot-covered] {
+  pointer-events: none;
+}
+.mascot[data-mascot-covered] .doodle {
+  opacity: 0.82;
+}
+
+.mascot[data-mascot-motion="thrown"],
+.stage[data-powered="false"] .mascot {
+  pointer-events: none;
+}
+
+.mascot:focus-visible {
+  outline: 2px solid var(--rf-accent);
+  outline-offset: 2px;
+}
+
+.doodle {
+  display: block;
+  inline-size: 100%;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 5px 14px #ff70384a);
+  -webkit-user-drag: none;
+  transform-origin: center 86%;
+  rotate: calc(var(--furnace-lean, 0deg) + var(--furnace-tumble, 0deg));
+}
+
+.flame,
+.body,
+.leftFoot,
+.rightFoot {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+
+.flame {
+  scale: 0.78 0.86;
+  filter: drop-shadow(0 0 5px #ff703888);
+}
+
+.shadow {
+  --furnace-shell-opacity: 0.65;
+  opacity: var(--furnace-shell-opacity);
+}
+
+.expression,
+.sparks,
+.thought,
+.hearth {
+  opacity: 0;
+}
+
+.hearth {
+  filter: blur(4px);
+}
+
+.mascot[data-mascot-mood="sitting"] .doodle {
+  scale: 1.07 0.86;
+}
+
+.mascot[data-mascot-mood="sitting"][data-mascot-hearth] .hearth {
+  opacity: 0.68;
+}
+
+.mascot[data-mascot-mood="sitting"] .flame {
+  scale: 0.68 0.64;
+}
+
+.mascot[data-mascot-mood="thinking"] .thought {
+  opacity: 1;
+}
+
+.mascot[data-mascot-mood="thinking"] .doodle {
+  --furnace-lean: -6deg;
+}
+
+.mascot[data-mascot-mood="angry"] .flame {
+  scale: 1.35 1.45;
+  filter: drop-shadow(0 0 7px #ff7938);
+}
+
+.mascot[data-mascot-burst] .flame {
+  scale: 1.55 1.78;
+  filter: drop-shadow(0 0 9px #ff8245cc);
+}
+
+.mascot[data-mascot-mood="angry"] .sparks,
+.mascot:is([data-mascot-mood="idle"], [data-mascot-mood="sitting"], [data-mascot-mood="thinking"])
+  [data-furnace-expression="neutral"],
+.mascot[data-mascot-mood="angry"] [data-furnace-expression="angry"],
+.mascot[data-mascot-mood="delighted"] [data-furnace-expression="delighted"],
+.mascot[data-mascot-mood="curious"] [data-furnace-expression="curious"],
+.mascot[data-mascot-mood="sleepy"] [data-furnace-expression="sleepy"] {
+  opacity: 1;
+}
+
+.mascot[data-mascot-mood="delighted"] .doodle {
+  scale: 1.025 1.035;
+}
+
+.mascot[data-mascot-mood="curious"] .doodle {
+  --furnace-lean: 5deg;
+}
+
+.mascot[data-mascot-mood="sleepy"] .doodle {
+  scale: 1.035 0.93;
+}
+
+.mascot[data-mascot-mood="sleepy"] .flame {
+  scale: 0.65 0.71;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage[data-powered="false"] {
+    transition: visibility 0s linear 1000ms;
+  }
+
+  .stage[data-powered="false"] :is(.body, .leftFoot, .rightFoot, .shadow) {
+    animation: furnace-hide-shell 920ms ease-in-out both;
+  }
+
+  .stage[data-powered="false"] .mascot .flame {
+    transition:
+      scale 420ms cubic-bezier(0.35, 0.02, 0.7, 0.4),
+      opacity 400ms ease-in;
+  }
+
+  .stage[data-powered="true"] :is(.body, .leftFoot, .rightFoot, .shadow) {
+    animation: furnace-reveal 430ms ease-out both;
+  }
+
+  .stage[data-powered="true"] .powerGlow {
+    animation: furnace-bloom 860ms ease-out 500ms backwards;
+  }
+
+  .stage[data-powered="false"] .powerGlow {
+    animation: furnace-ember-cool 800ms ease-out;
+  }
+
+  .flame,
+  .shadow,
+  .doodle {
+    transition:
+      scale 220ms ease-out,
+      rotate 220ms ease-out,
+      opacity 190ms ease-out,
+      filter 200ms ease-out;
+  }
+
+  /* Keep the shell mounted and blend expressions instead of swapping frames. */
+  .expression {
+    transition: opacity 230ms linear;
+  }
+
+  .thought,
+  .hearth {
+    transition: opacity 230ms ease-in-out;
+  }
+
+  .stage[data-powered="true"] .flame {
+    animation: furnace-ignite 560ms ease-out 430ms backwards;
+  }
+
+  .body {
+    --stride: max(var(--furnace-left-step, 0), var(--furnace-right-step, 0));
+    translate: 0 calc(var(--stride) * -2px);
+    rotate: calc(var(--stride) * 3deg);
+  }
+
+  .leftFoot {
+    --step: var(--furnace-left-step, 0);
+  }
+
+  .rightFoot {
+    --step: var(--furnace-right-step, 0);
+  }
+
+  :is(.leftFoot, .rightFoot) {
+    translate: calc(var(--step) * 2px) calc(var(--step) * -3px);
+    rotate: calc(var(--step) * 7deg);
+  }
+
+  .mascot:not([data-mascot-motion="walking"]) :is(.body, .leftFoot, .rightFoot) {
+    transition:
+      translate 150ms ease-out,
+      rotate 150ms ease-out;
+  }
+
+  .mascot[data-mascot-motion="dragging"] .shadow,
+  .mascot[data-mascot-motion="thrown"] .shadow {
+    opacity: 0.18;
+  }
+
+  .mascot[data-mascot-motion="thrown"] .doodle {
+    transition:
+      scale 220ms ease-out,
+      opacity 190ms ease-out,
+      filter 200ms ease-out;
+  }
+
+  .mascot[data-mascot-mood="angry"] .sparks {
+    animation: furnace-sparks 550ms ease-out both;
+  }
+}
+
+@keyframes furnace-sparks {
+  0% {
+    opacity: 0;
+    translate: 0 7px;
+  }
+  24% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    translate: 0 -13px;
+  }
+}
+
+.mascot[data-mascot-motion="dragging"] .doodle,
+.mascot:active .doodle {
+  scale: 1.055 0.94;
+}
+
+.stage[data-powered="false"] {
+  visibility: hidden;
+}
+
+.powerGlow,
+.stage[data-powered="false"]
+  :is(.body, .leftFoot, .rightFoot, .shadow, .thought, .sparks, .hearth) {
+  opacity: 0;
+}
+
+.stage[data-powered="false"] .mascot .flame {
+  scale: 0.1 0.05;
+  opacity: 0;
+}
+
+.mascot:is(:hover, :focus-visible) .doodle {
+  filter: drop-shadow(0 5px 18px #ff703890);
+}
+
+@keyframes furnace-ignite {
+  0% {
+    opacity: 0;
+    scale: 0.1;
+  }
+  22% {
+    opacity: 0.9;
+    scale: 0.4 0.46;
+  }
+  53% {
+    opacity: 1;
+    scale: 1.12 1.25;
+  }
+}
+
+@keyframes furnace-hide-shell {
+  0%,
+  54% {
+    opacity: var(--furnace-shell-opacity, 1);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes furnace-reveal {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes furnace-bloom {
+  0% {
+    opacity: 0;
+  }
+  27% {
+    opacity: 0.92;
+  }
+  62% {
+    opacity: 0.38;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes furnace-ember-cool {
+  0% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.fireball {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  filter: drop-shadow(0 0 4px #ff994b);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage[data-powered="true"] .mascot[data-mascot-volley] .fireball {
+    --fireball-distance: 37px;
+    animation: furnace-fireball 640ms ease-out both;
+  }
+
+  .stage[data-powered="true"] .mascot[data-mascot-volley="left"] .fireball {
+    --fireball-distance: -37px;
+  }
+
+  .mascot[data-mascot-volley="left"] .fireballShape {
+    transform-box: fill-box;
+    transform-origin: center;
+    scale: -1 1;
+  }
+}
+
+@keyframes furnace-fireball {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.25);
+  }
+  23% {
+    opacity: 1;
+    transform: translate(calc(var(--fireball-distance) * 0.24), -10px) scale(0.72);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--fireball-distance), -23px) scale(0.12);
+  }
+}
+
+.heldEmber {
+  opacity: 0;
+}
+
+.heldEmber[data-held-ember] {
+  opacity: 1;
+  filter: drop-shadow(0 0 6px #ff9e57);
+}
+
+.burst,
+.projectile {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage[data-powered="true"] .mascot[data-mascot-burst] .burst,
+  .projectile[data-volley-fired]:not([data-shot-spent]) {
+    display: block;
+    pointer-events: none;
+  }
+
+  .projectileFlight {
+    opacity: var(--shot-alpha, 0);
+    transform: translateX(var(--shot-travel, 0px)) scale(1.65);
+    filter: drop-shadow(0 0 7px #ff8137a0);
+  }
+}

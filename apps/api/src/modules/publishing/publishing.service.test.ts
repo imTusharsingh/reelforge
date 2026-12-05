@@ -737,14 +737,36 @@ describe("M27 platform availability", () => {
   it("reports configured YouTube and keeps Instagram unavailable", () => {
     const publishing = service({}, { socialAccounts: { youtubeConfigured: () => true } });
     expect(publishing.platforms()).toEqual([
-      { platform: "YOUTUBE", connectable: true, publishable: true, reasonCode: null },
+      {
+        platform: "YOUTUBE",
+        connectable: true,
+        publishable: true,
+        studioShortsMode: "UNAVAILABLE",
+        legacyUploadMode: "LIVE",
+        reasonCode: null,
+      },
       {
         platform: "INSTAGRAM",
         connectable: false,
         publishable: false,
+        studioShortsMode: "UNAVAILABLE",
+        legacyUploadMode: "UNAVAILABLE",
         reasonCode: "INSTAGRAM_NOT_VERIFIED",
       },
     ]);
+  });
+  it.each([
+    ["true", "DRY_RUN"],
+    [undefined, "UNAVAILABLE"],
+  ])("keeps Studio distinct from safe-default legacy dry run with setting %s", (value, studio) => {
+    vi.stubEnv("PUBLISH_DRY_RUN", value);
+    const publishing = service({}, { socialAccounts: { youtubeConfigured: () => true } });
+    expect(publishing.platforms()[0]).toMatchObject({
+      connectable: true,
+      publishable: true,
+      studioShortsMode: studio,
+      legacyUploadMode: "DRY_RUN",
+    });
   });
   it("requires the publishing session vault for publishability", () => {
     const publishing = new PublishingService(
@@ -760,6 +782,7 @@ describe("M27 platform availability", () => {
     expect(publishing.platforms()[0]).toMatchObject({
       connectable: true,
       publishable: false,
+      legacyUploadMode: "UNAVAILABLE",
       reasonCode: "PUBLISHING_NOT_CONFIGURED",
     });
   });

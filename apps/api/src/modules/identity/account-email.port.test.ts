@@ -3,7 +3,7 @@ import { createAccountEmailPort } from "./account-email.port.js";
 
 const resendEnv = {
   RESEND_API_KEY: "test-resend-key",
-  ACCOUNT_EMAIL_FROM: "ReelForge <accounts@example.test>",
+  ACCOUNT_EMAIL_FROM: "ReelFurnace <accounts@example.test>",
 };
 const relayEnv = {
   ACCOUNT_EMAIL_RELAY_URL: "https://relay.example.test/mail",
@@ -43,7 +43,7 @@ describe("createAccountEmailPort", () => {
       body: JSON.stringify({
         from: resendEnv.ACCOUNT_EMAIL_FROM,
         to: reset.to,
-        subject: "Reset your ReelForge password",
+        subject: "Reset your ReelFurnace password",
         text: "Paste this one-time code into the password reset form:\n\none-time-code",
         html: "<p>Paste this one-time code into the password reset form:</p><p><strong>one-time-code</strong></p>",
       }),
@@ -58,7 +58,7 @@ describe("createAccountEmailPort", () => {
     expect(JSON.parse(String(body))).toEqual({
       from,
       to: reset.to,
-      subject: "Confirm your ReelForge email change",
+      subject: "Confirm your ReelFurnace email change",
       text: "Paste this one-time code into the email change confirmation form:\n\n<b>&</b>",
       html: "<p>Paste this one-time code into the email change confirmation form:</p><p><strong>&lt;b&gt;&amp;&lt;/b&gt;</strong></p>",
     });

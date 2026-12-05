@@ -1,6 +1,7 @@
+import { EarlyNarration } from "./early-narration.js";
 import { vi } from "vitest";
 import type { TextPort } from "@reelforge/ai-providers";
-import type { WordAlignment } from "./media-alignment.js";
+
 import { randomUUID } from "node:crypto";
 import { ModuleRef } from "@nestjs/core";
 import type { PlanningPromptReceipt } from "@reelforge/contracts";
@@ -20,6 +21,7 @@ import { PlanningPromptService } from "../config/planning-prompt.service.js";
 import { PlanningReferenceAssetsService } from "../asset/planning-reference-assets.service.js";
 import { PlanningCharacterService } from "../character/planning-character.service.js";
 import { AssetService } from "../asset/asset.service.js";
+import { STORAGE_PORT } from "../asset/storage/storage.port.js";
 import { MediaAccess } from "../scene-media/media-access.js";
 import { MediaAccounts } from "../scene-media/media-accounts.js";
 import { MediaJobs } from "../scene-media/media-jobs.js";
@@ -30,7 +32,7 @@ import { MediaBindings } from "../scene-media/media-pipeline.module.js";
 import { MediaAssembly } from "./media-assembly.js";
 import { MediaRenderer } from "./media-render.js";
 import { SpawnProcessRunner } from "./composition.engine.js";
-import type { fakeMediaPorts } from "./media-recovery.fixture.js";
+import { fixtureWordAligner, type fakeMediaPorts } from "./media-recovery.fixture.js";
 
 export function fixturePaidText<T extends { text: TextPort }>(native: T): T {
   vi.stubEnv("PAID_TEXT_V3_ENABLED", "1");
@@ -65,6 +67,7 @@ export function bindMedia(
   const paid = new RunPaidCalls(new UsageBudgetService(t.db, () => new Date()), t.store);
   const mapping = new Map<unknown, unknown>([
     [RunsService, t.runs],
+    [STORAGE_PORT, t.storage],
     [RunsControl, t.control],
     [RunPaidCalls, paid],
     [RunsArtifacts, t.artifacts],
@@ -115,24 +118,20 @@ export function bindMedia(
   );
   const frames = new MediaFrames(access, jobs, ports, new SpawnProcessRunner()),
     planning = new MediaPlanning(access, accounts, jobs, ports);
-  const aligner = {
-    alignPhrases: async (
-      _path: string,
-      text: string,
-    ): Promise<{ text: string; start: number; end: number }[]> => [{ text, start: 0, end: 20 }],
-    alignMeasured: async (_path: string, text: string): Promise<WordAlignment> => {
-      const words = text.split(/\s+/).map((word, index) => ({
-        text: word,
-        start: index * 0.3,
-        end: index * 0.3 + 0.25,
-      }));
-      return { words, highlights: words };
-    },
-  };
-  const renderer = new MediaRenderer(t.storage, new SpawnProcessRunner(), aligner);
-  const assembly = new MediaAssembly(access, jobs, ports, planning, renderer);
+  const renderer = new MediaRenderer(t.storage, new SpawnProcessRunner(), fixtureWordAligner);
+  const assembly = new MediaAssembly(access, jobs, ports, planning, renderer, t.storage);
   mapping.set(MediaAssembly, assembly);
-  const binding = new MediaBindings(access, accounts, frames, ports, jobs, planning, assembly);
+  const timing = new EarlyNarration(access, jobs, ports, planning, renderer);
+  const binding = new MediaBindings(
+    access,
+    accounts,
+    frames,
+    ports,
+    jobs,
+    planning,
+    assembly,
+    timing,
+  );
   binding.onModuleInit();
   return { assembly, jobs, renderer, access, accounts, ports, planning };
 }

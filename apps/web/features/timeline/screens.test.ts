@@ -50,7 +50,11 @@ describe("V8 mounted experience with fake HTTP", () => {
     await act(async () => root.render(createElement(RunScreen, { id: runId })));
     expect(host.textContent).toContain("$5.79 used of $8.00 cap");
     expect(host.querySelectorAll(".rf-timeline li")).toHaveLength(10);
-    expect(host.querySelector("details[open] summary")?.textContent).toBe("Step attempts");
+    expect(host.querySelector("details summary")?.textContent).toContain("Step history");
+    expect(host.querySelectorAll("details[open]")).toHaveLength(0);
+    expect(host.textContent).toContain("Ready to review");
+    const review = host.querySelector(`.rf-run-next a[href="/runs/${runId}/review"]`);
+    expect(review?.textContent).toBe("Review & approve");
     expect(host.querySelector(".rf-timeline")?.textContent).toContain("✓ Critic");
     expect(host.textContent).toContain("Storyboard");
     expect(host.textContent).toContain("8/10");
@@ -250,7 +254,7 @@ describe("V8 mounted experience with fake HTTP", () => {
       await act(async () => root.render(createElement(RunScreen, { id: runId })));
       if (!failed) expect(host.textContent).toContain("$0.17 is reserved");
       expect(host.textContent).toContain("$3.83 remaining");
-      expect(host.textContent).toContain("Pinned cap $4.00");
+      expect(host.textContent).toContain("The cap is $4.00");
       if (!failed) expect(host.textContent).toContain("Awaiting reconciliation");
       expect(host.textContent).not.toContain(id);
       const settle = Array.from(host.querySelectorAll("button")).find((b) =>

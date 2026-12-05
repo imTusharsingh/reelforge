@@ -28,10 +28,12 @@ export async function canOwnerConfirmText(
     evidence.positiveSent &&
     evidence.senderRetired &&
     evidence.phase === "SENT" &&
+    (!evidence.directorAccepted ||
+      (evidence.directorEnded !== null && evidence.directorEnded !== "unavailable")) &&
     !evidence.ownerConfirmed &&
     evidence.output === null &&
     evidence.armNonce !== null &&
-    !(await hasPendingTextOutcome(artifacts, context, step, evidence.armNonce))
+    !(await hasPendingTextOutcome(tx, artifacts, context, step, evidence.armNonce))
   );
 }
 
@@ -94,6 +96,7 @@ export async function reaskTextAttempt(
       if (supersededText(step)) throw new ConfirmationReplay();
       if (
         step.state !== "RUNNING" ||
+        step.providerJobId !== null ||
         run.pauseReason !== submissionHold(step.id) ||
         !["PLANNING", "SCRIPTING", "SHOT_PLANNING", "CRITIC"].includes(run.state) ||
         !(await canOwnerConfirmText(tx, step, context, runs.artifacts))

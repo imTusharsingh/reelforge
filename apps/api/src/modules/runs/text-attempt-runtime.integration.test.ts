@@ -22,6 +22,18 @@ const fixture = runsFixture();
 const test = it.skipIf(!process.env.DATABASE_URL);
 afterEach(() => vi.unstubAllEnvs());
 
+test("idle recovery performs no storage reads for settled synchronous text", async () => {
+  const { t, accounts, step } = await runtimeFixture(fixture);
+  const transport = vi.fn(accepted());
+  await accounts.dispatchTextAttempt(t.context, step, invocation(step, transport));
+  const reads = vi.spyOn(t.artifacts, "readTextSpool");
+  await t.planning.recoverText(t.context);
+  await t.planning.recoverText(t.context);
+  expect(reads).not.toHaveBeenCalled();
+  expect(await t.db.textRecoveryWork.count({ where: { attemptId: step.id } })).toBe(0);
+  expect(transport).toHaveBeenCalledOnce();
+});
+
 test.each(["healthy", "spool", "crash"] as const)(
   "lost arm acknowledgment cannot authorize a POST (surrender storage: %s)",
   async (storage) => {

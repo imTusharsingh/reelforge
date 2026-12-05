@@ -32,7 +32,8 @@ describe("V8 HTTP trust boundary", () => {
   it("returns channel autonomy status, run list and workspace-scoped usage", async () => {
     const f = fixture();
     const db = f.service.store.scoped(context);
-    Object.assign(db.videoRun, { findMany: vi.fn(async () => [f.run]) });
+    const findMany = vi.fn(async () => [{ ...f.run, v9Slot: null }]);
+    Object.assign(db.videoRun, { findMany });
     Object.assign(db.videoRunStep, {
       groupBy: vi
         .fn()
@@ -42,7 +43,12 @@ describe("V8 HTTP trust boundary", () => {
     const controller = new AutonomyController(f.service, {
       context: vi.fn(async () => context),
     } as unknown as WorkspaceService);
-    expect(await controller.list(req, context.workspaceId)).toEqual([f.run]);
+    expect(await controller.list(req, context.workspaceId)).toEqual([
+      { ...f.run, publishingSlotReserved: false },
+    ]);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ include: { v9Slot: { select: { id: true } } } }),
+    );
     expect(await controller.status(req, context.workspaceId, f.run.id)).toMatchObject({
       effective: "L2",
       offerL3: false,
@@ -55,4 +61,18 @@ describe("V8 HTTP trust boundary", () => {
     await controller.select(req, context.workspaceId, f.run.id, { requested: "L1" });
     expect(f.run.effectiveAutonomy).toBe("L1");
   });
+});
+
+it("reports that a slot is reserved without exposing its relation", async () => {
+  const f = fixture();
+  const db = f.service.store.scoped(context);
+  Object.assign(db.videoRun, {
+    findMany: vi.fn(async () => [{ ...f.run, v9Slot: { id: f.run.id } }]),
+  });
+  const controller = new AutonomyController(f.service, {
+    context: vi.fn(async () => context),
+  } as unknown as WorkspaceService);
+  expect(await controller.list(req, context.workspaceId)).toEqual([
+    { ...f.run, publishingSlotReserved: true },
+  ]);
 });

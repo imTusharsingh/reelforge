@@ -14,12 +14,14 @@ type ButtonTone = "primary" | "secondary" | "ghost" | "danger";
 type ButtonProps = ComponentPropsWithRef<"button"> & {
   tone?: ButtonTone;
   loading?: boolean;
+  loadingLabel?: string;
   children: ReactNode;
 };
 
 export function Button({
   tone = "primary",
   loading = false,
+  loadingLabel = "Working…",
   disabled,
   children,
   className = "",
@@ -34,7 +36,7 @@ export function Button({
       disabled={disabled || loading}
       aria-busy={loading || undefined}
     >
-      {loading ? "Working…" : children}
+      {loading ? loadingLabel : children}
     </button>
   );
 }
@@ -111,9 +113,12 @@ export function SelectField({ id, label, children, ...props }: SelectFieldProps)
   return (
     <div className="rf-field">
       <label htmlFor={id}>{label}</label>
-      <select {...props} id={id} className="rf-input">
-        {children}
-      </select>
+      <span className="rf-select">
+        <select {...props} id={id} className="rf-input">
+          {children}
+        </select>
+        <Icon name="chevron-down" />
+      </span>
     </div>
   );
 }

@@ -376,12 +376,8 @@ export class NotificationsService {
       take: this.config.deliveryBatchSize,
     });
     for (const delivery of due) {
-      const guard = {
-        workspaceId: delivery.workspaceId,
-        id: delivery.id,
-        status: delivery.status,
-        attempts: delivery.attempts,
-      };
+      const { workspaceId, id, status, attempts: priorAttempts, nextAttemptAt } = delivery;
+      const guard = { workspaceId, id, status, attempts: priorAttempts, nextAttemptAt };
       if (!this.email.isConfigured()) {
         const skipped = await this.db.notificationDelivery.updateMany({
           where: guard,
@@ -396,12 +392,14 @@ export class NotificationsService {
         continue;
       }
       const attempts = delivery.attempts + 1;
+      const claimedAt = Math.max(now.getTime(), this.clock().getTime());
+      const leaseExpiresAt = new Date(claimedAt + this.config.deliveryLeaseMs);
       const claimed = await this.db.notificationDelivery.updateMany({
         where: guard,
         data: {
           status: "SENDING",
           attempts,
-          leaseExpiresAt: new Date(now.getTime() + this.config.deliveryLeaseMs),
+          leaseExpiresAt,
         },
       });
       if (claimed.count === 0) continue;
@@ -409,7 +407,9 @@ export class NotificationsService {
         workspaceId: delivery.workspaceId,
         id: delivery.id,
         status: "SENDING" as const,
+        // A manual retry resets the attempt count, not the lease identity.
         attempts,
+        leaseExpiresAt,
       };
       const entry = isNotificationEventType(delivery.event.eventType)
         ? catalogEntry(delivery.event.eventType)
@@ -424,7 +424,7 @@ export class NotificationsService {
           text:
             delivery.event.link === null
               ? entry.body(payload)
-              : `${entry.body(payload)}\n\nOpen in ReelForge: ${delivery.event.link}`,
+              : `${entry.body(payload)}\n\nOpen in ReelFurnace: ${delivery.event.link}`,
           idempotencyKey: delivery.id,
         });
         const done = await this.db.notificationDelivery.updateMany({
@@ -451,7 +451,7 @@ export class NotificationsService {
             status: next ? "RETRY_WAIT" : "FAILED",
             leaseExpiresAt: null,
             nextAttemptAt: next
-              ? new Date(now.getTime() + deliveryBackoffMs(this.config, attempts))
+              ? new Date(claimedAt + deliveryBackoffMs(this.config, attempts))
               : null,
             lastErrorCode: code,
             lastErrorMessage: errorMessage(error),

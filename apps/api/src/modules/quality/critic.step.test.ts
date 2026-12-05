@@ -34,9 +34,7 @@ function fixture(
   planning: { handlers: Record<string, unknown> };
   reshoot: ReturnType<typeof vi.fn>;
   reedit: ReturnType<typeof vi.fn>;
-  execute: ReturnType<
-    typeof vi.fn<() => { report: typeof report; redo: { shots: string[]; reedit: boolean } }>
-  >;
+  execute: ReturnType<typeof vi.fn<() => { report: typeof report; redo: { shots: string[] } }>>;
   assemble: ReturnType<typeof vi.fn>;
   get: ReturnType<typeof vi.fn>;
 } {
@@ -96,7 +94,7 @@ function fixture(
       [MediaAssembly, { execute: assemble }],
     ]).get(token),
   );
-  const execute = vi.fn(() => ({ report, redo: { shots: ["0"], reedit: false } }));
+  const execute = vi.fn(() => ({ report, redo: { shots: ["0"] } }));
   const handler = new CriticStep(
     { get } as unknown as ModuleRef,
     () => ({ execute }) as unknown as RunCritic,
@@ -136,14 +134,12 @@ describe("V3 critic registration", () => {
     expect(reshoot).not.toHaveBeenCalled();
   });
 
-  it("requests one V3 re-edit and respects an existing request", async () => {
-    const first = fixture();
-    first.execute.mockReturnValue({ report, redo: { shots: [], reedit: true } });
-    await expect(first.handler.execute(run, brief, step, context)).rejects.toThrow("re-edit");
-    expect(first.reedit).toHaveBeenCalledWith(context, run.id);
-    const repeated = fixture([{ key: "REEDIT", state: "SUCCEEDED", createdAt: new Date() }]);
-    repeated.execute.mockReturnValue({ report, redo: { shots: [], reedit: true } });
-    await expect(repeated.handler.reconcile(run, brief, step, context)).resolves.toBeDefined();
-    expect(repeated.reedit).not.toHaveBeenCalled();
+  it("records a rejection without scheduling a no-op re-edit or rebuilding", async () => {
+    const t = fixture();
+    t.execute.mockReturnValue({ report, redo: { shots: [] } });
+    await expect(t.handler.execute(run, brief, step, context)).resolves.toEqual(report);
+    expect(t.reedit).not.toHaveBeenCalled();
+    expect(t.reshoot).not.toHaveBeenCalled();
+    expect(t.assemble).not.toHaveBeenCalled();
   });
 });

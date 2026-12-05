@@ -12,12 +12,18 @@ export type VideoRunsConsumer = Readonly<{
   recover: () => Promise<void>;
   close: () => Promise<void>;
 }>;
+export function videoRunConcurrency(value?: string): number {
+  if (value === undefined) return 4;
+  if (!/^(?:[1-9]|[12][0-9]|3[0-2])$/u.test(value))
+    throw new Error("VIDEO_RUN_WORKER_CONCURRENCY must be an integer from 1 to 32");
+  return Number(value);
+}
 export async function createVideoRunsConsumer(
   app: INestApplicationContext,
   redisUrl: string,
 ): Promise<VideoRunsConsumer> {
   const runtime = app.get<VideoRunsRuntime>("VIDEO_RUN_RUNTIME");
-  const concurrency = 4;
+  const concurrency = videoRunConcurrency(process.env.VIDEO_RUN_WORKER_CONCURRENCY);
   const worker = new Worker<unknown>(
     runtime.queueName,
     async (job, token) => {
@@ -33,8 +39,13 @@ export async function createVideoRunsConsumer(
   worker.on("failed", (_job, error) =>
     console.error("[video-run-worker] durable run paused or recoverable", error),
   );
-  await worker.waitUntilReady();
-  await runtime.recover();
+  try {
+    await worker.waitUntilReady();
+    await runtime.recover();
+  } catch (error) {
+    await worker.close(true).catch(() => undefined);
+    throw error;
+  }
   console.info("[video-run-worker] ready", { queue: runtime.queueName, concurrency });
   return { recover: () => runtime.recover(), close: () => worker.close() };
 }

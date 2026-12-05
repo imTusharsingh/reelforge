@@ -164,6 +164,7 @@ export class DiscoveryStore {
     slot: string,
     ideas: RankedIdea[],
     now: Date,
+    modelVersion: string,
   ): Promise<void> {
     await this.db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.workspaceId + brief.channelId}, 0))`;
@@ -182,7 +183,7 @@ export class DiscoveryStore {
         (idea) => !recent.some((row) => topicSimilarity(row.topic, idea.topic) >= 0.55),
       );
       for (const [index, idea] of accepted.entries())
-        await this.persistIdea(tx, context, brief, idea, index === 0, now);
+        await this.persistIdea(tx, context, brief, idea, index === 0, now, modelVersion);
       await tx.discoveryRecord.create({
         data: {
           workspaceId: context.workspaceId,
@@ -211,6 +212,7 @@ export class DiscoveryStore {
     idea: RankedIdea,
     selected: boolean,
     now: Date,
+    modelVersion: string,
   ): Promise<void> {
     const approve = selected && brief.requestedAutonomy !== "L1";
     const content = {
@@ -229,7 +231,7 @@ export class DiscoveryStore {
         briefVersion: brief.version,
       }),
       expectedFormat: idea.formatKey,
-      modelVersion: process.env.GEMINI_TEXT_MODEL ?? null,
+      modelVersion,
       promptVersion: "trend-scout-v1",
       cost: null,
       costCurrency: null,

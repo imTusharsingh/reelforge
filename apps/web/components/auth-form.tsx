@@ -1,5 +1,6 @@
 "use client";
 import { useState, type FormEvent, type JSX, type ReactNode } from "react";
+import Link from "next/link";
 import { AccountEmailForm } from "./account-email-form";
 import { BrandLogo } from "./brand-logo";
 import { Icon } from "./ui/icon";
@@ -11,17 +12,19 @@ function errorText(error: unknown): string {
 }
 export function AuthForm({
   onAuthenticated,
+  initialMode = "signin",
   notice,
 }: {
   onAuthenticated: () => Promise<void>;
+  initialMode?: AuthMode;
   notice?: ReactNode;
 }): JSX.Element {
-  const state = useAuthFormState({ onAuthenticated });
+  const state = useAuthFormState({ onAuthenticated, initialMode });
   return <AuthFormView {...state} notice={notice} />;
 }
 type AuthFormState = {
   mode: AuthMode;
-  setMode: (v: AuthMode) => void;
+  switchMode: (v: AuthMode) => void;
   email: string;
   setEmail: (v: string) => void;
   password: string;
@@ -32,15 +35,16 @@ type AuthFormState = {
   setVisible: (v: boolean) => void;
   busy: boolean;
   error: string;
-  setError: (v: string) => void;
   submit: (e: FormEvent<HTMLFormElement>) => Promise<void>;
 };
 function useAuthFormState({
   onAuthenticated,
+  initialMode,
 }: {
   onAuthenticated: () => Promise<void>;
+  initialMode: AuthMode;
 }): AuthFormState {
-  const [mode, setMode] = useState<AuthMode>("signin");
+  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -68,9 +72,16 @@ function useAuthFormState({
     }
   };
 
+  const switchMode = (next: AuthMode): void => {
+    setMode(next);
+    setPassword("");
+    setVisible(false);
+    setError("");
+  };
+
   return {
     mode,
-    setMode,
+    switchMode,
     email,
     setEmail,
     password,
@@ -81,12 +92,11 @@ function useAuthFormState({
     setVisible,
     busy,
     error,
-    setError,
     submit,
   };
 }
 function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Element {
-  const { mode, setMode, setError, error, notice } = state;
+  const { mode, switchMode, error, notice } = state;
   const [reset, setReset] = useState(false);
   return (
     <main className="rf-auth-page rf-auth-page--split">
@@ -96,7 +106,7 @@ function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Elemen
           <ResetPassword close={() => setReset(false)} />
         ) : (
           <>
-            <p className="rf-eyebrow">ReelForge Studio</p>
+            <p className="rf-eyebrow">ReelFurnace Studio</p>
             <h1 id="auth-heading">
               {mode === "signin" ? "Welcome back." : "Make space for good work."}
             </h1>
@@ -107,7 +117,10 @@ function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Elemen
             </p>
             {mode === "signin" && notice}
             {error && (
-              <Alert tone="danger" title="Unable to continue">
+              <Alert
+                tone="danger"
+                title={mode === "register" ? "Couldn’t create an account" : "Unable to sign in"}
+              >
                 {error}
               </Alert>
             )}
@@ -116,21 +129,28 @@ function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Elemen
               <button
                 type="button"
                 className="rf-text-button"
-                onClick={() => {
-                  setMode(mode === "signin" ? "register" : "signin");
-                  setError("");
-                }}
+                disabled={state.busy}
+                onClick={() => switchMode(mode === "signin" ? "register" : "signin")}
               >
                 {mode === "signin" ? "Create an account" : "I already have an account"}
               </button>
-              {mode === "signin" && (
-                <button type="button" className="rf-text-button" onClick={() => setReset(true)}>
-                  Forgot password?
-                </button>
-              )}
+              <button
+                type="button"
+                className="rf-text-button"
+                disabled={state.busy}
+                onClick={() => {
+                  switchMode("signin");
+                  setReset(true);
+                }}
+              >
+                Forgot password?
+              </button>
             </div>
           </>
         )}
+        <Link href="/" className="rf-text-button">
+          Back to ReelFurnace
+        </Link>
       </section>
     </main>
   );
@@ -139,7 +159,7 @@ function AuthFormView(state: AuthFormState & { notice?: ReactNode }): JSX.Elemen
 function AuthStage(): JSX.Element {
   return (
     <div className="rf-auth-stage">
-      <BrandLogo inverse />
+      <BrandLogo />
       <div className="rf-auth-art" aria-hidden="true">
         <div className="rf-auth-art-frame">
           <Icon name="play" />

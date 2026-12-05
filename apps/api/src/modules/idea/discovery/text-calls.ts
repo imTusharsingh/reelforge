@@ -10,6 +10,8 @@ import { UsageBudgetService } from "../../usage-budget/usage-budget.service.js";
 import { createPendingPaidLedger, finishPaidLedger } from "../../usage-budget/paid-call.js";
 import { stableKey } from "./quota.js";
 
+export type DiscoveryText = Readonly<{ port: TextPort; model: string }>;
+
 export function discoveryEstimate(): number {
   const estimate = Number(process.env.DISCOVERY_TEXT_ESTIMATE_USD);
   if (!Number.isFinite(estimate) || estimate <= 0)
@@ -26,7 +28,7 @@ export class DiscoveryTextCalls {
   public async complete<T>(
     context: WorkspaceContext,
     channelId: string,
-    text: TextPort,
+    text: DiscoveryText,
     spec: TextSpec<T>,
     key: string,
   ): Promise<T> {
@@ -35,10 +37,11 @@ export class DiscoveryTextCalls {
       channelId,
       spec.prompt,
       key,
+      text.model,
     );
     const started = Date.now();
     try {
-      const result = await text.complete(spec, `m08:${key}`);
+      const result = await text.port.complete(spec, `m08:${key}`);
       await finishPaidLedger(this.db, {
         workspaceId: context.workspaceId,
         correlationId,
@@ -80,6 +83,7 @@ export class DiscoveryTextCalls {
     channelId: string,
     prompt: string,
     key: string,
+    model: string,
   ): Promise<{
     correlationId: string;
     capability: CapabilityMetadata;
@@ -90,7 +94,7 @@ export class DiscoveryTextCalls {
     const estimate = discoveryEstimate();
     const capability: CapabilityMetadata = {
       providerId: "gemini",
-      capabilityId: process.env.GEMINI_TEXT_MODEL ?? "",
+      capabilityId: model,
       kind: "llm",
       input: ["text"],
       output: ["text"],

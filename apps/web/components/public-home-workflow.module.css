@@ -1,0 +1,212 @@
+.section {
+  padding-block: clamp(2.7rem, 6vw, 5.25rem);
+  border-block-start: 1px solid var(--rf-border);
+  scroll-margin-block-start: 12px;
+}
+
+.section h2 {
+  font-size: clamp(2.05rem, 4.8vw, 4rem);
+  line-height: 0.99;
+  letter-spacing: -0.062em;
+  text-wrap: balance;
+}
+
+.kicker {
+  margin-block-end: 12px;
+  color: var(--rf-accent);
+  font:
+    680 0.72rem/1.5 ui-monospace,
+    monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.intro {
+  max-inline-size: 58ch;
+  margin-block-start: 14px;
+  color: var(--rf-muted);
+}
+
+.timeline {
+  --track-gutter: 31px;
+  --frame-gap: 12px;
+  position: relative;
+  margin-block-start: clamp(20px, 3.5vw, 36px);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--frame-gap);
+  margin: 0;
+  padding: var(--track-gutter) 0 0;
+  list-style: none;
+}
+
+.track,
+.trackFill {
+  position: absolute;
+  pointer-events: none;
+}
+
+.track {
+  inset: 11px calc(12.5% - 4.5px) auto;
+  block-size: 2px;
+  background: var(--rf-input-border);
+}
+
+.trackFill {
+  inset: 0;
+  transform: scaleX(var(--workflow-progress, 0));
+  transform-origin: left;
+  background: var(--rf-accent);
+}
+
+.playhead {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: calc(var(--workflow-progress, 0) * 100%);
+  z-index: 2;
+  inline-size: 11px;
+  block-size: 11px;
+  translate: -50% -50%;
+  rotate: 45deg;
+  border-radius: 2px;
+  background: var(--rf-accent);
+  box-shadow:
+    0 0 0 3px var(--rf-raised),
+    0 0 18px var(--rf-accent);
+}
+
+.step {
+  position: relative;
+  min-inline-size: 0;
+}
+
+.tick {
+  position: absolute;
+  inset-block-start: calc(-1 * var(--track-gutter) + 12px);
+  inset-inline-start: 50%;
+  z-index: 1;
+  inline-size: 7px;
+  block-size: 7px;
+  translate: -50% -50%;
+  border: 1px solid var(--rf-input-border);
+  border-radius: 50%;
+  background: var(--rf-surface);
+}
+
+.cell {
+  block-size: 100%;
+  padding: clamp(18px, 2.6vw, 26px) clamp(13px, 1.9vw, 22px);
+  border: 1px solid var(--rf-border);
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse at center, var(--rf-input-border) 30%, transparent 38%) top left / 17px
+      12px repeat-x,
+    radial-gradient(ellipse at center, var(--rf-input-border) 30%, transparent 38%) bottom left /
+      17px 12px repeat-x,
+    var(--rf-surface);
+}
+
+[data-workflow-active] .cell {
+  border-color: var(--rf-accent);
+  box-shadow: inset 0 0 20px var(--rf-accent-dim);
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--rf-accent);
+  font:
+    680 0.7rem/1.4 ui-monospace,
+    monospace;
+  letter-spacing: 0.07em;
+}
+
+.label :global(.rf-icon) {
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+.cell h3 {
+  margin-block: 9px 13px;
+  font-size: 1.23rem;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.fields {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.fields > div {
+  display: grid;
+  grid-template-columns: 1.95rem minmax(0, 1fr);
+  gap: 4px;
+}
+
+.fields dt {
+  color: var(--rf-accent);
+  font-weight: 700;
+}
+
+.fields dd {
+  margin: 0;
+  color: var(--rf-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cell {
+    transition:
+      border-color 150ms ease-out,
+      box-shadow 150ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .playhead,
+  .trackFill {
+    display: none;
+  }
+}
+
+@media (max-width: 790px) {
+  .timeline {
+    --track-gutter: 23px;
+    --frame-gap: 16px;
+  }
+
+  .grid {
+    grid-template-columns: 1fr;
+    grid-auto-rows: 1fr;
+    padding: 0 0 0 var(--track-gutter);
+  }
+
+  .track {
+    inset: calc(12.5% - 6px) auto calc(12.5% - 6px) 5px;
+    inline-size: 2px;
+    block-size: auto;
+  }
+
+  .trackFill {
+    transform: scaleY(var(--workflow-progress, 0));
+    transform-origin: top;
+  }
+
+  .playhead {
+    inset-block-start: calc(var(--workflow-progress, 0) * 100%);
+    inset-inline-start: 50%;
+  }
+
+  .tick {
+    inset-block-start: 50%;
+    inset-inline-start: calc(-1 * var(--track-gutter) + 6px);
+  }
+}

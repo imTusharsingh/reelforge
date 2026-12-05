@@ -4,8 +4,14 @@ import type {
   RunAutonomyStatus,
   RunSummary,
 } from "../../../../packages/contracts/src/run-experience";
-import { Alert } from "../../components/ui/primitives";
+import { Alert, SelectField } from "../../components/ui/primitives";
 import { runClient, runRequest } from "./client";
+
+const approvalModes = {
+  L1: "Approve each planning stage",
+  L2: "Approve before publishing",
+  L3: "Automatic approval when checks pass",
+} as const;
 
 export function AutonomyPanel({
   workspaceId,
@@ -49,10 +55,7 @@ export function AutonomyPanel({
   };
   return (
     <section>
-      <h2>Autonomy</h2>
-      <p>
-        Requested {run.requestedAutonomy} · Effective {run.effectiveAutonomy}
-      </p>
+      <ApprovalMode run={run} />
       <AutonomyStatus status={status} />
       <AutonomySelection run={run} editable={editable} busy={busy} choose={choose} />
       {error && (
@@ -64,6 +67,22 @@ export function AutonomyPanel({
   );
 }
 
+function ApprovalMode({ run }: { run: RunSummary }): JSX.Element {
+  return (
+    <>
+      <h2>Approval settings</h2>
+      <p>
+        <strong>{approvalModes[run.effectiveAutonomy]}</strong> ({run.effectiveAutonomy})
+      </p>
+      {run.requestedAutonomy !== run.effectiveAutonomy && (
+        <p>
+          You requested {run.requestedAutonomy}. This run is using {run.effectiveAutonomy} instead.
+        </p>
+      )}
+    </>
+  );
+}
+
 function AutonomyStatus({ status }: { status: RunAutonomyStatus | null }): JSX.Element {
   return (
     <>
@@ -71,14 +90,18 @@ function AutonomyStatus({ status }: { status: RunAutonomyStatus | null }): JSX.E
       {status && (
         <>
           <p>
-            {status.approvedShorts} approved Shorts for this channel. Critic agreement:{" "}
-            {status.agreements}/{status.samples} recent taps
-            {status.recommended ? " · L3 recommended" : ""}.
+            {status.approvedShorts} approved Shorts on this channel.{" "}
+            {status.samples === 0
+              ? "No review history to compare with the critic yet."
+              : `Your decisions agreed with the critic on ${status.agreements} of ${status.samples} recent reviews.`}
           </p>
           {status.approvedShorts < 10 ? (
-            <p>L3 unlocks after 10 approved Shorts. L1 and L2 remain available.</p>
+            <p>Automatic approval becomes available after 10 approved Shorts.</p>
           ) : (
-            <p>L3 is available by explicit opt-in. Every hard gate still applies.</p>
+            <p>
+              Automatic approval is available if you turn it on. Safety and budget checks still
+              apply.
+            </p>
           )}
           {status.offerL3 && (
             <p>Try full auto (L3){status.recommended ? " — recommended at 8/10 or better" : ""}.</p>
@@ -104,20 +127,19 @@ function AutonomySelection({
     <>
       {" "}
       {editable && run.state === "PLANNING" && (
-        <label>
-          Autonomy for this run{" "}
-          <select
-            disabled={busy}
-            value={run.requestedAutonomy}
-            onChange={(event) => void choose(event.target.value)}
-          >
-            <option value="L1">L1 — approve each stage</option>
-            <option value="L2">L2 — approve before publish</option>
-            <option value="L3" disabled={run.approvedShortsAtStart < 10}>
-              L3 — full auto
-            </option>
-          </select>
-        </label>
+        <SelectField
+          id="run-approval-mode"
+          label="When to ask for approval"
+          disabled={busy}
+          value={run.requestedAutonomy}
+          onChange={(event) => void choose(event.target.value)}
+        >
+          <option value="L1">L1 — approve each stage</option>
+          <option value="L2">L2 — approve before publish</option>
+          <option value="L3" disabled={run.approvedShortsAtStart < 10}>
+            L3 — full auto
+          </option>
+        </SelectField>
       )}
     </>
   );

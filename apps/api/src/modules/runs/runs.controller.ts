@@ -1,6 +1,6 @@
+import { claimMediaDelivery } from "../asset/delivery-admission.js";
 import { sendLargeLegacyArtifact } from "./legacy-artifact.js";
 import {
-  claimMediaDelivery,
   defaultContentFilename,
   sendMediaContent,
   singleHeaderValue,
@@ -10,6 +10,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Headers,
   HttpCode,
   Param,
@@ -24,6 +25,7 @@ import type { MessageEvent } from "@nestjs/common";
 import type { Observable } from "rxjs";
 import type { Response } from "express";
 import { z } from "zod";
+import type { RunProgressProbe } from "@reelforge/contracts";
 import { NotFoundException } from "@nestjs/common";
 import { AuthGuard, type AuthenticatedRequest } from "../identity/auth.guard.js";
 import { WorkspaceService } from "../workspace/workspace.service.js";
@@ -59,8 +61,9 @@ export class RunsController {
       context,
       parsed.data.channelBriefId,
       parsed.data.idempotencyKey,
+      parsed.data.approvedMaxMinor,
     );
-    // The committed PLANNING row is the outbox; worker recovery dispatches it. No provider/queue wait here.
+    // Durable mode writes the wake in the creation transaction; Redis mode uses worker recovery.
     return { id: run.id };
   }
   @Get(":id")
@@ -70,6 +73,26 @@ export class RunsController {
     @Query("workspaceId") workspaceId: string,
   ): Promise<unknown> {
     return this.runs.detail(await this.context(request, workspaceId), this.id(id));
+  }
+  @Get(":id/progress")
+  @Header("Cache-Control", "private, no-store")
+  public async progress(
+    @Req() request: AuthenticatedRequest,
+    @Param("id") id: string,
+    @Query("workspaceId") workspaceId: string,
+  ): Promise<RunProgressProbe> {
+    const context = await this.context(request, workspaceId);
+    const run = await this.runs.store.get(context, this.id(id));
+    return {
+      revision: run.revision,
+      // Quiet runs can still receive settlements or owner actions. Poll more
+      // slowly rather than incorrectly treating every stopped run as immutable.
+      quiet:
+        !!run.pauseReason ||
+        !["PLANNING", "SCRIPTING", "SHOT_PLANNING", "GENERATING", "ASSEMBLING", "CRITIC"].includes(
+          run.state,
+        ),
+    };
   }
   @Sse(":id/events")
   public async events(
@@ -108,8 +131,30 @@ export class RunsController {
     @Req() request: AuthenticatedRequest,
     @Param("id") id: string,
     @Query("workspaceId") workspaceId: string,
+    @Body() body?: unknown,
   ): Promise<void> {
-    await this.control.resume(await this.context(request, workspaceId), this.id(id));
+    const parsed = z
+      .strictObject({
+        reuseSavedNarration: z.literal(true).optional(),
+        checkOriginalRender: z.literal(true).optional(),
+        retireOriginalRender: z.uuid().optional(),
+        replaceStoppedRender: z.uuid().optional(),
+      })
+      .refine(
+        (value) => Object.values(value).filter((action) => action !== undefined).length <= 1,
+        {
+          message: "Choose one recovery action",
+        },
+      )
+      .safeParse(body ?? {});
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    const { reuseSavedNarration, ...renderAction } = parsed.data;
+    await this.control.resume(
+      await this.context(request, workspaceId),
+      this.id(id),
+      reuseSavedNarration,
+      renderAction,
+    );
   }
   @Post(":id/cancel")
   public async cancel(
@@ -221,11 +266,12 @@ export class RunsController {
     const cancel = (): void => abort.abort();
     const options = {
       signal: abort.signal,
+      allowStorageRedirect: true,
       head: request.method === "HEAD",
       rangeHeader: singleHeaderValue(request.headers.range),
       ifRangeHeader: singleHeaderValue(request.headers["if-range"]),
     };
-    const release = claimMediaDelivery(response);
+    const release = await claimMediaDelivery(response);
     response.once("close", cancel);
     if (response.destroyed) cancel();
     try {
@@ -238,6 +284,13 @@ export class RunsController {
         query.signature ?? "",
         options,
       );
+      if (media.redirectUrl) {
+        response.setHeader("Cache-Control", "private, no-store");
+        response.setHeader("Referrer-Policy", "no-referrer");
+        response.setHeader("Location", media.redirectUrl);
+        response.status(307).end();
+        return;
+      }
       const content = {
         ...media,
         mediaType: media.contentType,

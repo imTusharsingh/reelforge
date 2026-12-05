@@ -3,9 +3,9 @@ import { ProviderCapabilitySchema } from "@reelforge/contracts";
 import { VideoRouter } from "./router.js";
 import { ProviderLimiter } from "./limiter.js";
 import { ProviderFailure, ProviderHttp, record, requiredString } from "./http.js";
-import { providerModels, providerKey } from "./config.js";
+import { defaultProviderModels, parseProviderModels } from "./config.js";
 import { secondsCost, reservationCents, ledgerUsd } from "./money.js";
-import { artifact, catalog, models, shot, json } from "./provider.fixture.js";
+import { artifact, catalog, shot, json } from "./provider.fixture.js";
 import type { VideoGenPort } from "./ports.js";
 
 const omniRate = catalog[0]!.pricePerSecond["720p"]!;
@@ -203,21 +203,13 @@ describe("exact catalog and money", () => {
       pricePerSecond: { "720p": 140000 },
     });
   });
-  it("loads model IDs and credentials from the supplied environment", () => {
-    const env = {
-      GEMINI_VIDEO_MODEL: models.video,
-      GEMINI_IMAGE_MODEL: models.image,
-      GEMINI_TEXT_MODEL: models.text,
-      GEMINI_TTS_MODEL: models.tts,
-      GEMINI_MUSIC_MODEL: models.music,
-      XAI_VIDEO_MODEL: models.xaiVideo,
-    };
-    expect(providerModels(env)).toEqual(models);
-    expect(() => providerModels({})).toThrow();
-    expect(providerKey("gemini", { NODE_ENV: "test", GEMINI_API_KEY: "secret" })).toBe("secret");
-    expect(providerKey("gemini", { GEMINI_API_KEY: " secret " })).toBe(" secret ");
-    expect(providerKey("xai", { XAI_API_KEY: "secret" })).toBe("secret");
-    expect(providerKey("xai", {})).toBeUndefined();
+  it("validates exactly the supported model purposes", () => {
+    expect(parseProviderModels(defaultProviderModels)).toEqual(defaultProviderModels);
+    expect(parseProviderModels({ ...defaultProviderModels, text: "arbitrary-model" })).toBeNull();
+    expect(
+      parseProviderModels({ ...defaultProviderModels, unsupported: "unexpected-model" }),
+    ).toBeNull();
+    expect(parseProviderModels({})).toBeNull();
   });
 });
 describe("HTTP failure boundary", () => {

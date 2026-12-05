@@ -1,3 +1,4 @@
+import { defaultProviderModels } from "@reelforge/ai-providers";
 import type { ProvidersRuntime } from "./providers.runtime.js";
 import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -51,7 +52,7 @@ describe("write-only provider credentials", () => {
     await expect(keys.resolve(context, "xai")).rejects.toThrow();
     expect(logger).not.toHaveBeenCalled();
     logger.mockRestore();
-    delegate.findMany.mockResolvedValue([{ providerId: "gemini" }]);
+    delegate.findMany.mockResolvedValue([encrypted]);
     expect(await keys.configured(context)).toEqual({ gemini: true, xai: false });
     await keys.remove(context, "gemini");
     expect(delegate.deleteMany).toHaveBeenCalledWith({
@@ -75,11 +76,32 @@ describe("write-only provider credentials", () => {
       ).write(context, "gemini", { key }),
     ).rejects.toThrow();
     expect(delegate.upsert).not.toHaveBeenCalled();
-    expect(() => parseVendor("openai")).toThrow();
+    expect(() => parseVendor("unsupported")).toThrow();
     expect(parseVendor("xai")).toBe("xai");
     expect(await keys.resolve(context, "gemini")).toBeUndefined();
     delegate.findUnique.mockResolvedValue({ keyVersion: "future" });
-    await expect(keys.resolve(context, "gemini")).rejects.toThrow("version");
+    await expect(keys.resolve(context, "gemini")).rejects.toThrow("saved provider key");
+  });
+  it("distinguishes saved keys that the local vault can no longer read without probing providers", async () => {
+    const { keys, delegate } = setup();
+    await keys.write(context, "gemini", { key });
+    const encrypted = delegate.upsert.mock.calls[0]![0].create;
+    delegate.findMany.mockResolvedValue([encrypted]);
+    const failedVault = new ProviderKeys(
+      { providerKey: delegate } as unknown as Database,
+      new TokenVault(randomBytes(32).toString("base64url")),
+    );
+    const fetcher = vi.spyOn(globalThis, "fetch");
+    try {
+      expect(await failedVault.configured(context)).toEqual({
+        gemini: false,
+        xai: false,
+        unreadable: ["gemini"],
+      });
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally {
+      fetcher.mockRestore();
+    }
   });
   it("rejects malformed keys before encryption and storage", async () => {
     const { keys, delegate } = setup();
@@ -91,13 +113,39 @@ describe("write-only provider credentials", () => {
     });
     expect(delegate.upsert).not.toHaveBeenCalled();
   });
+  it.each(["development", "production"])(
+    "requires workspace credentials in %s even when server keys exist",
+    async (mode) => {
+      const { keys, delegate } = setup();
+      vi.stubEnv("NODE_ENV", mode);
+      vi.stubEnv("GEMINI_API_KEY", key);
+      vi.stubEnv("XAI_API_KEY", "xai-" + "bC2".repeat(12));
+      expect(await keys.configured(context)).toEqual({ gemini: false, xai: false });
+      expect(await keys.resolve(context, "gemini")).toBeUndefined();
+      expect(await keys.resolve(context, "xai")).toBeUndefined();
+      expect(await keys.insightKey({ ...context, role: "EDITOR" })).toBeUndefined();
+      await expect(keys.requireGenerationKey(context)).rejects.toMatchObject({
+        response: { code: "WORKSPACE_GEMINI_KEY_REQUIRED" },
+      });
+      const workspaceKey = "AIza" + "mR4".repeat(12);
+      await keys.write(context, "gemini", { key: workspaceKey });
+      delegate.findUnique.mockResolvedValue(delegate.upsert.mock.calls[0]![0].create);
+      expect(await keys.insightKey({ ...context, role: "EDITOR" })).toBe(workspaceKey);
+      await expect(
+        keys.requireGenerationKey({ ...context, role: "EDITOR" }),
+      ).resolves.toBeUndefined();
+    },
+  );
   it("authenticates every API action and makes health entirely offline", async () => {
     const { keys } = setup();
     const workspaces = { context: vi.fn().mockResolvedValue(context) };
     const controller = new ProvidersController(
       keys,
       workspaces as unknown as WorkspaceService,
-      { videoState: () => new Map() } as unknown as ProvidersRuntime,
+      {
+        videoState: () => new Map(),
+        modelSelection: () => defaultProviderModels,
+      } as unknown as ProvidersRuntime,
     );
     const request = { principal: { userId: "owner" } } as AuthenticatedRequest;
     for (const name of ["VIDEO", "IMAGE", "TEXT", "TTS", "MUSIC"])

@@ -20,7 +20,13 @@ export async function automationRequest(
       ...(retry ? { method: "POST" } : {}),
     }),
   );
-  if (!response.ok) throw new Error(`Publishing automation request failed (${response.status})`);
+  if (!response.ok) {
+    if (retry && response.status === 409) {
+      const payload: { message?: unknown } | null = await response.json().catch(() => null);
+      if (typeof payload?.message === "string") throw new Error(payload.message);
+    }
+    throw new Error(`Publishing automation request failed (${response.status})`);
+  }
   return response.json().catch(() => null);
 }
 export async function autoSlots(workspaceId: string): Promise<AutoSlotView[]> {

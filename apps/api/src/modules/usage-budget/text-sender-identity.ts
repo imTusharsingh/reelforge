@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, readlinkSync } from "node:fs";
 import { z } from "zod";
 
-export const linuxSenderIdentity = z.strictObject({
+const linuxSenderIdentity = z.strictObject({
   bootId: z.uuid(),
   pidNamespace: z.string().regex(/^pid:\[\d+\]$/),
   uid: z.int().nonnegative(),

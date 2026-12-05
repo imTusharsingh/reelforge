@@ -167,4 +167,41 @@ describe("paid text evidence reducer", () => {
       positiveSent: true,
     });
   });
+
+  it("keeps matched billing and usage when a terminal poll precedes the saved result", () => {
+    const provider = { dispatchKey, googleId: "director-google" };
+    const accepting = event("DIRECTOR_ACCEPTED", provider, nonce);
+    const matched = event(
+      "RECOVERED_RECEIPT",
+      { ...provider, actualMinor: 11, usage: { output_tokens: 32 } },
+      nonce,
+    );
+    const terminal = event(
+      "DIRECTOR_ENDED",
+      { ...provider, providerStatus: "failed", usage: { output_tokens: 0 } },
+      nonce,
+    );
+    const complete = (outputTokens: number, actualMinor?: number): Event =>
+      event(
+        "SUCCEEDED",
+        {
+          ...provider,
+          actualMinor,
+          usage: { output_tokens: outputTokens },
+          usable: true,
+          output: { ok: true },
+        },
+        nonce,
+      );
+    const booked = [prepared, armed, accepting, retired, matched, terminal, confirmed];
+    expect(evaluate(...booked, complete(32))).toMatchObject({
+      phase: "SUCCEEDED",
+      ownerConfirmed: true,
+      reservedMinor: 0,
+      netMinor: 11,
+      usage: { output_tokens: 32 },
+    });
+    expect(() => evaluate(...booked, complete(33))).toThrow("Contradictory");
+    expect(() => evaluate(...booked, complete(32, 10))).toThrow("Contradictory");
+  });
 });

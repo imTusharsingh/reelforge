@@ -71,6 +71,11 @@ describe("media delivery content helpers", () => {
     expect(header).toContain("filename*=UTF-8''r%C3%A9sum%C3%A9%20%22final%22.mp4");
   });
 
+  it("keeps downloads available when truncating an emoji in a long filename", () => {
+    const name = sanitizeContentFilename(`${"a".repeat(199)}🎬.mp4`, "fallback.mp4");
+    expect(contentDisposition("attachment", name)).toContain("%EF%BF%BD");
+  });
+
   it("supports one explicit byte range and clamps its end", () => {
     expect(parseRangeHeader(undefined, 10, etag)).toEqual({ kind: "full" });
     expect(parseRangeHeader("bytes=0-3", 10, etag)).toEqual({
@@ -201,4 +206,30 @@ it("uses only the touched verified chunk for a tiny range and no reads for HEAD"
     readMediaBody(input, { rangeHeader: "bytes=500000-500001" }, hashes),
   ).rejects.toThrow("integrity validation");
   expect(close).toHaveBeenCalledTimes(3);
+});
+
+it("stops reading chunks and closes storage when the client disconnects mid-read", async () => {
+  const body = Buffer.alloc(1024 * 1024, 3);
+  const abort = new AbortController();
+  const read = vi.fn(async (offset: number, length: number): Promise<Buffer> => {
+    abort.abort();
+    return body.subarray(offset, offset + length);
+  });
+  const close = vi.fn().mockResolvedValue(undefined);
+  const storage = Object.assign(new StubStorage(), {
+    openObject: async () => ({ byteSize: body.byteLength, read, close }),
+  });
+  const input = {
+    storage,
+    workspaceId: "workspace",
+    objectKey: "object",
+    byteSize: body.byteLength,
+    checksumSha256: sha256Hex(body),
+    label: "Asset",
+  };
+  await expect(readMediaBody(input, { signal: abort.signal }, null)).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(1);
 });

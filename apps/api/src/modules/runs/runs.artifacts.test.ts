@@ -56,6 +56,64 @@ describe("run artifact persistence and upgrades", () => {
     }
   });
 
+  it("requires a valid app signature before authorizing a version-bound storage redirect", async () => {
+    const checksumSha256 = "a".repeat(64);
+    const final = {
+      kind: "final" as const,
+      byteSize: 37,
+      checksumSha256,
+      contentType: "video/mp4" as const,
+      objectKey: `runs/permanent/${checksumSha256}`,
+      expiresAt: null,
+    };
+    const store = {
+      get: vi.fn().mockResolvedValue({ id: runId }),
+      scoped: () => ({
+        videoRunStep: {
+          findFirst: vi.fn().mockResolvedValue({ output: { storageArtifacts: [final] } }),
+        },
+      }),
+    } as unknown as RunsStore;
+    const signedVersionedDownload = vi.fn().mockResolvedValue("https://fixture.invalid/versioned");
+    const storage: StoragePort = {
+      signedVersionedDownload,
+      putObject: vi.fn(),
+      getObject: vi.fn(),
+      deleteObject: vi.fn(),
+    };
+    const artifacts = new RunsArtifacts(storage, store);
+    const url = new URL(artifacts.sign(context, runId, stepId, final), "http://localhost");
+    const expires = Number(url.searchParams.get("expires"));
+    await expect(
+      artifacts.get(context, runId, stepId, checksumSha256, expires, "é".repeat(64), {
+        allowStorageRedirect: true,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(signedVersionedDownload).not.toHaveBeenCalled();
+    await expect(
+      artifacts.get(
+        context,
+        runId,
+        stepId,
+        checksumSha256,
+        expires,
+        url.searchParams.get("signature")!,
+        { allowStorageRedirect: true },
+      ),
+    ).resolves.toMatchObject({
+      redirectUrl: "https://fixture.invalid/versioned",
+      body: Buffer.alloc(0),
+    });
+    expect(signedVersionedDownload).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: context.workspaceId,
+      objectKey: final.objectKey,
+      checksumSha256,
+      byteSize: 37,
+      expiresInSeconds: 60,
+    });
+    expect(storage.getObject).not.toHaveBeenCalled();
+  });
+
   it("serves a pre-upgrade descriptor over the current write ceiling through bounded verification", async () => {
     const byteSize = maxDeliveryBytes + 1;
     const block = Buffer.alloc(256 * 1024, 0x72);

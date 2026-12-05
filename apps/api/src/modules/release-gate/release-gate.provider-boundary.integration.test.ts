@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
-import { IMAGE_PROVIDER, TTS_PROVIDER, VIDEO_PROVIDER } from "@reelforge/ai-providers";
 import { createDatabaseClient } from "@reelforge/database";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AppModule } from "../../app.module.js";
@@ -10,6 +9,7 @@ import { planningFixture, shotsFixture } from "../script/planning.fixture.js";
 import { AuditService } from "../admin/audit.service.js";
 import { hashSessionToken } from "../identity/auth.crypto.js";
 import { NOTIFICATION_EMAIL_PORT } from "../notifications/notifications.ports.js";
+import type { InsightReportLlmFactory } from "../performance-intelligence/performance-intelligence.ports.js";
 import { INSIGHT_REPORT_LLM } from "../performance-intelligence/performance-intelligence.tokens.js";
 import { BILLING_PROVIDER } from "../usage-budget/usage-budget.types.js";
 
@@ -84,6 +84,8 @@ suite("M20 release gate: provider boundaries fail clearly with no charge and no 
       },
     });
     vi.stubGlobal("fetch", fetchSpy);
+    vi.stubEnv("GEMINI_API_KEY", "AIza" + "aB1".repeat(12));
+    vi.stubEnv("XAI_API_KEY", "xai-" + "bC2".repeat(12));
     for (const model of [
       "GEMINI_VIDEO_MODEL",
       "GEMINI_IMAGE_MODEL",
@@ -117,11 +119,9 @@ suite("M20 release gate: provider boundaries fail clearly with no charge and no 
     await db.$disconnect();
   });
 
-  it("rejects retired media tokens and unconfigured VideoRun AI dispatch without network or charge", async () => {
+  it("rejects unconfigured VideoRun AI dispatch without network or charge", async () => {
     if (!db) return;
 
-    for (const retired of [IMAGE_PROVIDER, VIDEO_PROVIDER, TTS_PROVIDER])
-      expect(() => port(retired)).toThrow();
     const context = { workspaceId, userId: ownerId, role: "OWNER" as const };
     const runtime = port<ProvidersRuntime>(ProvidersRuntime);
     const native = await runtime.ports(context, { resolve: async (): Promise<never[]> => [] });
@@ -153,11 +153,39 @@ suite("M20 release gate: provider boundaries fail clearly with no charge and no 
       await expect(call()).rejects.toMatchObject({ kind: "NOT_CONFIGURED", dispatched: false });
     expect(await db.providerRequest.count({ where: { workspaceId } })).toBe(0);
     expect(await db.usageReservation.count({ where: { workspaceId } })).toBe(0);
-    const insight = port(INSIGHT_REPORT_LLM);
-    expect((insight["isConfigured"] as () => boolean)()).toBe(false);
+    const insightFactory = port<InsightReportLlmFactory>(INSIGHT_REPORT_LLM);
+    const previousMode = process.env.NODE_ENV;
+    vi.stubEnv("NODE_ENV", "development");
+    try {
+      expect((await insightFactory(context)).isConfigured()).toBe(false);
+    } finally {
+      vi.stubEnv("NODE_ENV", previousMode);
+    }
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("degrades optional Insight narratives when a stored Gemini key cannot be decrypted", async () => {
+    if (!db) return;
+    const context = { workspaceId, userId: ownerId, role: "OWNER" as const };
+    await db.providerKey.create({
+      data: {
+        workspaceId,
+        providerId: "gemini",
+        ciphertext: "unreadable-fixture",
+        nonce: "unreadable-fixture",
+        tag: "unreadable-fixture",
+        keyVersion: "env-v1",
+      },
+    });
+    try {
+      const insight = await port<InsightReportLlmFactory>(INSIGHT_REPORT_LLM)(context);
+      expect(insight.isConfigured()).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(await db.usageReservation.count({ where: { workspaceId } })).toBe(0);
+    } finally {
+      await db.providerKey.deleteMany({ where: { workspaceId, providerId: "gemini" } });
+    }
+  });
   it("binds NOT_CONFIGURED email, billing and Instagram boundaries (M12, M17, M18)", async () => {
     if (!db) return;
     const email = port(NOTIFICATION_EMAIL_PORT);

@@ -11,15 +11,21 @@ import { AutonomyPanel } from "./autonomy-panel";
 import { ProgressStream } from "./progress-stream";
 import { Storyboard } from "./storyboard";
 import { useRun } from "./use-run";
+import { mayReuseNarration, SavedNarrationResume } from "./saved-narration-resume";
+import { RunNextStep } from "./run-next-step";
+import { RenderRecoveryAction } from "./render-recovery-action";
+import { PublishingPackageRecheck } from "../publishing/publishing-package-recheck";
+import { StudioLink } from "../../components/studio-link";
 import { RunCost } from "./run-cost";
 import { runRequest } from "./client";
 import { PageHeading } from "../../components/ui/page-heading";
 import {
   canSettleTerminalText,
   dollars,
+  recoverableAssemblyBudgetHold,
   runMetadata,
   runPauseLabel,
-  stateLabel,
+  runStateLabel,
 } from "./view-model";
 import { ApprovalPanel, CriticSummary } from "../approvals/approval-panel";
 
@@ -131,15 +137,24 @@ function RunContent({
           void action(`reshoot/${ordinal}?sourceStepId=${encodeURIComponent(sourceStepId)}`);
         }
       : undefined;
+  const operatorControls = editable &&
+    (!["LEARNING", "FAILED", "CANCELED"].includes(detail.run.state) ||
+      detail.steps.some((step) => step.confirmTerminalText) ||
+      mayReuseNarration(detail)) && <RunOperatorControls detail={detail} controls={controls} />;
   return (
     <section className="rf-stack">
       <RunHeading detail={detail} review={review} />
       <RunFeedback paused={runPauseLabel(detail)} error={error} retry={refresh} />
-      {editable &&
-        (!["LEARNING", "FAILED", "CANCELED"].includes(detail.run.state) ||
-          detail.steps.some((step) => step.confirmTerminalText)) && (
-          <RunOperatorControls detail={detail} controls={controls} />
-        )}
+      <PublishingPackageRecheck {...{ run: detail.run, workspaceId, editable, refresh }} />
+      {!review && (
+        <RunNextStep
+          detail={detail}
+          editable={editable}
+          busy={busy}
+          approve={() => void action("approve")}
+        />
+      )}
+      {!review && operatorControls}
       {review ? (
         <ApprovalPanel
           detail={detail}
@@ -153,11 +168,10 @@ function RunContent({
           connection={connection}
           workspaceId={workspaceId}
           editable={editable}
-          busy={busy}
           refresh={refresh}
-          approve={() => void action("approve")}
         />
       )}
+      {review && operatorControls}
       <Storyboard detail={detail} onRedo={redo} busy={busy} />
     </section>
   );
@@ -200,14 +214,21 @@ function RunOperatorControls({
   const cancelable = !["PUBLISHED", "LEARNING", "FAILED", "CANCELED"].includes(detail.run.state);
   return (
     <div className="rf-actions">
+      <SavedNarrationResume
+        detail={detail}
+        busy={busy}
+        resume={() => action("resume", { reuseSavedNarration: true })}
+      />
       {cancelable && (
         <Button tone="danger" disabled={busy} onClick={() => void action("cancel")}>
           Cancel run
         </Button>
       )}
       <AbandonControls detail={detail} controls={controls} />
+      <RenderRecoveryAction {...controls} detail={detail} />
       {(detail.run.pauseReason === "OPERATOR_ABANDONED" ||
-        detail.run.pauseReason === "EMERGENCY_STOP") && (
+        detail.run.pauseReason === "EMERGENCY_STOP" ||
+        recoverableAssemblyBudgetHold(detail)) && (
         <Button disabled={busy} onClick={() => void action("resume")}>
           Resume run
         </Button>
@@ -281,15 +302,13 @@ function RunHeading({ detail, review }: { detail: TimelineDetail; review: boolea
         title={review ? "Review Short" : title}
         actions={
           <Badge tone="info">
-            {detail.run.pauseReason === "PUBLISH_DRY_RUN"
-              ? "Dry run"
-              : detail.run.pauseReason?.startsWith("RECONCILE_REQUIRED")
-                ? "Awaiting reconciliation"
-                : stateLabel(detail.run.state)}
+            {detail.run.pauseReason?.startsWith("RECONCILE_REQUIRED")
+              ? "Awaiting reconciliation"
+              : runStateLabel(detail.run)}
           </Badge>
         }
       >
-        {review ? title : "Follow progress and inspect the artifacts from this run."}
+        {review ? title : "See how your Short is coming together."}
       </PageHeading>
       <Tabs
         label="Run views"
@@ -308,31 +327,19 @@ function LiveRun({
   connection,
   workspaceId,
   editable,
-  busy,
   refresh,
-  approve,
 }: {
   detail: TimelineDetail;
   connection: string;
   workspaceId: string;
   editable: boolean;
-  busy: boolean;
   refresh: () => void;
-  approve: () => void;
 }): JSX.Element {
-  const waiting =
-    detail.run.effectiveAutonomy === "L1" &&
-    detail.steps.some((step) => step.state === "WAITING_APPROVAL");
   return (
     <div className="rf-columns">
       <ProgressStream detail={detail} connection={connection} />
       <div className="rf-stack">
         <RunBudget detail={detail} workspaceId={workspaceId} />
-        {waiting && editable && (
-          <Button loading={busy} onClick={approve}>
-            Approve stage
-          </Button>
-        )}
         <Card>
           <h2>Critic verdict</h2>
           <CriticSummary detail={detail} />
@@ -354,23 +361,31 @@ function RunBudget({
   detail,
   workspaceId,
 }: Pick<RunContentProps, "detail" | "workspaceId">): JSX.Element {
+  const [showProvider, setShowProvider] = useState(false);
   return (
-    <Card>
+    <Card className="rf-stack">
       <h2>Run budget</h2>
-      <RunCost workspaceId={workspaceId} id={detail.run.id} revision={detail} />
-      {detail.remainingBudgetMinor !== undefined && (
-        <p>{dollars(detail.remainingBudgetMinor)} remaining</p>
-      )}
-      <a href="/runs/usage">Run usage</a>
       {detail.envelope ? (
         <Budget envelope={detail.envelope} />
       ) : (
         <p>
-          The budget envelope is set after shot planning.
+          ReelFurnace sets aside the budget after shot planning.
           {detail.pinnedHardCapMinor !== undefined &&
-            ` Pinned cap ${dollars(detail.pinnedHardCapMinor)}.`}
+            ` The cap is ${dollars(detail.pinnedHardCapMinor)}.`}
         </p>
       )}
+      {detail.remainingBudgetMinor !== undefined && (
+        <p>
+          <strong>{dollars(detail.remainingBudgetMinor)} remaining</strong> after any holds and
+          reshoot budget.
+        </p>
+      )}
+      <details onToggle={(event) => setShowProvider(event.currentTarget.open)}>
+        <summary>Provider billing details</summary>
+        {showProvider && <RunCost workspaceId={workspaceId} id={detail.run.id} revision={detail} />}
+        <p>Held is money set aside for provider calls. Spent is money already recorded.</p>
+        <StudioLink href="/runs/usage">Run usage</StudioLink>
+      </details>
     </Card>
   );
 }

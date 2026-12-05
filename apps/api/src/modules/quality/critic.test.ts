@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  boundedRedo,
+  boundedReshoot,
   critique,
   noveltyScore,
   multimodalRubric,
@@ -60,28 +60,25 @@ describe("V6 critic and packaging", () => {
     expect(result.hardGates[0]?.reasons).toContain("caption drift");
     expect(result.rubric.briefFit).toBe(0);
   });
-  it("routes caption drift to a re-edit instead of a shot reshoot", async () => {
+  it("does not reshoot for caption drift alone", async () => {
     const reshoot = vi.fn(async () => undefined);
-    const reedit = vi.fn(async () => undefined);
     const result = critique(
       [{ ...good, probe: { ...good.probe, captionDriftMs: 300 } }],
       { requiredTerms: [], bannedTerms: [] },
       rubric,
     );
-    await boundedRedo(result, { reshoot, reedit, remainingCents: 800 });
-    expect(reedit).toHaveBeenCalledOnce();
+    await boundedReshoot(result.hardGates, { reshoot, remainingCents: 800 });
     expect(reshoot).not.toHaveBeenCalled();
   });
   it("bounds redo calls and packaging fields", async () => {
     const reshoot = vi.fn(async () => undefined);
-    const reedit = vi.fn(async () => undefined);
-    await boundedRedo(
+    await boundedReshoot(
       critique(
         [{ ...good, probe: { ...good.probe, hasFrozenFrames: true } }],
         { requiredTerms: [], bannedTerms: [] },
         rubric,
-      ),
-      { reshoot, reedit, remainingCents: 800 },
+      ).hardGates,
+      { reshoot, remainingCents: 800 },
     );
     expect(reshoot).toHaveBeenCalledTimes(1);
     expect(
@@ -159,7 +156,7 @@ describe("V6 critic and packaging", () => {
           media: [{ type: "video", mime_type: "video/mp4", uri: "fixture://clip" }],
           correlationId: "run",
         },
-        redo: { reshoot, reedit: vi.fn(async () => undefined), remainingCents: 800 },
+        redo: { reshoot, remainingCents: 800 },
         package: {
           title: "Ocean",
           description: "A short",
@@ -177,6 +174,36 @@ describe("V6 critic and packaging", () => {
     });
     expect(reshoot).not.toHaveBeenCalled();
   });
+  it("reports an editorial rejection without scheduling a no-op re-edit", async () => {
+    const reedit = vi.fn(async () => undefined);
+    const redo = { reshoot: vi.fn(async () => undefined), reedit, remainingCents: 800 };
+    const text: TextPort = {
+      complete: async <T>(spec: TextSpec<T>) => ({
+        output: spec.parse({ ...rubric, hook: 1 }),
+        providerJobId: "fixture",
+        usage: {},
+      }),
+    };
+    await expect(
+      new CriticPipeline().review(
+        {
+          clips: [good],
+          brief: { requiredTerms: [], bannedTerms: [] },
+          critic: {
+            prompt: "review",
+            media: [{ type: "video", mime_type: "video/mp4", uri: "fixture://clip" }],
+            correlationId: "run",
+          },
+          redo,
+          package: { title: "Ocean", description: "A short", tags: [], coverFrameTimestampMs: 0 },
+        },
+        text,
+      ),
+    ).resolves.toMatchObject({ criticPassed: false, details: { failedAxes: ["hook"] } });
+    expect(reedit).not.toHaveBeenCalled();
+    expect(redo.reshoot).not.toHaveBeenCalled();
+  });
+
   it("rejects missing or invalid evidence before calling the provider", async () => {
     const complete = vi.fn();
     const text = { complete } as TextPort;
@@ -188,7 +215,7 @@ describe("V6 critic and packaging", () => {
         media: [{ type: "video" as const, mime_type: "video/mp4", uri: "fixture://clip" }],
         correlationId: "run",
       },
-      redo: { reshoot: vi.fn(), reedit: vi.fn(), remainingCents: 800 },
+      redo: { reshoot: vi.fn(), remainingCents: 800 },
       package: { title: "Ocean", description: "A short", tags: [], coverFrameTimestampMs: 0 },
     };
     const pipeline = new CriticPipeline();

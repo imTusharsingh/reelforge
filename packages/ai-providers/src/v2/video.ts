@@ -53,7 +53,11 @@ export class OmniVideo implements VideoGenPort {
           ...(options.lastFrame ? [options.lastFrame] : []),
           {
             type: "text",
-            text: `${spec.keyframePrompt}\n${spec.motionPrompt}\n${spec.negativePrompt}`,
+            text: [
+              spec.keyframePrompt,
+              spec.motionPrompt,
+              ...(spec.negativePrompt.trim() ? [`Do not depict: ${spec.negativePrompt}`] : []),
+            ].join("\n"),
           },
         ],
         response_format: {

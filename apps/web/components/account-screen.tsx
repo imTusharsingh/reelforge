@@ -3,8 +3,9 @@
 import { useNotify } from "./ui/notifications";
 import { AccountEmailForm } from "./account-email-form";
 import { useEffect, useState, type FormEvent, type JSX } from "react";
-import { Alert, Button, Field, Panel, StateMessage } from "./ui/primitives";
-import { ApiError, api, type AuthMe } from "../lib/api";
+import { Alert, Badge, Button, Field, Panel, StateMessage } from "./ui/primitives";
+import { ApiError, api } from "../lib/api";
+import { useStudioAccount } from "./studio-resources";
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -27,33 +28,14 @@ function errorMessage(error: unknown): string {
 
 function ProfilePanel(): JSX.Element {
   const notify = useNotify();
-  const [me, setMe] = useState<AuthMe | null>(null);
+  const { data: me, loading, error: loadError, retry } = useStudioAccount();
   const [displayName, setDisplayName] = useState("");
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    let active = true;
-    setLoading(true);
-    api
-      .me()
-      .then((result) => {
-        if (!active) return;
-        setMe(result);
-        setDisplayName(result.displayName ?? "");
-      })
-      .catch((cause) => {
-        if (!active) return;
-        setError(errorMessage(cause));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return (): void => {
-      active = false;
-    };
-  }, []);
+    if (me) setDisplayName(me.displayName ?? "");
+  }, [me]);
 
   const save = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -67,7 +49,7 @@ function ProfilePanel(): JSX.Element {
     setSaving(true);
     try {
       const result = await api.updateMe(trimmed);
-      setMe(result);
+      retry();
       setDisplayName(result.displayName ?? "");
       notify({ tone: "success", title: "Profile updated." });
     } catch (cause) {
@@ -85,11 +67,11 @@ function ProfilePanel(): JSX.Element {
     );
   }
 
-  if (!me && error) {
+  if (!me && loadError) {
     return (
       <Panel>
         <Alert tone="danger" title="Could not load your account">
-          {error}
+          {loadError}
         </Alert>
       </Panel>
     );
@@ -99,14 +81,19 @@ function ProfilePanel(): JSX.Element {
     <Panel>
       <p className="rf-eyebrow">Profile</p>
       <h2>Account details</h2>
-      <p className="rf-muted">Your email is read-only. Email changes aren&apos;t available yet.</p>
+      <dl className="rf-account-email">
+        <dt className="rf-cluster">
+          Email address <Badge>Read only</Badge>
+        </dt>
+        <dd>{me?.email ?? "Unavailable"}</dd>
+      </dl>
+      <p className="rf-field-hint">Your sign-in email can’t be changed here.</p>
       {error && (
         <Alert tone="danger" title="Profile not updated">
           {error}
         </Alert>
       )}
       <form className="rf-form" onSubmit={save} noValidate>
-        <Field id="account-email" label="Email" value={me?.email ?? ""} readOnly disabled />
         <Field
           id="account-display-name"
           label="Display name"

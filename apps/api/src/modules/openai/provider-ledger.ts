@@ -15,7 +15,11 @@ import type { Prisma } from "@reelforge/database";
 import type { Database } from "../identity/identity.types.js";
 import type { PaidCallReservation } from "../usage-budget/usage-budget.types.js";
 import { UsageBudgetService } from "../usage-budget/usage-budget.service.js";
-import { hasDelivery, recordSubmissionRefusal } from "./routed-video-evidence.js";
+import {
+  hasDelivery,
+  recordNonDispatch,
+  recordSubmissionRefusal,
+} from "./routed-video-evidence.js";
 import { lockBooks } from "../usage-budget/text-admission-lock.js";
 import { decimalToMinor, minorToNumber } from "../usage-budget/usage-budget.money.js";
 
@@ -143,54 +147,85 @@ export class ProviderLedger {
     const reservation = await this.admit(port, spec, correlationId, channelId, estimate, route);
     try {
       const result = await port.submit(spec, `m08:${idempotencyKey}`);
-      await this.db.providerRequest.update({
-        where: { workspaceId_correlationId: { workspaceId: spec.workspaceId, correlationId } },
-        data: {
-          responseMetadata: {
-            providerJobId: result.providerJobId,
-            reservationId: reservation?.reservationId ?? null,
-            estimateMinor: reservation?.estimateMinor ?? null,
-          },
-        },
-      });
+      await this.rememberSubmission(
+        spec.workspaceId,
+        correlationId,
+        result.providerJobId,
+        reservation,
+      );
       return result;
     } catch (error) {
-      if (error instanceof SubmissionRefused) {
-        await this.db.$transaction((tx) =>
-          recordSubmissionRefusal(
-            tx,
-            this.budgets,
-            { workspaceId: spec.workspaceId, channelId, correlationId },
-            reservation,
-            port,
-            error,
-          ),
-        );
-        throw error;
-      }
-      const dispatched = !(error instanceof ProviderFailure) || error.dispatched;
-      const refused =
-        route &&
-        error instanceof ProviderFailure &&
-        error.dispatched &&
-        error.kind === "REFUSAL" &&
-        !error.http;
-      await this.db.providerRequest.update({
-        where: { workspaceId_correlationId: { workspaceId: spec.workspaceId, correlationId } },
-        data: {
-          errorCode: refused ? "REFUSED" : dispatched ? "UNCERTAIN" : "NOT_DISPATCHED",
-          actualCost: dispatched ? (route ? null : ledgerUsd(estimate)) : "0",
-        },
-      });
-      if (!route || !dispatched || refused)
-        await this.budgets.finishPaidCall(reservation, {
-          dispatched,
-          actualCost: dispatched ? Number(ledgerUsd(estimate)) : null,
-          actualCurrency: "USD",
-        });
+      await this.recordFailedSubmission(
+        { workspaceId: spec.workspaceId, channelId, correlationId },
+        port,
+        estimate,
+        reservation,
+        !!route,
+        error,
+      );
       throw error;
     }
   }
+
+  private async recordFailedSubmission(
+    scope: { workspaceId: string; channelId: string | null; correlationId: string },
+    port: VideoGenPort,
+    estimate: Money,
+    reservation: PaidCallReservation | null,
+    route: boolean,
+    error: unknown,
+  ): Promise<void> {
+    const { workspaceId, correlationId } = scope;
+    if (error instanceof SubmissionRefused) {
+      await this.db.$transaction((tx) =>
+        recordSubmissionRefusal(tx, this.budgets, scope, reservation, port, error),
+      );
+      return;
+    }
+    const dispatched = !(error instanceof ProviderFailure) || error.dispatched;
+    if (!dispatched) {
+      await this.db.$transaction((tx) => recordNonDispatch(tx, this.budgets, scope, reservation));
+      return;
+    }
+    const refused =
+      route &&
+      error instanceof ProviderFailure &&
+      error.dispatched &&
+      error.kind === "REFUSAL" &&
+      !error.http;
+    await this.db.providerRequest.update({
+      where: { workspaceId_correlationId: { workspaceId, correlationId } },
+      data: {
+        errorCode: refused ? "REFUSED" : "UNCERTAIN",
+        actualCost: route ? null : ledgerUsd(estimate),
+      },
+    });
+    if (!route || refused)
+      await this.budgets.finishPaidCall(reservation, {
+        dispatched: true,
+        actualCost: Number(ledgerUsd(estimate)),
+        actualCurrency: "USD",
+      });
+  }
+
+  private async rememberSubmission(
+    workspaceId: string,
+    correlationId: string,
+    providerJobId: string,
+    reservation: PaidCallReservation | null,
+  ): Promise<void> {
+    await this.db.providerRequest.update({
+      where: { workspaceId_correlationId: { workspaceId, correlationId } },
+      data: {
+        responseMetadata: {
+          providerJobId,
+          reservationId: reservation?.reservationId ?? null,
+          estimateMinor: reservation?.estimateMinor ?? null,
+        },
+      },
+    });
+  }
+
   private async admit(
     port: VideoGenPort,
     spec: ShotSpec,

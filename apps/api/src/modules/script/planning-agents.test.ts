@@ -39,6 +39,33 @@ describe("V4 structured planning", () => {
       expect(generate).toHaveBeenCalledTimes(2);
     },
   );
+  it("assigns stable server-owned shot identities even when a director returns malformed IDs", async () => {
+    const request = planningFixture();
+    const drafts = shotsFixture(request).map((shot) => ({
+      ...shot,
+      id: "not-a-uuid",
+      workspaceId: "wrong-workspace",
+      runId: "wrong-run",
+      ordinal: 90,
+    }));
+    const capture = vi.fn().mockResolvedValue({ prompt: "draft only", receipt: { version: 3 } });
+    const generate = vi.fn().mockResolvedValue(drafts);
+    const director = new DirectorService({ generate }, {
+      capture,
+    } as unknown as PlanningPromptService);
+    const first = await director.direct(context, request, scriptFixture());
+    const replay = await director.direct(context, request, scriptFixture());
+    expect(first.shots).toEqual(replay.shots);
+    expect(first.shots.map((s) => s.ordinal)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(new Set(first.shots.map((s) => s.id)).size).toBe(6);
+    for (const shot of first.shots) {
+      expect(shot.id).toMatch(/^[a-f0-9-]{36}$/);
+      expect(shot).toMatchObject({ workspaceId: request.brief.workspaceId, runId: request.runId });
+    }
+    const parsed = generate.mock.calls[0]![0].schema.parse(drafts);
+    expect(parsed[0]).not.toHaveProperty("id");
+    expect(parsed[0]).not.toHaveProperty("workspaceId");
+  });
   it.each([
     { hook: "" },
     { cta: "" },
@@ -72,6 +99,17 @@ describe("V4 structured planning", () => {
     request.brief.targetDurationSeconds = 45;
     request.brief.languages.script = "Hindi";
     expect(() => validatePlanningScript(scriptFixture(), request)).toThrow("Brief language");
+  });
+  it.each([30, 45])("sets a spoken ending for a %is explainer", async (duration) => {
+    const request = planningFixture();
+    request.brief.targetDurationSeconds = duration;
+    const generate = vi.fn().mockResolvedValue(scriptFixture());
+    await new ScriptwriterService({ generate }, prompts).write(context, request);
+    expect(generate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining(`last spoken word at ${duration - 2} seconds`),
+      }),
+    );
   });
   it("prompts and validates the same pace-adjusted narration limit", async () => {
     const request = planningFixture();

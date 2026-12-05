@@ -1,12 +1,14 @@
 import { lockIdentityUser } from "./identity-lock.js";
 import {
   BadRequestException,
+  ConflictException,
   HttpException,
   HttpStatus,
   Inject,
   Injectable,
   UnauthorizedException,
 } from "@nestjs/common";
+import { Prisma } from "@reelforge/database";
 import type { Database, Principal } from "./identity.types.js";
 import {
   createSessionToken,
@@ -25,6 +27,15 @@ function normalizeDisplayName(value: string): string {
     throw new BadRequestException("Display name contains invalid characters.");
   }
   return trimmed;
+}
+
+function emailConflict(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002")
+    return false;
+  const adapter = error.meta?.driverAdapterError as
+    | { cause?: { constraint?: { index?: unknown } } }
+    | undefined;
+  return adapter?.cause?.constraint?.index === "users_email_key";
 }
 
 @Injectable()
@@ -50,13 +61,21 @@ export class IdentityService {
       },
       ...(displayName === undefined ? {} : { displayName }),
     };
-    const user = await this.db.user.create({
-      data,
-      select: { id: true },
-    });
-    await this.db.authEvent.create({
-      data: { userId: user.id, eventType: "auth.registered", outcome: "success" },
-    });
+    const user = await this.db
+      .$transaction(async (tx) => {
+        const created = await tx.user.create({ data, select: { id: true } });
+        await tx.authEvent.create({
+          data: { userId: created.id, eventType: "auth.registered", outcome: "success" },
+        });
+        return created;
+      })
+      .catch((error: unknown) => {
+        if (!emailConflict(error)) throw error;
+        throw new ConflictException({
+          code: "REGISTRATION_UNAVAILABLE",
+          message: "Try signing in, resetting your password, or using a different email address.",
+        });
+      });
     return { userId: user.id, token };
   }
 

@@ -65,6 +65,91 @@ recorded process identity cannot be matched by this command. For legacy arms
 only, use the separately documented cutover import with a verified global
 drain; a drain alone is not provider evidence.
 
+## Retire an interrupted director reader
+
+A director GET uses the already accepted Google ID. It does not create or retry
+the paid interaction. Recovery first checks the copy for that reader's exact
+collection token. It does not assume an absent copy means the reader died. After proving exit,
+recovery reads the result and the independent control record. It imports saved
+output and retains the exact token when a result PUT could still arrive.
+
+After a cross-host crash, a DBA can record independently verified terminal
+supervisor evidence when local procfs cannot prove exit. Match
+`workspaceId`, `attemptId`, `dispatchKey`, `armNonce` and `collectionId`
+to the original attempt and match the exact `reader` identity from
+`text_recovery_work.director_reader_identities`. Include `actor`, immutable
+`reference`, and `observedAt` (ISO timestamp after authorization), with
+`source: "supervisor-exit"`. Verify the supervisor's immutable execution
+identity and terminal record before using this command. For a preview token
+without a recorded reader, use `source: "drained-preview"` only after
+verifying complete exit of all readers from that preview revision. A lease
+timeout, a missing object, or deployment rotation alone is not proof.
+
+```sh
+node apps/api/dist/modules/usage-budget/text-attempt-ops.cli.js retire-director \
+  --proof /approved/director-reader-exit.json --apply
+```
+
+The command records exit evidence (including a digest for exact replay); settlement
+is a separate recovery worker step. An older audit lacking the digest cannot
+prove an identical retry; its applied exit evidence is not removed. This does not confirm provider spend or release the hold
+without separate matching outcome evidence. Do not attach expiry rules to
+director fences or pending and quarantined copies.
+
+Before writing an output, the reader persists a separate immutable `started`
+control record. A reader that finishes without output retries an independent
+`unwritten` acknowledgment if database finalization fails. If neither store
+can establish completion, the authorization stays held and an operator needs
+verified supervisor evidence. An exited reader with a possibly in-flight write
+gets one delayed storage probe. After a miss, automatic reads stop. Run
+`inventory-director-copies --apply` for the workspace to wake recovery when
+an object arrives later. Owner confirmation can book a verified terminal
+result while the token remains available for reconciliation.
+Any later matching output corrects the same posting; it does not resubmit work.
+
+## Inventory applied preview director copies
+
+Earlier preview writers could save an output, fold it, and remove the reader
+token without scheduling storage cleanup. After draining preview writers, run
+the operator CLI for each affected workspace with the app's database and
+storage configuration:
+
+```sh
+node apps/api/dist/modules/usage-budget/text-attempt-ops.cli.js inventory-director-copies --workspace <workspace-uuid>
+node apps/api/dist/modules/usage-budget/text-attempt-ops.cli.js inventory-director-copies --workspace <workspace-uuid> --apply
+```
+
+Without `--apply`, it reports matches without changing the database or storage. Pass the
+returned `next` UUID as `--after` until it returns null; replay the current
+page after interruption. Each page handles at most 50 director attempts.
+For result copies, retirement requires an exact match to projected evidence for
+the workspace, attempt and arm. Inventory can also retire recognized control
+records after checking that their reader and cleanup tokens have retired.
+For an exact workspace, attempt, arm and collection with an `unwritten`
+control, apply can remove a matching still-unstarted preparation. It checks
+membership again in the database mutation; a promoted reader or pending
+cleanup still owns its control. Concurrent changes or expired storage versions
+can therefore change the applied counts. `preparations` counts distinct
+eligible preparation IDs on this page and is omitted at zero; `matched`
+counts objects or individual versions, not database preparations. Tracked,
+unmatched or quarantined copies stay in place.
+
+After a terminal observation commits, cleanup for an exact collection retains
+whether a result PUT might have been issued or only a control PUT was possible.
+A control-only cleanup never reads or seals the result slot. A marker arriving
+after that cleanup can be retired as an orphan by inventory. Access denial
+parks cleanup immediately; other failures park it after three attempts. After
+repairing permissions, preview the same workspace and page, then run
+`--apply` to wake the exact parked cleanup memberships on that page. This does
+not require a listed object for each cleanup. `cleanupRetries` reports distinct
+parked cleanup IDs eligible for wake (omitted at zero); no terminal evidence,
+ledger posting or provider submission is changed by this wake.
+Local matches are deleted; S3 versions are verified and tagged individually
+for the applied-copy lifecycle. The S3 operator role requires scoped
+`s3:ListBucketVersions`, `s3:GetObjectVersion` and
+`s3:PutObjectVersionTagging` (plus unversioned get/tag permissions when
+needed). Run only against the intended workspace and storage root.
+
 ## Import a matched Google receipt
 
 After sender retirement, use a trusted Google project audit record or an

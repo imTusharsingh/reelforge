@@ -30,6 +30,7 @@ import {
   periodForLocalDate,
   type PeriodBounds,
 } from "./usage-budget.time.js";
+import { readRunUsagePage, type RunUsagePage } from "./run-usage-page.js";
 import { UsageTotals, type UsageTotalsView } from "./usage-budget.totals.js";
 import {
   BudgetExhaustedError,
@@ -57,6 +58,7 @@ import {
 } from "./usage-budget.validation.js";
 
 import { budgetExposure } from "./usage-budget.exposure.js";
+import { lockBooks } from "./text-admission-lock.js";
 import { createChargeCredit } from "./text-attempt-credit.js";
 import {
   admissionBudgets,
@@ -229,6 +231,7 @@ export class UsageBudgetService {
     const now = this.clock();
     try {
       return await this.db.$transaction(async (tx) => {
+        await lockBooks(tx, { workspaceId: context.workspaceId, channelId });
         const existing = await tx.usageBudget.findUnique({
           where: { workspaceId_scopeKey: { workspaceId: context.workspaceId, scopeKey } },
         });
@@ -410,18 +413,17 @@ export class UsageBudgetService {
     const db = transaction ?? this.db;
     if (channelId !== null) await this.channel(db, workspaceId, channelId);
     const existing = await this.findReservationByKey(db, workspaceId, input.idempotencyKey);
-    if (existing) return this.replay(existing, input);
+    if (existing) return this.replay(db, existing, input);
     const reserve = async (tx: Tx): Promise<ReserveResult> => {
-      const candidates = await this.applicableBudgets(tx, workspaceId, channelId);
-      if (candidates.length === 0)
-        return { decision: "NOT_CONFIGURED", reason: "BUDGET_POLICY_UNAVAILABLE" } as const;
-      await this.lockBudgets(tx, workspaceId, candidates);
+      // Serialize with first-time budget creation even when no budget rows exist yet.
+      await lockBooks(tx, { workspaceId, channelId });
       const raced = await this.findReservationByKey(tx, workspaceId, input.idempotencyKey);
-      if (raced) return this.replay(raced, input);
+      if (raced) return this.replay(tx, raced, input);
+      const budgets = await this.applicableBudgets(tx, workspaceId, channelId);
+      if (budgets.length === 0)
+        return { decision: "NOT_CONFIGURED", reason: "BUDGET_POLICY_UNAVAILABLE" } as const;
       const now = this.clock();
       await this.expireReservations(tx, now, workspaceId);
-      // Re-read under the lock: a concurrent limit change must be seen.
-      const budgets = await this.applicableBudgets(tx, workspaceId, channelId);
       for (const budget of admissionBudgets(budgets, brief))
         await this.checkRoom(tx, budget, now, input);
       const created = await tx.usageReservation.create({
@@ -458,7 +460,7 @@ export class UsageBudgetService {
           code: "CORRELATION_ALREADY_RESERVED",
           message: "Another reservation already covers this correlation id",
         });
-      return this.replay(winner, input);
+      return this.replay(this.db, winner, input);
     }
   }
 
@@ -892,6 +894,10 @@ export class UsageBudgetService {
     });
   }
 
+  public async listRunUsage(context: WorkspaceContext, page: number): Promise<RunUsagePage> {
+    return readRunUsagePage(this.db, context.workspaceId, this.clock(), page);
+  }
+
   /** Per-job (M16 workflow run) cost breakdown. */
   public async runBreakdown(context: WorkspaceContext, runId: string): Promise<CostBreakdownView> {
     const run = await this.db.workflowRun.findFirst({
@@ -1111,30 +1117,37 @@ export class UsageBudgetService {
   }
 
   private async replay(
+    db: Client,
     existing: ReservationRecord,
     input: Readonly<{
       channelId?: string | null | undefined;
       category: UsageCategoryValue;
       currency: string;
       amountMinor: number;
+      correlationId?: string | undefined;
+      workflowRunId?: string | undefined;
+      scriptId?: string | undefined;
     }>,
   ): Promise<ReserveResult> {
     if (
       existing.channelId !== (input.channelId ?? null) ||
       existing.category !== input.category ||
       existing.currency !== input.currency ||
-      existing.amountMinor !== BigInt(input.amountMinor)
+      existing.amountMinor !== BigInt(input.amountMinor) ||
+      existing.correlationId !== (input.correlationId ?? null) ||
+      existing.workflowRunId !== (input.workflowRunId ?? null) ||
+      existing.scriptId !== (input.scriptId ?? null)
     )
       throw new ConflictException({
         code: "IDEMPOTENCY_KEY_REUSED",
         message: "The idempotency key was used for a different reservation",
       });
-    const budgets = await this.applicableBudgets(this.db, existing.workspaceId, existing.channelId);
+    const budgets = await this.applicableBudgets(db, existing.workspaceId, existing.channelId);
     const now = this.clock();
     return {
       decision: "RESERVED",
       reservation: this.reservationView(existing),
-      budgets: await this.statuses(this.db, budgets, now),
+      budgets: await this.statuses(db, budgets, now),
       replayed: true,
     };
   }

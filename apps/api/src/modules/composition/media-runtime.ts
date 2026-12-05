@@ -128,6 +128,14 @@ async function canSynthesize(run: Probe, voice: string): Promise<boolean> {
   }
 }
 
+async function captionFontAvailable(run: Probe, code: string): Promise<boolean> {
+  // fontconfig's language coverage checks the orthography. Also require a base
+  // consonant and combining vowel sign in the same font for Hindi shaping.
+  const language = new Intl.Locale(code).language;
+  const pattern = `:lang=${language}${code === "hin" ? ":charset=915 93f 939" : ""}`;
+  return (await run("fc-list", ["--format=%{family}\n", pattern])).length > 0;
+}
+
 async function installedLanguages(
   run: Probe,
   catalogue: ReadonlyMap<string, string>,
@@ -149,7 +157,16 @@ async function installedLanguages(
       }),
     );
   }
-  return new Map([...catalogue].filter(([, voice]) => working.has(voice)));
+  const covered = new Map<string, string>();
+  for (const [code, voice] of catalogue) {
+    if (working.has(voice) && (await captionFontAvailable(run, code))) covered.set(code, voice);
+  }
+  if (!covered.has("eng"))
+    throw new LocalAssemblyFailure(
+      "MEDIA_TOOL_UNAVAILABLE",
+      "Install caption fonts covering English.",
+    );
+  return covered;
 }
 
 async function verifyMediaTools(run: Probe, env: NodeJS.ProcessEnv): Promise<void> {
@@ -198,6 +215,11 @@ async function refreshVoice(
 ): Promise<void> {
   await Promise.all([
     verifyMediaTools(run, env),
+    verify(
+      "caption font coverage",
+      () => captionFontAvailable(run, code),
+      "Install fonts for the pinned narration language.",
+    ),
     verify(
       "aeneas command-line module or narration mapping",
       async () => {
