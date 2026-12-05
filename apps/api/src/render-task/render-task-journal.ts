@@ -97,12 +97,18 @@ export async function retiredBeforeBareClaim(
   };
 }
 
+export const launchReplayFailedMessages = [
+  "The render task was rejected. Check the render configuration.",
+  "The render did not complete in time. Check the existing task before retrying.",
+] as const;
+
 export const legacyRenderFailure = z.object({
   code: z.literal("LOCAL_RENDER_FAILED"),
   localRenderFailures: z.int().positive(),
   message: z.enum([
     "The expired render has no saved completion. Reconcile the original task before starting another render.",
     "The render task stopped without an output.",
+    ...launchReplayFailedMessages,
   ]),
 });
 

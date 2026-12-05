@@ -1,6 +1,6 @@
 import { renderTaskIdentity, transitionRenderTask } from "./render-handoff.js";
 import { AssemblyInterrupted } from "../modules/orchestration/video-run.handlers.js";
-import { assertCurrentAssemblyCost } from "../modules/composition/assembly-receipts.js";
+import { assertAssemblyDispatchBudget } from "../modules/composition/assembly-receipts.js";
 import { unresolvedSubmissionHold } from "../modules/runs/run-outcomes.js";
 import type { RunsStore } from "../modules/runs/runs.store.js";
 import type { Context, Run, Scoped, Transaction } from "../modules/runs/runs.types.js";
@@ -12,6 +12,7 @@ import {
   withJournalArn,
   type RenderDispatch,
 } from "./render-task-journal.js";
+import { assertRenderScopeNotStopped } from "../modules/admin/emergency-stop.service.js";
 import type { RenderClaimScope } from "./run-render-claim.js";
 
 type LaunchStore = Pick<RunsStore, "scoped" | "db">;
@@ -34,13 +35,14 @@ async function lockAuthorizedRun(
   const { claim } = await currentClaim(db, run, scope);
   const exact = sameRenderDispatch(claim.dispatch, dispatch);
   const saved = withJournalArn(dispatch, await assertLiveTask(tx, scope));
-  await assertCurrentAssemblyCost(db, run.id);
+  await assertRenderScopeNotStopped(tx, run);
+  const spendAllowed = await renderSpendAllowed(db, tx, run);
   if (
     renderHandoffEffect({
       event: "dispatch",
       exact,
       live: !claim.dispatch?.taskArn && !saved.taskArn,
-      spendAllowed: !(await unresolvedSubmissionHold(db, tx, run)),
+      spendAllowed,
     }) !== "dispatch"
   )
     throw new AssemblyInterrupted(15_000);
@@ -113,9 +115,9 @@ export async function retireUnusedExpiredRender(
   ).count;
 }
 
-export async function assertRenderSpend(db: Scoped, tx: Transaction, run: Run): Promise<void> {
-  await assertCurrentAssemblyCost(db, run.id);
-  if (await unresolvedSubmissionHold(db, tx, run)) throw new AssemblyInterrupted(15_000);
+export async function renderSpendAllowed(db: Scoped, tx: Transaction, run: Run): Promise<boolean> {
+  await assertAssemblyDispatchBudget(db, run);
+  return !(await unresolvedSubmissionHold(db, tx, run));
 }
 
 export async function launchClaim(

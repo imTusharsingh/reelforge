@@ -1,5 +1,5 @@
 import {
-  assertRenderSpend,
+  renderSpendAllowed,
   launchClaim,
   retireUnusedExpiredRender,
 } from "./render-launch-guard.js";
@@ -257,14 +257,6 @@ export async function admitFargateRender(
     admittedAt: new Date().toISOString(),
     dispatchAuthorityVersion: 1,
   });
-  if (
-    renderHandoffEffect({
-      event: "admit",
-      verifiedWriter: !!renderWriterForConfig(prepared.config),
-      spendAllowed: true,
-    }) !== "admit"
-  )
-    throw new Error("Render writer is not verified for a new admission");
   const admission = await store.mutate(
     context,
     scope.runId,
@@ -275,13 +267,24 @@ export async function admitFargateRender(
         const value = withJournalArn(observed.claim.dispatch, await assertLiveTask(tx, scope));
         return { value, payload: {}, stepId: observed.stage.id };
       }
+      let spendAllowed: boolean;
       try {
-        await assertRenderSpend(db, tx, run);
+        spendAllowed = await renderSpendAllowed(db, tx, run);
       } catch (error) {
         if (!(error instanceof LocalAssemblyFailure) || error.code !== "ASSEMBLY_BUDGET_OVERRUN")
           throw error;
         return preserveAssemblyBudgetHold(db, run.id, observed.stage.id, error.code);
       }
+      if (
+        renderHandoffEffect({
+          event: "admit",
+          verifiedWriter: !!renderWriterForConfig(prepared.config),
+          spendAllowed,
+        }) !== "admit"
+      )
+        throw spendAllowed
+          ? new Error("Render writer is not verified for a new admission")
+          : new AssemblyInterrupted(15_000);
       const { stage, claim } = await launchClaim(db, run, tx, scope);
       await insertRenderAdmission(tx, scope, prepared, renderLaunchWindowMs);
       await writeClaim(db, stage, { ...claim, dispatch: prepared });

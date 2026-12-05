@@ -118,6 +118,43 @@ describe("standalone render task", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it("sees the same slot close after inventory and never encodes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "reelfurnace-inventory-close-"));
+    try {
+      const storage = new LocalFilesystemStorageAdapter(root);
+      const reference = referenceForWriter(
+        {
+          workspaceId,
+          runId,
+          attemptId,
+          inputChecksumSha256: renderTaskChecksum(renderTaskSchema.parse(manifest)),
+        },
+        {
+          protocol: "handoff-v1",
+          taskDefinition: "arn:aws:ecs:us-east-1:123456789012:task-definition/render:12",
+          container: "render",
+          image: "registry.example/render@sha256:" + checksum,
+        },
+      );
+      await storeRenderInput(storage, manifest, reference);
+      const list = storage.listRenderReceipts.bind(storage);
+      const writer = rendererFixture();
+      const inventory = vi.spyOn(storage, "listRenderReceipts").mockImplementation(async function* (
+        ...args
+      ) {
+        yield* list(...args);
+        await arbitrateRenderReplacement(storage, reference, randomUUID());
+      });
+      await expect(runStoredRenderTask(reference, writer, storage)).rejects.toThrow(
+        "publication was fenced",
+      );
+      expect(inventory).toHaveBeenCalledOnce();
+      expect(writer.renderFromAssets).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("passes an immutable manifest through shared storage and reuses a completed task", async () => {
     const root = await mkdtemp(join(tmpdir(), "reelfurnace-stored-render-"));
     try {

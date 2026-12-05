@@ -367,7 +367,7 @@ export class RunGeneration {
       "CLIENT",
     );
     const artifact = await this.artifacts
-      .put(context, "clips", body, "video/mp4")
+      .putRenderSource(context, step.runId, "clips", body, "video/mp4")
       .catch((cause: unknown) => {
         throw new ShotMediaFailure(port.providerId, step.providerJobId!, cause);
       });

@@ -17,8 +17,10 @@ const baseReference = z.object({
 
 export const handoffProtocol = "handoff-v1";
 export const handoffCommand = "--stored-handoff-v1";
+export const retainedInputProtocol = "handoff-v2";
+export const retainedInputCommand = "--stored-handoff-v2";
 export const writerDeclaration = z.strictObject({
-  protocol: z.literal(handoffProtocol),
+  protocol: z.enum([handoffProtocol, retainedInputProtocol]),
   taskDefinition: fargateDefinitionArn,
   container: fargateContainerName,
   image: z
@@ -75,7 +77,11 @@ export function renderTaskCommand(reference: RenderTaskReference): string[] {
   return [
     "node",
     "apps/api/dist/render-task/main.js",
-    writer ? handoffCommand : "--stored",
+    writer?.protocol === retainedInputProtocol
+      ? retainedInputCommand
+      : writer
+        ? handoffCommand
+        : "--stored",
     workspaceId,
     runId,
     attemptId,
@@ -99,11 +105,17 @@ export function parseStoredRenderInvocation(argv: string[]): RenderTaskReference
   ] = argv;
   const base = { workspaceId, runId, attemptId, inputChecksumSha256 };
   if (command === "--stored" && argv.length === 5) return taskReference.parse(base);
-  if (command !== handoffCommand || argv.length !== 9)
+  if ((command !== handoffCommand && command !== retainedInputCommand) || argv.length !== 9)
     throw new Error("Unknown or malformed render writer invocation");
   return taskReference.parse({
     ...base,
-    writer: { protocol: handoffProtocol, taskDefinition, container, image, fence },
+    writer: {
+      protocol: command === retainedInputCommand ? retainedInputProtocol : handoffProtocol,
+      taskDefinition,
+      container,
+      image,
+      fence,
+    },
   });
 }
 

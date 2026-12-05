@@ -27,13 +27,20 @@ export async function publishAssembly(input: AssemblyPublication): Promise<Artif
   const preparedManifest = staged
     ? await assemblyManifestBytes(input, access.runs.store.scoped(context))
     : undefined;
+  const outputScope = staged && { runId: run.id, lane: "output" as const };
   const preparedDescriptor = preparedManifest
-    ? await access.artifacts.put(context, "manifest", preparedManifest, "application/json", true)
+    ? await access.artifacts.put(
+        context,
+        "manifest",
+        preparedManifest,
+        "application/json",
+        true,
+        outputScope,
+      )
     : undefined;
-  const immutable: [] | [true] = staged ? [true] : [];
   const artifacts = await Promise.all([
-    access.artifacts.put(context, "final", rendered.video, "video/mp4", ...immutable),
-    access.artifacts.putCover(context, rendered.cover, ...immutable),
+    access.artifacts.put(context, "final", rendered.video, "video/mp4", !!staged, outputScope),
+    access.artifacts.putCover(context, rendered.cover, !!staged, staged ? run.id : undefined),
     access.artifacts.put(
       context,
       "captions",

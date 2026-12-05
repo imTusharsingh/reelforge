@@ -1,4 +1,4 @@
-import { renderHandoffEffect } from "./render-handoff-policy.js";
+import { assertProofMatches, restoreAcceptanceOrigin } from "./render-preview-match.js";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { ConflictException } from "@nestjs/common";
@@ -9,7 +9,7 @@ import {
   RENDER_SHUTDOWN_CONFIRMED,
 } from "../modules/runs/run-render-stage.js";
 import { json, type Database, type Run, type Transaction } from "../modules/runs/runs.types.js";
-import { renderLaunchWindowMs, renderWriterForConfig } from "./fargate-render.js";
+import { renderWriterForConfig } from "./fargate-render.js";
 import { renderTaskIdentity, transitionRenderTask } from "./render-handoff.js";
 import { nonDispatchProof, proofSchema, type NonDispatchProof } from "./render-preview-proof.js";
 import type { RenderClaimScope } from "./run-render-claim.js";
@@ -88,6 +88,19 @@ async function reopenStage(
 ): Promise<string> {
   if (!(await transitionRenderTask(tx, scope, { type: "legacy-proof", ...proof })))
     throw new ConflictException("The original render changed");
+  const reason = proof.adoptAfterExpiry
+    ? RENDER_RECONCILIATION_REQUIRED
+    : RENDER_SHUTDOWN_CONFIRMED;
+  await reopenFailedAssembly(tx, run, scope, reason);
+  return reason;
+}
+
+async function reopenFailedAssembly(
+  tx: Transaction,
+  run: Run,
+  scope: RenderClaimScope,
+  reason: string,
+): Promise<void> {
   const stage = await tx.videoRunStep.updateMany({
     where: {
       id: scope.stageId,
@@ -100,14 +113,10 @@ async function reopenStage(
     data: { state: "RUNNING", finishedAt: null, error: Prisma.DbNull },
   });
   if (!stage.count) throw new ConflictException("The failed assembly changed");
-  const reason = proof.adoptAfterExpiry
-    ? RENDER_RECONCILIATION_REQUIRED
-    : RENDER_SHUTDOWN_CONFIRMED;
   await tx.videoRun.updateMany({
     where: { id: run.id, workspaceId: run.workspaceId, pauseReason: "LOCAL_RENDER_FAILED" },
     data: { pauseReason: reason },
   });
-  return reason;
 }
 
 /**
@@ -138,9 +147,10 @@ async function persistNonDispatch(tx: Transaction, proof: NonDispatchProof): Pro
   const proofDigest = createHash("sha256").update(JSON.stringify(proof)).digest("hex");
   if (await replayMatches(tx, scope, action, targetIds, proofDigest)) return;
   const run = await tx.videoRun.findFirstOrThrow({ where: { id: runId, workspaceId } });
-  if (run.pauseReason !== RENDER_RECONCILIATION_REQUIRED)
+  const failed = run.pauseReason === "LOCAL_RENDER_FAILED";
+  if (!failed && run.pauseReason !== RENDER_RECONCILIATION_REQUIRED)
     throw new ConflictException("The original preview is not held for this proof");
-  const row = await exactJournal(tx, run, scope, false);
+  const row = await exactJournal(tx, run, scope, failed);
   const launch = dispatchSchema.parse(row.launch);
   const observed = new Date(proof.observedAt);
   const writer = renderWriterForConfig(launch.config);
@@ -159,11 +169,7 @@ async function persistNonDispatch(tx: Transaction, proof: NonDispatchProof): Pro
     !(await transitionRenderTask(tx, scope, { type: "prove-no-dispatch", provedThrough: observed }))
   )
     throw new ConflictException("Non-dispatch proof does not match the exact expired admission");
-  await tx.videoRun.updateMany({
-    where: { id: runId, workspaceId, pauseReason: RENDER_RECONCILIATION_REQUIRED },
-    data: { pauseReason: RENDER_SHUTDOWN_CONFIRMED },
-  });
-  await recordProofResult(tx, run, scope, RENDER_SHUTDOWN_CONFIRMED, false, true);
+  await recordNonDispatchDisposition(tx, run, scope, failed);
   await tx.auditEvent.create({
     data: {
       workspaceId,
@@ -184,6 +190,22 @@ async function persistNonDispatch(tx: Transaction, proof: NonDispatchProof): Pro
       }),
     },
   });
+}
+
+async function recordNonDispatchDisposition(
+  tx: Transaction,
+  run: Run,
+  scope: RenderClaimScope,
+  failed: boolean,
+): Promise<void> {
+  const { runId, workspaceId } = scope;
+  if (failed) await reopenFailedAssembly(tx, run, scope, RENDER_SHUTDOWN_CONFIRMED);
+  else
+    await tx.videoRun.updateMany({
+      where: { id: runId, workspaceId, pauseReason: RENDER_RECONCILIATION_REQUIRED },
+      data: { pauseReason: RENDER_SHUTDOWN_CONFIRMED },
+    });
+  await recordProofResult(tx, run, scope, RENDER_SHUTDOWN_CONFIRMED, failed, true);
 }
 
 function proofAction(proof: VerifiedProof): string {
@@ -218,9 +240,10 @@ async function persistProof(tx: Transaction, proof: VerifiedProof): Promise<void
   )
     throw new ConflictException("The original render changed");
   const writesClosed = proof.source !== "ecs-terminal-record";
+  const restored = failed && !writesClosed && (await restoreAcceptanceOrigin(tx, scope));
   const stop = {
     taskArn: proof.taskArn,
-    adoptAfterExpiry: row.adoptAfterExpiry,
+    adoptAfterExpiry: restored || row.adoptAfterExpiry,
     verifyBeforeReplacement: row.verifyBeforeReplacement,
     writesClosed,
   };
@@ -275,50 +298,6 @@ async function replayMatches(
   )
     return true;
   throw new ConflictException("Legacy render proof conflicts with the recorded proof");
-}
-
-function assertProofMatches(
-  row: RunRenderTask,
-  proof: VerifiedProof,
-  failed: boolean,
-  now: Date,
-): void {
-  const launch = dispatchSchema.parse(row.launch);
-  const writer = renderWriterForConfig(launch.config);
-  const isDisposition = proof.source === "operator-publication-disposition";
-  const mismatched =
-    (isDisposition
-      ? !writer ||
-        writer.image !== proof.image ||
-        failed ||
-        (proof.disposition === "revoked" && (row.adoptAfterExpiry || row.verifyBeforeReplacement))
-      : !!writer && (failed || proof.source !== "ecs-terminal-record")) ||
-    launch.admittedAt !== proof.admittedAt ||
-    (row.taskArn === null
-      ? row.dispatchAuthorized === false ||
-        proof.source !== "ecs-terminal-record" ||
-        now.getTime() < row.admittedAt.getTime() + renderLaunchWindowMs
-      : row.taskArn !== proof.taskArn) ||
-    proof.cluster !== launch.config.cluster ||
-    proof.taskDefinition !== launch.config.taskDefinition ||
-    proof.startedBy !== row.attemptId ||
-    !proof.taskArn.startsWith(proof.cluster.replace(":cluster/", ":task/") + "/") ||
-    Date.parse(proof.observedAt) < row.admittedAt.getTime() ||
-    Date.parse(proof.observedAt) > now.getTime() ||
-    (proof.source !== "ecs-terminal-record" &&
-      (proof.reference === proof.drainReference ||
-        Date.parse(proof.writesDrainedAt) < Date.parse(proof.observedAt) ||
-        Date.parse(proof.writesDrainedAt) > now.getTime()));
-  if (
-    renderHandoffEffect({
-      event: "historical-proof",
-      exact: !mismatched,
-      independentlyCorroborated: true,
-    }) !== "record-proof"
-  )
-    throw new ConflictException(
-      "Historical proof does not match the exact ECS admission or disposition",
-    );
 }
 
 async function recordProofResult(

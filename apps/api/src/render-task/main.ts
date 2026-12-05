@@ -10,7 +10,8 @@ import { runStoredRenderTask } from "./stored-render-task.js";
 import { runRenderTask } from "./render-task.js";
 import {
   handoffCommand,
-  handoffProtocol,
+  retainedInputProtocol,
+  retainedInputCommand,
   parseStoredRenderInvocation,
   verifyRenderExecutor,
 } from "./render-task-protocol.js";
@@ -38,7 +39,7 @@ function stopHungRender(): never {
 async function main(): Promise<void> {
   const path = process.argv[2];
   if (path === "--check-render-writer" && process.argv.length === 3) {
-    process.stdout.write(`${handoffProtocol}\n`);
+    process.stdout.write(`${retainedInputProtocol}\n`);
     return;
   }
   if (path === "--check-native") {
@@ -57,7 +58,7 @@ async function main(): Promise<void> {
     },
   };
   const result =
-    path === "--stored" || path === handoffCommand
+    path === "--stored" || path === handoffCommand || path === retainedInputCommand
       ? await withStoredRenderDeadline(async () => {
           const reference = parseStoredRenderInvocation(process.argv.slice(2));
           await verifyRenderExecutor(reference, process.env.ECS_CONTAINER_METADATA_URI_V4);

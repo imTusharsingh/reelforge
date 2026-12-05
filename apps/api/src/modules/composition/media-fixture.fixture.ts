@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { scriptFixture, shotsFixture, planningFixture } from "../script/planning.fixture.js";
 import type { Tenant } from "../runs/runs.fixture.js";
 import { createHash } from "node:crypto";
@@ -134,7 +135,16 @@ function fakeMediaPorts(
     fetch: async () => save(body, mime, duration),
   });
   const artifacts = new ProviderArtifacts(storage, workspaceId);
-  const uri = "https://storage.googleapis.com/fixture/clip.mp4";
+  const jobs = new Map<string, number>();
+  const rendered = new Map([[seconds, Promise.resolve(bytes.clip)]]);
+  const uriRoot = "https://storage.googleapis.com/fixture/";
+  const render = (duration: number): Promise<Buffer> => {
+    const saved = rendered.get(duration);
+    if (saved) return saved;
+    const output = fixtureMedia(duration).then(({ clip }) => clip);
+    rendered.set(duration, output);
+    return output;
+  };
   const http = (vendor: "gemini" | "xai"): ProviderHttp =>
     new ProviderHttp(
       (vendor === "gemini" ? "AIza" : "xai-") + "aB1".repeat(12),
@@ -146,16 +156,37 @@ function fakeMediaPorts(
             body: JSON.parse(String(init.body)) as unknown,
           });
           const job = `fixture-video-${++id}`;
+          const request = JSON.parse(String(init.body)) as unknown;
+          const duration =
+            vendor === "gemini"
+              ? Number(
+                  z
+                    .object({
+                      response_format: z.object({ duration: z.string().regex(/^\d+s$/u) }),
+                    })
+                    .parse(request)
+                    .response_format.duration.slice(0, -1),
+                )
+              : z.object({ duration: z.number().int().positive() }).parse(request).duration;
+          jobs.set(job, duration);
           return Response.json(
             vendor === "gemini" ? { id: job, status: "queued" } : { request_id: job },
           );
         }
-        if (url === uri) return new Response(new Uint8Array(bytes.clip));
+        const address = new URL(url instanceof Request ? url.url : url);
+        const job = address.pathname
+          .split("/")
+          .at(-1)!
+          .replace(/\.mp4$/u, "");
+        const duration = jobs.get(job);
+        if (duration === undefined) throw new Error("Unknown fixture provider job");
+        const uri = `${uriRoot}${job}.mp4`;
+        if (address.href === uri) return new Response(new Uint8Array(await render(duration)));
         return Response.json(
           vendor === "gemini"
             ? {
                 status: "completed",
-                usage: { billed_seconds: seconds },
+                usage: { billed_seconds: duration },
                 steps: [
                   {
                     type: "model_output",
@@ -163,7 +194,7 @@ function fakeMediaPorts(
                   },
                 ],
               }
-            : { status: "done", video: { duration: seconds, url: uri } },
+            : { status: "done", video: { duration, url: uri } },
         );
       },
     );

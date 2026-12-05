@@ -1,3 +1,4 @@
+import { renderTaskSchema } from "../../render-task/render-task.js";
 import { InvalidRenderOutput, readStagedRender } from "../../render-task/render-task-result.js";
 import { ECSClient } from "@aws-sdk/client-ecs";
 import {
@@ -24,7 +25,10 @@ import {
   readStoppedRender,
   taskReference,
 } from "../../render-task/stored-render-task.js";
-import { referenceForWriter } from "../../render-task/render-task-protocol.js";
+import {
+  referenceForWriter,
+  retainedInputProtocol,
+} from "../../render-task/render-task-protocol.js";
 import type { StoragePort } from "../asset/storage/storage.port.js";
 import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import type { RunsStore } from "../runs/runs.store.js";
@@ -134,7 +138,7 @@ async function inspectRender({
   checkRenderStop,
 }: Request): Promise<Rendered> {
   const dispatch = await admitFargateRender(store, context, scope, async () => {
-    const verified = await verifyNewDeployment();
+    const verified = await verifyNewDeployment(task);
     await checkRenderStop();
     return verified;
   });
@@ -151,6 +155,8 @@ async function inspectRender({
   const transport = new FargateRenderTransport(client);
   try {
     if (!dispatch.taskArn) {
+      assertRetainedInputWriter(task, reference.writer?.protocol);
+      await verifyLegacyInputs(storage, scope, task);
       await storeRenderInput(storage, task, reference);
       await checkRenderStop();
       const arn = await dispatchAdmitted(store, context, scope, dispatch, transport, reference);
@@ -180,6 +186,23 @@ async function inspectRender({
   }
 }
 
+async function verifyLegacyInputs(
+  storage: StoragePort,
+  scope: RenderClaimScope,
+  input: unknown,
+): Promise<void> {
+  const { clips, narration, music } = renderTaskSchema.parse(input);
+  for (const asset of [...clips.map(({ receipt }) => receipt), narration, music]) {
+    if (!asset.objectKey.startsWith("runs/draft/")) continue;
+    if (!storage.openObject) throw new Error("Cannot verify a legacy render input");
+    const object = await storage.openObject({
+      workspaceId: scope.workspaceId,
+      objectKey: asset.objectKey,
+    });
+    await object.close();
+  }
+}
+
 async function dispatchAdmitted(
   store: RunsStore,
   context: Context,
@@ -193,6 +216,11 @@ async function dispatchAdmitted(
     return sendAuthorizedRenderLaunch(store, context, scope, dispatch, () =>
       transport.start({ reference, config: dispatch.config, admittedAt: dispatch.admittedAt }),
     );
+  }).catch((error: unknown) => {
+    // This rejection cannot establish that a prior identical ECS delivery was never accepted.
+    if (error instanceof LocalAssemblyFailure && error.code === "LOCAL_RENDER_FAILED")
+      return parkFargateRender(store, context, scope);
+    throw error;
   });
 }
 
@@ -211,17 +239,31 @@ async function completionAfterStop(
   return parkFargateRender(store, context, scope, stoppedArn);
 }
 
-async function verifyNewDeployment(): Promise<ReturnType<typeof fargateSettings>> {
+async function verifyNewDeployment(input: unknown): Promise<ReturnType<typeof fargateSettings>> {
   const settings = fargateSettings();
   const client = new ECSClient({ region: settings.region, maxAttempts: 2 });
   try {
-    return {
-      ...settings,
-      config: await new FargateRenderTransport(client).verifyWriter(settings.config),
-    };
+    const config = await new FargateRenderTransport(client).verifyWriter(settings.config);
+    assertRetainedInputWriter(input, config.writer?.protocol);
+    return { ...settings, config };
   } finally {
     client.destroy();
   }
+}
+
+function assertRetainedInputWriter(input: unknown, writer: string | undefined): void {
+  if (writer === retainedInputProtocol) return;
+  const { clips, narration, music } = renderTaskSchema.parse(input);
+  if (
+    [...clips.map(({ receipt }) => receipt), narration, music].some((asset) =>
+      asset.objectKey.startsWith("runs/render-input/"),
+    )
+  )
+    throw new LocalAssemblyFailure(
+      "RENDER_WRITER_UPGRADE_REQUIRED",
+      "The configured render image cannot read retained inputs.",
+      true,
+    );
 }
 
 async function retryNetwork<T>(request: () => Promise<T>): Promise<T> {

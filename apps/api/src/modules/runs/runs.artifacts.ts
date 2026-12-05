@@ -1,21 +1,14 @@
-import { writeImmutableRenderObject } from "../../render-task/render-task.js";
-import { verifyStagedRender } from "../../render-task/render-task-result.js";
-import { readRenderCompletion, verifyStoppedRender } from "../../render-task/stored-render-task.js";
+import { storeRunArtifact } from "./run-artifact-storage.js";
+
+import { verifyStoppedRender } from "../../render-task/stored-render-task.js";
 import { refreshAssemblyManifests } from "../composition/assembly-manifest-refresh.js";
 import {
-  deliveryChunkHashes,
   maxDeliveryBytes,
   readMediaBody,
   type MediaResponseOptions,
 } from "../asset/content-delivery.js";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import {
-  ForbiddenException,
-  Inject,
-  Injectable,
-  NotFoundException,
-  PayloadTooLargeException,
-} from "@nestjs/common";
+import { ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import { STORAGE_PORT, type StoragePort } from "../asset/storage/storage.port.js";
 import {
@@ -44,11 +37,7 @@ export class RunsArtifacts {
     recoverStaged = false,
     allowPendingBackup = true,
   ): Promise<boolean> {
-    if (recoverStaged) return verifyStoppedRender(this.storage, scope, allowPendingBackup);
-    const completion = await readRenderCompletion(this.storage, scope);
-    if (!completion) return false;
-    await verifyStagedRender(this.storage, scope, completion);
-    return true;
+    return verifyStoppedRender(this.storage, scope, allowPendingBackup, !recoverStaged);
   }
   public async put(
     context: Context,
@@ -56,62 +45,55 @@ export class RunsArtifacts {
     body: Buffer,
     contentType: string,
     immutable = false,
+    renderScope?: { runId: string; lane: "input" | "output" },
   ): Promise<Artifact> {
-    return this.storeArtifact(
+    return storeRunArtifact(
+      this.storage,
       context,
       kind,
       body,
       contentType,
-      kind === "final" || kind === "manifest",
+      !!renderScope || kind === "final" || kind === "manifest",
       immutable,
+      renderScope,
     );
   }
-  public async putCover(context: Context, body: Buffer, immutable = false): Promise<Artifact> {
-    // Keep the persisted descriptor readable by older API replicas during rollout.
-    return this.storeArtifact(context, "refs", body, "image/jpeg", true, immutable);
-  }
-  private async storeArtifact(
+  public async putCover(
     context: Context,
+    body: Buffer,
+    immutable = false,
+    runId?: string,
+  ): Promise<Artifact> {
+    // Preserve the descriptor kind used by run and Short cover lookups.
+    return storeRunArtifact(
+      this.storage,
+      context,
+      "refs",
+      body,
+      "image/jpeg",
+      true,
+      immutable,
+      runId ? { runId, lane: "output" } : undefined,
+    );
+  }
+  public putRenderSource(
+    context: Context,
+    runId: string,
     kind: Artifact["kind"],
     body: Buffer,
     contentType: string,
-    permanent: boolean,
-    immutable: boolean,
   ): Promise<Artifact> {
-    if (body.byteLength > maxDeliveryBytes)
-      throw new PayloadTooLargeException("Run artifact exceeds 128 MiB");
-    const checksumSha256 = createHash("sha256").update(body).digest("hex");
-    // Distinct retention namespaces prevent draft cleanup deleting a final with identical bytes.
-    const expiresAt = permanent ? null : new Date(Date.now() + 14 * 86400000).toISOString();
-    const objectKey = `runs/${permanent ? "permanent" : `draft/${Date.parse(expiresAt!)}`}/${checksumSha256}`;
-    const artifact = ArtifactSchema.parse({
+    const retained =
+      process.env.RENDER_EXECUTOR === "fargate" &&
+      (kind === "clips" || kind === "narration" || kind === "music");
+    return this.put(
+      context,
       kind,
-      checksumSha256,
-      objectKey,
-      contentType,
-      byteSize: body.length,
-      deliveryChunkHashes: deliveryChunkHashes(body),
-      expiresAt,
-    });
-    if (immutable) {
-      if (!permanent) throw new Error("Immutable assembly output must be permanent");
-      await writeImmutableRenderObject(
-        this.storage,
-        context.workspaceId,
-        objectKey,
-        body,
-        contentType,
-        checksumSha256,
-      );
-      return artifact;
-    }
-    await this.storage.putObject({
-      workspaceId: context.workspaceId,
-      objectKey,
       body,
       contentType,
-    });
-    return artifact;
+      retained,
+      retained ? { runId, lane: "input" } : undefined,
+    );
   }
   public async writeTextSpool(
     context: Context,

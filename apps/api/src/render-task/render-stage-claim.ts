@@ -12,10 +12,12 @@ export async function activeAssembly(
   if (run.state !== "ASSEMBLING" || run.pauseReason) throw new AssemblyInterrupted(null);
   const stage = await db.videoRunStep.findFirst({
     where: { id: stageId, runId: run.id, key: "ASSEMBLING", attempt: 1, state: "RUNNING" },
-    select: { id: true, input: true },
+    select: { id: true, input: true, _count: { select: { renderTasks: true } } },
   });
   if (!stage) throw new AssemblyInterrupted(null);
-  return { ...stage, input: stageInput.parse(stage.input) };
+  const input = stageInput.parse(stage.input);
+  if (!input.standaloneRender && stage._count.renderTasks > 0) throw new AssemblyInterrupted(null);
+  return { id: stage.id, input };
 }
 
 export async function currentClaim(
@@ -51,9 +53,22 @@ export async function writeClaim(
 }
 
 export async function hasAdmittedFargateRender(db: Scoped, runId: string): Promise<boolean> {
-  const stage = await db.videoRunStep.findFirst({
-    where: { runId, key: "ASSEMBLING", state: "RUNNING", attempt: 1 },
-    select: { input: true },
-  });
-  return !!stageInput.safeParse(stage?.input).data?.standaloneRender?.dispatch;
+  const where = { runId, key: "ASSEMBLING", state: "RUNNING", attempt: 1 } as const;
+  const stage = await db.videoRunStep.findFirst({ where, select: { input: true } });
+  if (!stage) return false;
+  const raw = stage.input;
+  // An unknown claim or an existing ECS journal cannot select a local encode.
+  if (
+    raw &&
+    typeof raw === "object" &&
+    !Array.isArray(raw) &&
+    raw.standaloneRender &&
+    typeof raw.standaloneRender === "object" &&
+    "dispatch" in raw.standaloneRender
+  )
+    return true;
+  return !!(await db.videoRunStep.findFirst({
+    where: { ...where, renderTasks: { some: {} } },
+    select: { id: true },
+  }));
 }

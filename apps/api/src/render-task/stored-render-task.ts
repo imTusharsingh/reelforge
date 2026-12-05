@@ -90,8 +90,16 @@ export async function verifyStoppedRender(
   storage: StoragePort,
   reference: Reference,
   allowPendingBackup = false,
+  requirePrimary = false,
 ): Promise<boolean> {
-  return !!(await stoppedRenderReceipt(storage, reference, allowPendingBackup));
+  const { candidate, primary } = await inspectStoredReceipt(storage, reference, allowPendingBackup);
+  return (
+    !!candidate &&
+    (!requirePrimary ||
+      (!!primary &&
+        primary !== "damaged" &&
+        primary.checksumSha256 === candidate.receipt.checksumSha256))
+  );
 }
 
 /** Owner verification is read-only, and never materializes either media payload in memory. */
@@ -100,6 +108,15 @@ export async function stoppedRenderReceipt(
   reference: Reference,
   allowPendingBackup = false,
 ): Promise<RenderCandidate | null> {
+  const observed = await inspectStoredReceipt(storage, reference, allowPendingBackup);
+  return observed.candidate;
+}
+
+function inspectStoredReceipt(
+  storage: Reader,
+  reference: Reference,
+  allowPendingBackup: boolean,
+): Promise<ReceiptObservation<RenderCandidate>> {
   const verified = new Map<string, Promise<void>>();
   return discoverStoppedRender(storage, reference, allowPendingBackup, async (candidate) => {
     await verifyStagedRenderMedia(storage, reference, candidate.manifest, verified);
@@ -114,18 +131,26 @@ export async function readStoppedRender(
   allowPendingBackup = true,
 ): Promise<{ candidate: RenderCandidate; media: StagedRenderMedia } | null> {
   const verified = new Map<string, Promise<Buffer>>();
-  return discoverStoppedRender(storage, reference, allowPendingBackup, async (candidate) => ({
-    candidate,
-    media: await readStagedRenderMedia(storage, reference, candidate.manifest, verified),
-  }));
+  return (
+    await discoverStoppedRender(storage, reference, allowPendingBackup, async (candidate) => ({
+      candidate,
+      media: await readStagedRenderMedia(storage, reference, candidate.manifest, verified),
+    }))
+  ).candidate;
 }
+
+type ReceiptObservation<T> = {
+  candidate: T | null;
+  primary: StoragePutResult | "damaged" | null;
+  publication: Publication | "damaged" | null;
+};
 
 async function discoverStoppedRender<T>(
   storage: Reader,
   input: Reference,
   allowPendingBackup: boolean,
   verify: (candidate: RenderCandidate) => Promise<T>,
-): Promise<T | null> {
+): Promise<ReceiptObservation<T>> {
   const reference = taskReference.parse(input);
   const verified = new Map<string, T>();
   const verifiedMedia = new Set<string>();
@@ -147,13 +172,8 @@ async function discoverStoppedRender<T>(
       throw new Error("Multiple verified render receipts require reconciliation");
   }
 
-  try {
-    const primary = await readRenderCompletion(storage, reference);
-    if (primary) await consider(primary);
-  } catch (error) {
-    if (!(error instanceof InvalidRenderOutput || error instanceof StorageObjectNotFoundError))
-      throw error;
-  }
+  const primary = await readableControl(readRenderCompletion(storage, reference));
+  if (primary && primary !== "damaged") await consider(primary);
 
   if (!storage.listRenderReceipts) throw new Error("Render receipt inventory is unavailable");
   const directory = { workspaceId: reference.workspaceId, objectKey: scopeDirectory(reference) };
@@ -161,9 +181,13 @@ async function discoverStoppedRender<T>(
     if (!verifiedMedia.has(receipt.objectKey)) await consider(receipt);
   }
 
-  const publication = await readablePublication(storage, reference);
+  const publication = await readableControl(readPublication(storage, reference));
   let pending = false;
-  if (publication?.kind === "published" && !verified.has(publication.receipt.checksumSha256)) {
+  if (
+    publication !== "damaged" &&
+    publication?.kind === "published" &&
+    !verified.has(publication.receipt.checksumSha256)
+  ) {
     const { receipt, manifest } = publication;
     let missingReceipt = false;
     try {
@@ -178,7 +202,7 @@ async function discoverStoppedRender<T>(
     pending = missingReceipt && verified.has(receipt.checksumSha256);
   }
   if (!allowPendingBackup && pending) throw new ReceiptPublicationPending();
-  return verified.values().next().value ?? null;
+  return { candidate: verified.values().next().value ?? null, primary, publication };
 }
 
 export class ReceiptPublicationPending extends Error {}
@@ -216,15 +240,6 @@ function publicationFromBytes(reference: Reference, bytes: Buffer): Publication 
 async function readPublication(storage: Reader, reference: Reference): Promise<Publication | null> {
   const bytes = await optionalJson(storage, reference, "publication", maxRenderReceiptBytes * 2);
   return bytes ? publicationFromBytes(reference, bytes) : null;
-}
-
-function readablePublication(storage: Reader, reference: Reference): Promise<Publication | null> {
-  return readPublication(storage, reference).catch((error: unknown) => {
-    // Preserve definitively invalid control. Independently verified evidence
-    // can still be adopted. Temporary I/O and access denial must hold.
-    if (error instanceof InvalidRenderOutput) return null;
-    throw error;
-  });
 }
 
 /** All races resolve on the same immutable slot; a lost PUT reply can be replayed. */
@@ -329,10 +344,16 @@ async function finishStoredRender(
   renderer: Pick<MediaRenderer, "renderFromAssets">,
   storage: StoredWriter,
 ): Promise<StoragePutResult> {
+  const input = await readSmallJson(storage, reference, "input", maxTaskBytes).then(
+    (bytes) => ({ bytes }),
+    (error: unknown) => ({ error }),
+  );
+  // One inventory, followed by the publication slot as its final control read.
+  // A valid durable result can still be replayed when the old input is absent.
   const saved = await recoverStoredRender(reference, storage);
   if (saved) return saved;
-
-  const bytes = await readSmallJson(storage, reference, "input", maxTaskBytes);
+  if ("error" in input) throw input.error;
+  const { bytes } = input;
   if (sha256Hex(bytes) !== reference.inputChecksumSha256)
     throw new Error("Stored render manifest failed integrity validation");
   const task = parseRenderJson(renderTaskSchema, bytes);
@@ -343,10 +364,6 @@ async function finishStoredRender(
   )
     throw new Error("Stored render manifest belongs to a different attempt");
 
-  // Check again after the input read, never start a new encode behind a
-  // durable handoff or a persisted close seen before admission to FFmpeg.
-  const latest = await recoverStoredRender(reference, storage);
-  if (latest) return latest;
   const completed = await runRenderTask(task, renderer, storage, async (receipt) => {
     await authorizePublication(storage, reference, receipt);
   });
@@ -364,7 +381,7 @@ async function recoverStoredRender(
   reference: Reference,
   storage: StoredWriter,
 ): Promise<StoragePutResult | null> {
-  const publication = await readableControl(readPublication(storage, reference));
+  const { publication, primary, candidate } = await inspectStoredReceipt(storage, reference, true);
   if (
     publication !== "damaged" &&
     renderHandoffEffect({
@@ -374,19 +391,13 @@ async function recoverStoredRender(
   )
     throw new Error("Render receipt publication was fenced");
 
-  const primary = await readableControl(readRenderCompletion(storage, reference));
-  const candidate = await stoppedRenderReceipt(storage, reference, true);
-  if (!candidate) {
-    if (
-      renderHandoffEffect({
-        event: "replay",
-        uniqueVerified: false,
-        damagedControl: !!(primary || publication),
-      }) === "hold"
-    )
-      throw new InvalidRenderOutput("Stored render evidence is unusable");
-    return null;
-  }
+  const replay = renderHandoffEffect({
+    event: "replay",
+    uniqueVerified: !!candidate,
+    damagedControl: !!(primary || publication),
+  });
+  if (replay === "hold") throw new InvalidRenderOutput("Stored render evidence is unusable");
+  if (replay !== "finish-published" || !candidate) return null;
   if (primary) {
     // Do not overwrite a damaged or stale immutable pointer.
     return candidate.receipt;
@@ -418,6 +429,8 @@ async function finishPublishedRender(
   try {
     await readRenderManifest(storage, reference, publication.receipt);
   } catch (error) {
+    if (error instanceof InvalidRenderOutput)
+      return publishCompletion(storage, reference, publication.receipt);
     if (!(error instanceof StorageObjectNotFoundError)) throw error;
     await writeImmutableRenderObject(
       storage,

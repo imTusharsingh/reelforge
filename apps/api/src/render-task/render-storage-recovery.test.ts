@@ -43,6 +43,15 @@ describe("separate render receipt sources", () => {
         await expect(
           storage.getObject({ workspaceId, objectKey: receipt.objectKey }),
         ).resolves.toEqual(corrupt);
+        await storage.deleteObject({
+          workspaceId,
+          objectKey: `render-staging/${runId}/${attemptId}/completion-${ref.inputChecksumSha256}.json`,
+        });
+        await expect(runStoredRenderTask(ref, renderer, storage)).resolves.toEqual(receipt);
+        await expect(runStoredRenderTask(ref, renderer, storage)).resolves.toEqual(receipt);
+        await expect(
+          storage.getObject({ workspaceId, objectKey: receipt.objectKey }),
+        ).resolves.toEqual(corrupt);
         if (damage === "same-length") {
           const verified = await stoppedRenderReceipt(storage, ref);
           if (!verified) throw new Error("Fixture has no verified backup");

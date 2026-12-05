@@ -41,6 +41,7 @@ const arn = "arn:aws:ecs:ap-south-1:123456789012:task/render-fixture/123abc";
 
 async function preparing(t: Tenant): Promise<{ run: Run; stageId: string }> {
   const db = t.store.scoped(t.context);
+  await db.budgetEnvelope.create({ data: { workspaceId: t.context.workspaceId, runId: t.run.id } });
   await db.videoRun.updateMany({ where: { id: t.run.id }, data: { state: "ASSEMBLING" } });
   const stage = await db.videoRunStep.create({
     data: {

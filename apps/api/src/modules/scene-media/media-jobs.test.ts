@@ -58,7 +58,7 @@ function harness(): {
       },
     },
     artifacts: {
-      put: async () => ({
+      putRenderSource: async () => ({
         kind: "keyframes",
         objectKey: `runs/draft/1900000000000/${hash}`,
         checksumSha256: hash,

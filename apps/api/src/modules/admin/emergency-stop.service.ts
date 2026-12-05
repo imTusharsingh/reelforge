@@ -8,6 +8,8 @@ import {
 } from "@nestjs/common";
 import { z } from "zod";
 import type { Database, WorkspaceContext } from "../identity/identity.types.js";
+import type { Run, Transaction } from "../runs/runs.types.js";
+import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
 import { AuditService } from "./audit.service.js";
 import {
   EmergencyStopError,
@@ -34,6 +36,29 @@ function globalStopFromEnv(
     scope: "GLOBAL",
     reason: reason ? reason.slice(0, 500) : "Operator stop",
   };
+}
+
+// Lock the scope even when a stop record has never existed. Shared send permits
+// for different runs may proceed together; each owner write is exclusive.
+function stopLockKey(workspaceId: string, scopeKey: string): string {
+  return `reelfurnace:emergency-stop:${workspaceId}:${scopeKey}`;
+}
+
+export async function assertRenderScopeNotStopped(
+  tx: Transaction,
+  run: Pick<Run, "workspaceId" | "channelId">,
+): Promise<void> {
+  const keys = ["workspace", `channel:${run.channelId}`];
+  for (const key of keys)
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${stopLockKey(run.workspaceId, key)}, 0))`;
+  if (
+    globalStopFromEnv().stopped ||
+    (await tx.emergencyStop.findFirst({
+      where: { workspaceId: run.workspaceId, scopeKey: { in: keys }, active: true },
+      select: { id: true },
+    }))
+  )
+    throw new AssemblyInterrupted(0);
 }
 
 const setStopSchema = z
@@ -180,71 +205,84 @@ export class EmergencyStopService implements EmergencyStopPort {
     }
     const scopeKey = channelId === null ? "workspace" : `channel:${channelId}`;
     const now = new Date();
-    const result = await this.db.$transaction(async (tx) => {
-      const before = await tx.emergencyStop.findUnique({
-        where: { workspaceId_scopeKey: { workspaceId: context.workspaceId, scopeKey } },
-      });
-      if (input.expectedVersion !== undefined && (before?.version ?? 0) !== input.expectedVersion)
-        throw new ConflictException("Emergency stop changed; reload and retry");
-      if (before !== null && before.active === input.active)
-        return { before, after: before, changed: false };
-      const data = input.active
-        ? {
-            active: true,
-            reason: input.reason,
-            setByUserId: context.userId,
-            setAt: now,
-            clearedByUserId: null,
-            clearedAt: null,
-          }
-        : { active: false, clearedByUserId: context.userId, clearedAt: now };
-      let after: StopRow;
-      if (before === null) {
-        after = await tx.emergencyStop.create({
-          data: {
-            workspaceId: context.workspaceId,
-            scope: input.scope,
-            channelId,
-            scopeKey,
-            ...data,
-            reason: input.reason,
-            version: 1,
-          },
+    const result = await this.db.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout = '10s'`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${stopLockKey(context.workspaceId, scopeKey)}, 0))`;
+        const before = await tx.emergencyStop.findUnique({
+          where: { workspaceId_scopeKey: { workspaceId: context.workspaceId, scopeKey } },
         });
-      } else {
-        const updated = await tx.emergencyStop.updateMany({
-          where: { workspaceId: context.workspaceId, id: before.id, version: before.version },
-          data: { ...data, version: { increment: 1 } },
-        });
-        if (updated.count === 0)
+        if (input.expectedVersion !== undefined && (before?.version ?? 0) !== input.expectedVersion)
           throw new ConflictException("Emergency stop changed; reload and retry");
-        after = await tx.emergencyStop.findUniqueOrThrow({
-          where: { workspaceId_id: { workspaceId: context.workspaceId, id: before.id } },
-        });
-      }
-      return { before, after, changed: true };
-    });
-    if (result.changed)
-      await this.audit.record({
-        workspaceId: context.workspaceId,
-        actorUserId: context.userId,
-        category: "ADMIN",
-        action: input.active ? "EMERGENCY_STOP_SET" : "EMERGENCY_STOP_CLEARED",
-        method: "PUT",
-        route: "/workspaces/:workspaceId/admin/emergency-stop",
-        outcome: "SUCCESS",
-        statusCode: 200,
-        targetIds: {
-          emergencyStopId: result.after.id,
-          ...(channelId === null ? {} : { channelId }),
-        },
-        metadata: {
-          scope: input.scope,
-          reason: input.reason,
-          before: result.before === null ? null : view(result.before),
-          after: view(result.after),
-        },
-      });
+        if (before !== null && before.active === input.active)
+          return { before, after: before, changed: false };
+        const data = input.active
+          ? {
+              active: true,
+              reason: input.reason,
+              setByUserId: context.userId,
+              setAt: now,
+              clearedByUserId: null,
+              clearedAt: null,
+            }
+          : { active: false, clearedByUserId: context.userId, clearedAt: now };
+        let after: StopRow;
+        if (before === null) {
+          after = await tx.emergencyStop.create({
+            data: {
+              workspaceId: context.workspaceId,
+              scope: input.scope,
+              channelId,
+              scopeKey,
+              ...data,
+              reason: input.reason,
+              version: 1,
+            },
+          });
+        } else {
+          const updated = await tx.emergencyStop.updateMany({
+            where: { workspaceId: context.workspaceId, id: before.id, version: before.version },
+            data: { ...data, version: { increment: 1 } },
+          });
+          if (updated.count === 0)
+            throw new ConflictException("Emergency stop changed; reload and retry");
+          after = await tx.emergencyStop.findUniqueOrThrow({
+            where: { workspaceId_id: { workspaceId: context.workspaceId, id: before.id } },
+          });
+        }
+        return { before, after, changed: true };
+      },
+      { timeout: 15_000 },
+    );
+    if (result.changed) await this.recordChange(context, input, channelId, result);
     return view(result.after);
+  }
+
+  private async recordChange(
+    context: WorkspaceContext,
+    input: z.infer<typeof setStopSchema>,
+    channelId: string | null,
+    result: { before: StopRow | null; after: StopRow },
+  ): Promise<void> {
+    await this.audit.record({
+      workspaceId: context.workspaceId,
+      actorUserId: context.userId,
+      category: "ADMIN",
+      action: input.active ? "EMERGENCY_STOP_SET" : "EMERGENCY_STOP_CLEARED",
+      method: "PUT",
+      route: "/workspaces/:workspaceId/admin/emergency-stop",
+      outcome: "SUCCESS",
+      statusCode: 200,
+      targetIds: {
+        emergencyStopId: result.after.id,
+        ...(channelId === null ? {} : { channelId }),
+      },
+      metadata: {
+        scope: input.scope,
+        reason: input.reason,
+        before: result.before === null ? null : view(result.before),
+        after: view(result.after),
+      },
+    });
   }
 }

@@ -1,3 +1,7 @@
+import { renderControlKey } from "../../render-task/render-task-result.js";
+import { verifyArchiveReclaim } from "./fargate-reclamation.fixture.js";
+import { runRenderTask } from "../../render-task/render-task.js";
+import { parseStoredRenderInvocation } from "../../render-task/render-task-protocol.js";
 import { consumeRunWake } from "../runs/wake/run-wake-consumer.js";
 import { recordRunWake } from "../runs/wake/run-wake-outbox.js";
 import { randomUUID } from "node:crypto";
@@ -52,7 +56,7 @@ describe.skipIf(!process.env.DATABASE_URL)("round-nine render recovery", () => {
   it.each(["before-commit", "after-commit"] as const)(
     "replays the exact old RunTask request after a %s delivery fault",
     async (fault) => {
-      const { t, run, job } = await createRun(fixture);
+      const { t, run, job } = await createRun(fixture, true);
       const ecs = fakeEcs();
       const admission = seedOldAdmission(new Date());
       ecs.fault.run = fault;
@@ -71,6 +75,91 @@ describe.skipIf(!process.env.DATABASE_URL)("round-nine render recovery", () => {
       });
     },
   );
+
+  it("holds the exact accepted task when replay is later denied", async () => {
+    const { t, run, job, bindings } = await createRun(fixture);
+    const ecs = fakeEcs();
+    ecs.fault.run = "after-commit";
+    await t.engine.process(job);
+    ecs.fault.run = "denied";
+    await t.engine.process(job);
+    expect(ecs.deliveries).toHaveLength(2);
+    expect(ecs.deliveries[1]).toEqual(ecs.deliveries[0]);
+    expect(ecs.tasks.size).toBe(1);
+    expect((await t.store.get(t.context, run.id)).pauseReason).toBe(RENDER_RECONCILIATION_REQUIRED);
+    const row = await t.db.runRenderTask.findFirstOrThrow({ where: { runId: run.id } });
+    expect(row).toMatchObject({ dispatchAuthorized: true, taskArn: null });
+    expect(await t.db.videoRunStep.findUnique({ where: { id: row.stageId } })).toMatchObject({
+      state: "RUNNING",
+    });
+    const command = ecs.deliveries[0]!.overrides!.containerOverrides![0]!.command!;
+    const reference = parseStoredRenderInvocation(command.slice(2));
+    await runStoredRenderTask(reference, bindings.renderer, t.storage);
+    const task = ecs.tasks.get(row.attemptId)!;
+    task.stopped = true;
+    await t.db.runRenderTask.update({
+      where: { attemptId: row.attemptId },
+      data: { admittedAt: new Date(Date.now() - renderLaunchWindowMs - 1000) },
+    });
+    const launch = claims.dispatchSchema.parse(row.launch);
+    await recordLegacyRenderProof(t.db, {
+      workspaceId: run.workspaceId,
+      runId: run.id,
+      attemptId: row.attemptId,
+      inputChecksumSha256: row.inputChecksum,
+      stageId: row.stageId,
+      admittedAt: launch.admittedAt,
+      cluster: launch.config.cluster,
+      taskDefinition: launch.config.taskDefinition,
+      source: "ecs-terminal-record",
+      startedBy: row.attemptId,
+      taskArn: task.taskArn,
+      actor: "operator",
+      reference: "archived launch and stop",
+      lastStatus: "STOPPED",
+      observedAt: new Date().toISOString(),
+    });
+    await t.control.resume(t.context, run.id, false, check);
+    await t.engine.process(job);
+    expect((await t.store.get(t.context, run.id)).state).toBe("CRITIC");
+    expect(ecs.tasks.size).toBe(1);
+  });
+
+  it("does not clear the owner hold while a valid pointer conceals a competing result", async () => {
+    const { t, run, reference, job, bindings, status, owner } = await launched();
+    status.mockRejectedValueOnce(Object.assign(new Error("Denied"), { name: "AccessDenied" }));
+    await t.engine.process(job);
+    await runStoredRenderTask(reference, bindings.renderer, t.storage);
+    const savedRender = vi.mocked(bindings.renderer.renderFromAssets).getMockImplementation()!;
+    const input = JSON.parse(
+      (
+        await t.storage.getObject({
+          workspaceId: run.workspaceId,
+          objectKey: renderControlKey(reference, "input"),
+        })
+      ).toString(),
+    ) as unknown;
+    const renderer = {
+      renderFromAssets: async (
+        ...args: Parameters<typeof savedRender>
+      ): ReturnType<typeof savedRender> => ({
+        ...(await savedRender(...args)),
+        video: Buffer.from("A second verified video"),
+      }),
+    };
+    await runRenderTask(input, renderer, t.storage);
+    const before = await t.store.get(t.context, run.id);
+    const wakes = await t.db.runWake.count({ where: { runId: run.id } });
+    await expect(owner(check)).rejects.toThrow("Couldn’t read the saved render");
+    expect(await t.store.get(t.context, run.id)).toMatchObject({
+      revision: before.revision,
+      pauseReason: RENDER_RECONCILIATION_REQUIRED,
+    });
+    expect(
+      await t.db.runRenderTask.findUnique({ where: { attemptId: reference.attemptId } }),
+    ).toMatchObject({ reapedAt: null });
+    expect(await t.db.runWake.count({ where: { runId: run.id } })).toBe(wakes);
+  });
 
   it("adopts staged media with archived stop-only evidence after ECS history disappears", async () => {
     const { t, run, job, bindings, reference, start, status, owner } = await launched();
@@ -144,7 +233,7 @@ describe.skipIf(!process.env.DATABASE_URL)("round-nine render recovery", () => {
       const persisted = new Map<string, number>();
       const writer = vi.spyOn(t.storage, "putObject").mockImplementation(async (input) => {
         const saved = await original(input);
-        if (input.objectKey.startsWith("runs/permanent/")) {
+        if (input.objectKey.startsWith(`runs/render-output/${run.id}/`)) {
           expect(input.ifAbsent).toBe(true);
           persisted.set(input.objectKey, (persisted.get(input.objectKey) ?? 0) + 1);
           if (input.contentType === "application/json" && persisted.size === 1) {
@@ -182,6 +271,8 @@ describe.skipIf(!process.env.DATABASE_URL)("round-nine render recovery", () => {
       if (fault === "stop")
         expect((await t.store.get(t.context, run.id)).pauseReason).toBe("EMERGENCY_STOP");
       else expect((await t.store.get(t.context, run.id)).state).toBe("CRITIC");
+      if (fault === "stop")
+        await verifyArchiveReclaim(t, run, reference.attemptId, [...persisted.keys()]);
     },
   );
 
@@ -212,12 +303,15 @@ describe.skipIf(!process.env.DATABASE_URL)("round-nine render recovery", () => {
     },
   );
 
-  it.each(["legacy", "modern"] as const)(
+  it.each(["legacy", "modern", "legacy-terminal"] as const)(
     "requires positive proof to retire an expired %s admission with no ARN",
     async (kind) => {
       const { t, run, job } = await createRun(fixture);
       const ecs = fakeEcs();
-      const old = seedOldAdmission(new Date(Date.now() - 48 * 60 * 60_000), kind);
+      const old = seedOldAdmission(
+        new Date(Date.now() - 48 * 60 * 60_000),
+        kind === "modern" ? "modern" : "legacy",
+      );
       await t.engine.process(job);
       old.mockRestore();
       expect(ecs.deliveries).toHaveLength(0);
@@ -231,11 +325,31 @@ describe.skipIf(!process.env.DATABASE_URL)("round-nine render recovery", () => {
           retireOriginalRender: row.attemptId,
         }),
       ).rejects.toThrow();
+      if (kind === "legacy-terminal")
+        await t.db.$transaction([
+          t.db.videoRun.update({
+            where: { id: run.id },
+            data: { pauseReason: "LOCAL_RENDER_FAILED" },
+          }),
+          t.db.videoRunStep.update({
+            where: { id: row.stageId },
+            data: {
+              state: "FAILED",
+              finishedAt: new Date(),
+              error: {
+                code: "LOCAL_RENDER_FAILED",
+                localRenderFailures: 1,
+                message:
+                  "The render did not complete in time. Check the existing task before retrying.",
+              },
+            },
+          }),
+        ]);
       const launch = claims.dispatchSchema.parse(row.launch);
       const proof = {
-        ...(kind === "legacy"
-          ? { source: "operator-legacy-non-dispatch" }
-          : { source: "operator-render-non-dispatch", image: config.writer.image }),
+        ...(kind === "modern"
+          ? { source: "operator-render-non-dispatch", image: config.writer.image }
+          : { source: "operator-legacy-non-dispatch" }),
         workspaceId: run.workspaceId,
         runId: run.id,
         stageId: row.stageId,
