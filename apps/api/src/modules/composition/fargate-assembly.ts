@@ -17,6 +17,7 @@ import {
 import {
   readRenderCompletion,
   storeRenderInput,
+  stoppedRenderReceipt,
   taskReference,
 } from "../../render-task/stored-render-task.js";
 import type { StoragePort, StoragePutResult } from "../asset/storage/storage.port.js";
@@ -54,20 +55,24 @@ export function fargateSettings(env: NodeJS.ProcessEnv = process.env): {
 export async function fargateAssembly(request: Request): Promise<StoragePutResult> {
   const { store, storage, scope, context } = request;
   const reference = taskReference.parse(scope);
-  const ready = await readRenderCompletion(storage, reference).catch(async (error: unknown) => {
+  if (scope.replacement) return inspectRender(request, reference);
+  const expiring = await expiredRenderJournal(store, scope);
+  const ready = await (
+    expiring?.reapedAt
+      ? stoppedRenderReceipt(storage, reference)
+      : readRenderCompletion(storage, reference)
+  ).catch(async (error: unknown) => {
     // An unavailable storage service must not keep waking a task already parked by the reaper.
-    const cleanup = await expiredRenderJournal(store, scope);
     if (
-      cleanup?.reapedAt ||
-      cleanup?.reconciliationBlockedAt ||
-      cleanup?.cleanupBlockedAt ||
+      expiring?.reapedAt ||
+      expiring?.reconciliationBlockedAt ||
+      expiring?.cleanupBlockedAt ||
       error instanceof InvalidRenderOutput
     )
       return parkFargateRender(store, context, scope);
     throw error;
   });
   if (ready) return ready;
-  const expiring = await expiredRenderJournal(store, scope);
   if (expiring) {
     if (expiring.reconciliationBlockedAt || expiring.cleanupBlockedAt)
       return parkFargateRender(store, context, scope);

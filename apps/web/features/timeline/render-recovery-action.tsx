@@ -30,15 +30,16 @@ export function RenderRecoveryAction({
     (step) => step.key === "ASSEMBLING" && step.state === "RUNNING" && step.attempt === 1,
   );
   const attemptId = originalAttemptId(assembly?.input);
+  const check = (
+    <Button disabled={busy} onClick={() => void action("resume", { checkOriginalRender: true })}>
+      Check original render
+    </Button>
+  );
+  if (reason === "LOCAL_RENDER_FAILED" && detail.canCheckStoppedRender) return check;
   if (reason === "RENDER_RECONCILIATION_REQUIRED")
     return (
       <>
-        <Button
-          disabled={busy}
-          onClick={() => void action("resume", { checkOriginalRender: true })}
-        >
-          Check original render
-        </Button>
+        {check}
         <Button
           tone="secondary"
           disabled={busy || !attemptId}
@@ -50,11 +51,14 @@ export function RenderRecoveryAction({
     );
   if (reason !== "RENDER_SHUTDOWN_CONFIRMED" || !attemptId) return null;
   return (
-    <Button
-      disabled={busy}
-      onClick={() => void action("resume", { replaceStoppedRender: attemptId })}
-    >
-      Start replacement render
-    </Button>
+    <>
+      {detail.canCheckStoppedRender && check}
+      <Button
+        disabled={busy}
+        onClick={() => void action("resume", { replaceStoppedRender: attemptId })}
+      >
+        Start replacement render
+      </Button>
+    </>
   );
 }

@@ -2,13 +2,16 @@ import type { ClipArtifact, FailedJobStatus } from "@reelforge/ai-providers";
 import type { ChannelBrief, MediaReceipt, ShotSpec } from "@reelforge/contracts";
 import type { Json, Run, Step, Context, Event } from "../runs/runs.types.js";
 export class AssemblyInterrupted extends Error {
-  public constructor(public readonly delay: number | null) {
+  public constructor(
+    public readonly delay: number | null,
+    public readonly event?: Event,
+  ) {
     super("Required assembly inputs are pending or failed");
   }
 }
 export class RenderReconciliationParked extends AssemblyInterrupted {
-  public constructor(public readonly event: Event) {
-    super(null);
+  public constructor(event: Event) {
+    super(null, event);
   }
 }
 export interface StepHandler {

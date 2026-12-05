@@ -1,3 +1,4 @@
+import { RunsEvents } from "../runs/runs.events.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runsFixture, type Tenant } from "../runs/runs.fixture.js";
@@ -161,6 +162,8 @@ describe.skipIf(!process.env.DATABASE_URL)("first-run art spend and narration bu
     "refuses the purchase after a 413¢ floor passes and the bill changes before %s",
     async (point) => {
       const { t, media, native } = await setup(fixture, 413);
+      t.runs.events = new RunsEvents(t.store);
+      const publish = vi.spyOn(t.runs.events, "publish");
       const text = vi.spyOn(native.text, "completePaid");
       const references = vi.spyOn(native.image, "submit");
       if (point === "art preparation") {
@@ -188,6 +191,12 @@ describe.skipIf(!process.env.DATABASE_URL)("first-run art spend and narration bu
         text.mock.calls.filter(([, key]) => key.includes("media:text:art-director")),
       ).toHaveLength(point === "art preparation" ? 0 : 1);
       expect(references).not.toHaveBeenCalled();
+      const hold = await t.db.runEvent.findFirstOrThrow({
+        where: { runId: t.run.id, type: "budget_paused" },
+      });
+      expect(publish.mock.calls.filter(([event]) => event.type === "budget_paused")).toEqual([
+        [hold],
+      ]);
       if (point === "art preparation")
         expect(
           await t.db.videoRunStep.count({

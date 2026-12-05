@@ -25,7 +25,7 @@ export class RunsStore {
         OR: [
           { archivedAt: null },
           { providerCredentialVersions: { some: {} } },
-          { videoRunStepRows: { some: { textRecoveryWork: { isNot: null } } } },
+          { videoRunStepRows: { some: { textRecoveryWork: { is: { dormant: false } } } } },
         ],
       },
       select: { id: true, archivedAt: true },

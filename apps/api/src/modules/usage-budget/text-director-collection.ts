@@ -171,12 +171,13 @@ export async function recoverDirectorCollectionSpool(
     directorReaderIdentities: unknown;
     directorCollectionCleanup: readonly string[];
   },
+  parkToken?: string,
 ): Promise<boolean> {
   if (!nonce)
     return Boolean(work.directorCollections.length || work.directorCollectionCleanup.length);
   const scope = { access, context, step, nonce };
   const pending = await boundedDirectorWork(scope, work.directorCollections, (id) =>
-    recoverOne(scope, id, work.directorReaderIdentities),
+    recoverOne(scope, id, work.directorReaderIdentities, parkToken),
   );
   const removing = await boundedDirectorWork(scope, work.directorCollectionCleanup, async (id) => {
     await cleanup(scope, id);
@@ -204,7 +205,12 @@ async function boundedDirectorWork(
   return pending;
 }
 
-async function recoverOne(scope: CollectionScope, id: string, readers: unknown): Promise<boolean> {
+async function recoverOne(
+  scope: CollectionScope,
+  id: string,
+  readers: unknown,
+  parkToken?: string,
+): Promise<boolean> {
   const { access, context, step, nonce } = scope;
   const record = readDirectorRecord(id, readers);
   if (record?.lateReceiptOnly && (!record.retryAt || Date.parse(record.retryAt) > Date.now()))
@@ -216,7 +222,14 @@ async function recoverOne(scope: CollectionScope, id: string, readers: unknown):
   const bytes = await read(scope, key);
   if (!bytes) {
     if (record?.lateReceiptOnly) {
-      await parkLateDirectorReceipt(access.runs.store.db, context, step, id, record.retryAt!);
+      await parkLateDirectorReceipt(
+        access.runs.store.db,
+        context,
+        step,
+        id,
+        record.retryAt!,
+        parkToken,
+      );
       return false;
     }
     const marker = await readControl(scope, id);

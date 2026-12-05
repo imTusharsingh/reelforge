@@ -1,3 +1,4 @@
+import { parkedRenderTask } from "../../render-task/render-task-journal.js";
 import { supersededText } from "../usage-budget/text-reask.js";
 import { canOwnerConfirmText } from "../usage-budget/text-attempt-owner.js";
 import { completedStages } from "./completed-stages.js";
@@ -287,7 +288,7 @@ export class RunsService {
     await this.artifacts.refreshManifests(context, id);
     const run = await this.store.get(context, id),
       db = this.store.scoped(context);
-    const [steps, envelope, requests, completed, slot] = await Promise.all([
+    const [steps, envelope, requests, completed, slot, heldRender] = await Promise.all([
       db.videoRunStep.findMany({
         where: { runId: id },
         orderBy: [{ key: "asc" }, { attempt: "asc" }],
@@ -301,10 +302,17 @@ export class RunsService {
             select: { id: true },
           })
         : null,
+      context.role === "OWNER" &&
+      ["LOCAL_RENDER_FAILED", "RENDER_SHUTDOWN_CONFIRMED"].includes(run.pauseReason ?? "")
+        ? parkedRenderTask(this.store, context, run)
+        : null,
     ]);
     const cap = pinnedBudget(run).hardCapMinor;
     return {
       run: { ...run, publishingSlotReserved: slot !== null },
+      canCheckStoppedRender:
+        !!heldRender &&
+        (heldRender.verifyBeforeReplacement || run.pauseReason === "LOCAL_RENDER_FAILED"),
       steps: await this.stepViews(context, run, steps),
       envelope,
       pinnedHardCapMinor: cap,

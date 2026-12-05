@@ -34,7 +34,7 @@ import {
   activeSubmissionHold,
   unsettledShots,
 } from "../runs/run-outcomes.js";
-import { AssemblyInterrupted, RenderReconciliationParked } from "./video-run.handlers.js";
+import { AssemblyInterrupted } from "./video-run.handlers.js";
 import { MissingVideoPricing } from "../scene-media/media-prices.js";
 import { transitionLocked } from "../runs/runs.store.js";
 import { InvalidVideoFormat, ShotBillingFailure, ShotMediaFailure } from "./video-run.handlers.js";
@@ -124,7 +124,7 @@ export class VideoRunEngine {
     if (error instanceof DirectorPending) return error.delay;
     if (error instanceof DirectorSubmitted) return directorPollDelayMs;
     if (error instanceof AssemblyInterrupted) {
-      if (error instanceof RenderReconciliationParked) await this.runs.events?.publish(error.event);
+      if (error.event) await this.runs.events?.publish(error.event);
       return error.delay;
     }
     const rejected = isRenderStage(run.state) && savedCaptionRejection(error);

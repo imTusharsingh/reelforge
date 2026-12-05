@@ -39,6 +39,7 @@ export const RunSummariesSchema = z.array(RunSummarySchema);
 export const SavedCaptionPlanDetailSchema = z.enum(["MALFORMED_PLAN", "CAPTIONS_TOO_LONG"]);
 export const RunDetailViewSchema = z.object({
   run: RunSummarySchema,
+  canCheckStoppedRender: z.boolean().optional(),
   steps: z.array(
     z.object({
       id: z.uuid(),

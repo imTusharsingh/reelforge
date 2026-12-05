@@ -109,6 +109,10 @@ describe("render recovery in the mounted run screen", () => {
     expect(host.textContent).not.toContain("Check original render");
     await act(async () => button("Start replacement render")!.click());
     expect(actionBody()).toBe(JSON.stringify({ replaceStoppedRender: attemptId }));
+    Object.assign(data, { canCheckStoppedRender: true });
+    await act(async () => FakeEventSource.instances[0]!.emit("render_shutdown_confirmed", 9));
+    await act(async () => button("Check original render")!.click());
+    expect(actionBody()).toBe(JSON.stringify({ checkOriginalRender: true }));
   });
   it("explains an invalid saved assembly manifest in the run banner", async () => {
     const data = detail();

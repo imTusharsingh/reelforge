@@ -101,7 +101,9 @@ async function main(): Promise<void> {
 
 await main().catch(() => {
   console.error(
-    "Operator evidence did not finish. Check the proof schema, arm identity, audit times and database access, then replay the same proof.",
+    process.argv.slice(2).includes("inventory-director-copies")
+      ? "Usage: inventory-director-copies --workspace <workspace-uuid> [--after <cursor-uuid>] [--apply]"
+      : "Operator evidence did not finish. Check the proof schema, arm identity, audit times and database access, then replay the same proof.",
   );
   process.exitCode = 1;
 });

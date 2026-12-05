@@ -64,7 +64,7 @@ export async function markDispatching(
       };
     },
   );
-  if (result.event.type === "budget_paused") throw new AssemblyInterrupted(null);
+  if (result.event.type === "budget_paused") throw new AssemblyInterrupted(null, result.event);
 }
 
 async function checkDispatchLock(check: () => Promise<void>): Promise<void> {

@@ -42,8 +42,9 @@ export class RunsArtifacts {
   public async hasVerifiedRenderCompletion(
     scope: RenderClaimScope,
     recoverStaged = false,
+    restorePublication = false,
   ): Promise<boolean> {
-    if (recoverStaged) return verifyStoppedRender(this.storage, scope);
+    if (recoverStaged) return verifyStoppedRender(this.storage, scope, restorePublication);
     const completion = await readRenderCompletion(this.storage, scope);
     if (!completion) return false;
     await verifyStagedRender(this.storage, scope, completion);

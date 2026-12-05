@@ -1,3 +1,5 @@
+import { Prisma } from "@reelforge/database";
+import { ReceiptPublicationPending } from "../../render-task/stored-render-task.js";
 import { ConflictException, ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
 import { ECSClient } from "@aws-sdk/client-ecs";
 import { FargateRenderTransport } from "../../render-task/fargate-render.js";
@@ -47,19 +49,25 @@ export async function checkParkedRender(
     throw new ForbiddenException("Workspace owner required to recover the saved render");
   if (confirmed && !replaceStoppedRender && !checkOriginalRender && !retireOriginalRender)
     throw new ConflictException("Explicitly authorize a replacement for the stopped render.");
-  if (!required && !confirmed)
+  const legacy = run.pauseReason === "LOCAL_RENDER_FAILED" && checkOriginalRender;
+  if (!required && !confirmed && !legacy)
     throw new ConflictException("There is no held original render to check.");
   const task = await parkedRenderTask(runs.store, context, run);
   if (!task) throw new ConflictException("The original render is no longer available to check.");
+  if (legacy) {
+    await repairPreviewFailure(runs, context, run, task);
+    return true;
+  }
   if (retireOriginalRender && retireOriginalRender !== task.scope.attemptId)
     throw new ConflictException("Only the displayed exact render can be retired.");
   if (confirmed && !replaceStoppedRender) {
-    if (
-      checkOriginalRender &&
-      task.verifyBeforeReplacement &&
-      (await verifyOriginal(runs, task, true)) === "valid"
-    )
+    if (checkOriginalRender && task.verifyBeforeReplacement) {
+      if ((await verifyOriginal(runs, task, true, true)) !== "valid")
+        throw new ConflictException(
+          "No verified completion is available for this stopped render. You can check again without authorizing a replacement.",
+        );
       await resumeStoppedRender(runs, context, run, task, true);
+    }
     return true;
   }
   if (replaceStoppedRender) {
@@ -72,10 +80,27 @@ export async function checkParkedRender(
     await confirmRenderRetirement(runs, context, run, task);
     return true;
   }
-  const outcome = await verifyOriginal(runs, task);
+  return checkAdoptableRender(runs, context, run, task);
+}
+
+async function checkAdoptableRender(
+  runs: RunsService,
+  context: Context,
+  run: Run,
+  task: ParkedTask,
+): Promise<boolean> {
+  let outcome = await verifyOriginal(runs, task, !!task.reapedAt, true);
+  if (outcome === "invalid" && !task.reapedAt) {
+    const arn = await stoppedArn(runs, task);
+    outcome = await verifyOriginal(runs, task, true, true);
+    if (outcome === "valid") {
+      await resumeStoppedRender(runs, context, run, task, true, arn);
+      return true;
+    }
+  }
   if (outcome === "absent")
     throw new ConflictException(
-      "No saved completion yet. Once the original ECS task stops, you can explicitly retire it.",
+      "No saved completion could be verified. Check for missing media. Once the original ECS task stops, you can explicitly retire it.",
     );
   if (outcome === "invalid")
     throw new ConflictException(
@@ -84,17 +109,82 @@ export async function checkParkedRender(
   return false;
 }
 
+/** Reopen only the original preview coordinator's two stopped-task failures. */
+async function repairPreviewFailure(
+  runs: RunsService,
+  context: Context,
+  run: Run,
+  task: ParkedTask,
+): Promise<void> {
+  const taskArn = await stoppedArn(runs, task);
+  const reason = task.adoptAfterExpiry ? RENDER_RECONCILIATION_REQUIRED : RENDER_SHUTDOWN_CONFIRMED;
+  const saved = await runs.store.mutate(
+    context,
+    run.id,
+    "render_preview_recovered",
+    async (db, current, tx) => {
+      assertRenderRevision(run, current, "LOCAL_RENDER_FAILED");
+      const exact = await parkedRenderTask({ db: tx, scoped: () => db }, context, current);
+      if (
+        !exact ||
+        exact.scope.attemptId !== task.scope.attemptId ||
+        exact.scope.inputChecksumSha256 !== task.scope.inputChecksumSha256
+      )
+        throw new ConflictException("The saved preview render changed");
+      const held = await tx.runRenderTask.updateMany({
+        where: {
+          ...renderTaskIdentity(task.scope),
+          taskArn,
+          adoptAfterExpiry: task.adoptAfterExpiry,
+          verifyBeforeReplacement: task.verifyBeforeReplacement,
+          stopRequestedAt: { not: null },
+        },
+        data: {
+          reapedAt: exact.reapedAt ?? new Date(),
+          reconciliationBlockedAt: new Date(),
+          replacementAuthorizedActorId: null,
+        },
+      });
+      if (!held.count) throw new ConflictException("The original render changed");
+      const stage = await db.videoRunStep.updateMany({
+        where: { id: task.scope.stageId, runId: run.id, state: "FAILED" },
+        data: { state: "RUNNING", finishedAt: null, error: Prisma.DbNull },
+      });
+      if (!stage.count) throw new ConflictException("The failed assembly changed");
+      await db.videoRun.updateMany({ where: { id: run.id }, data: { pauseReason: reason } });
+      return {
+        value: null,
+        payload: { reason, attemptId: task.scope.attemptId },
+        stepId: task.scope.stageId,
+      };
+    },
+  );
+  await runs.events?.publish(saved.event);
+}
+
 async function verifyOriginal(
   runs: RunsService,
   task: ParkedTask,
   recoverStaged = false,
+  restorePublication = false,
 ): Promise<"valid" | "absent" | "invalid"> {
   try {
-    return (await runs.artifacts.hasVerifiedRenderCompletion(task.scope, recoverStaged))
+    return (await runs.artifacts.hasVerifiedRenderCompletion(
+      task.scope,
+      recoverStaged,
+      restorePublication,
+    ))
       ? "valid"
       : "absent";
   } catch (error) {
-    if (error instanceof InvalidRenderOutput || error instanceof StorageObjectNotFoundError)
+    if (error instanceof ReceiptPublicationPending)
+      throw new ConflictException(
+        "The original render has a receipt write outstanding. Check original render to recover its saved receipt before replacing it.",
+      );
+    if (
+      !recoverStaged &&
+      (error instanceof InvalidRenderOutput || error instanceof StorageObjectNotFoundError)
+    )
       return "invalid";
     throw new ServiceUnavailableException(
       "Couldn’t read the saved render. Check storage access and try again.",
@@ -162,23 +252,32 @@ async function resumeStoppedRender(
   run: Run,
   task: ParkedTask,
   adopt: boolean,
+  observedStoppedArn?: string,
 ): Promise<void> {
   const saved = await runs.store.mutate(context, run.id, "resumed", async (db, current, tx) => {
-    assertRenderRevision(run, current, RENDER_SHUTDOWN_CONFIRMED);
+    assertRenderRevision(
+      run,
+      current,
+      observedStoppedArn ? RENDER_RECONCILIATION_REQUIRED : RENDER_SHUTDOWN_CONFIRMED,
+    );
     await assertAssemblyResumable(db, current);
     if (await unresolvedSubmissionHold(db, tx, current))
       throw new ConflictException("Reconcile existing provider work before replacing the render.");
     const authorized = await tx.runRenderTask.updateMany({
       where: {
         ...renderTaskIdentity(task.scope),
-        taskArn: task.taskArn,
-        adoptAfterExpiry: false,
+        taskArn: observedStoppedArn ?? task.taskArn,
+        adoptAfterExpiry: task.adoptAfterExpiry,
         verifyBeforeReplacement: task.verifyBeforeReplacement,
-        reapedAt: { not: null },
+        ...(observedStoppedArn ? { stopRequestedAt: { not: null } } : { reapedAt: { not: null } }),
         replacementAuthorizedActorId: null,
       },
       data: adopt
-        ? { adoptAfterExpiry: true, verifyBeforeReplacement: false }
+        ? {
+            adoptAfterExpiry: true,
+            verifyBeforeReplacement: false,
+            ...(observedStoppedArn && { reapedAt: task.reapedAt ?? new Date() }),
+          }
         : { replacementAuthorizedActorId: context.userId },
     });
     if (!authorized.count) throw new ConflictException("The stopped render changed");

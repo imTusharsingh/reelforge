@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { RunsStore } from "../modules/runs/runs.store.js";
 import {
@@ -107,9 +108,38 @@ export const claimSchema = z.strictObject({
 });
 export const stageInput = z.object({ standaloneRender: claimSchema.optional() }).passthrough();
 
+/** Older coordinators could commit a bare replacement UUID while spending the original grant. */
+export async function retiredBeforeBareClaim(
+  tx: Transaction,
+  run: Run,
+  stageId: string,
+): Promise<z.infer<typeof claimSchema> | null> {
+  const last = await tx.runRenderTask.findFirst({
+    where: { workspaceId: run.workspaceId, runId: run.id, stageId },
+    orderBy: [{ admittedAt: "desc" }, { attemptId: "desc" }],
+  });
+  if (!last?.reapedAt || last.adoptAfterExpiry) return null;
+  const dispatch = dispatchSchema.parse(last.launch);
+  return {
+    attemptId: last.attemptId,
+    inputChecksumSha256: last.inputChecksum,
+    consumed: false,
+    dispatch: { ...dispatch, ...(last.taskArn && { taskArn: fargateTaskArn.parse(last.taskArn) }) },
+  };
+}
+
+export const legacyRenderFailure = z.object({
+  code: z.literal("LOCAL_RENDER_FAILED"),
+  localRenderFailures: z.int().positive(),
+  message: z.enum([
+    "The expired render has no saved completion. Reconcile the original task before starting another render.",
+    "The render task stopped without an output.",
+  ]),
+});
+
 /** Only an owner checking this exact stopped automatic claim may look for its staged receipt. */
 export async function parkedRenderTask(
-  store: Pick<RunsStore, "db" | "scoped">,
+  store: Pick<RunsStore, "scoped"> & { db: Pick<Transaction, "runRenderTask"> },
   context: Context,
   run: Pick<Run, "id" | "pauseReason" | "state">,
 ): Promise<{
@@ -120,15 +150,19 @@ export async function parkedRenderTask(
   launch: unknown;
   reapedAt: Date | null;
 } | null> {
+  const legacy = run.pauseReason === "LOCAL_RENDER_FAILED";
   if (
     run.state !== "ASSEMBLING" ||
-    ![RENDER_RECONCILIATION_REQUIRED, RENDER_SHUTDOWN_CONFIRMED].includes(run.pauseReason ?? "")
+    (!legacy &&
+      ![RENDER_RECONCILIATION_REQUIRED, RENDER_SHUTDOWN_CONFIRMED].includes(run.pauseReason ?? ""))
   )
     return null;
   const stage = await store.scoped(context).videoRunStep.findFirst({
-    where: { runId: run.id, key: "ASSEMBLING", state: "RUNNING", attempt: 1 },
-    select: { id: true, input: true },
+    where: { runId: run.id, key: "ASSEMBLING", state: legacy ? "FAILED" : "RUNNING", attempt: 1 },
+    select: { id: true, input: true, error: true, finishedAt: true },
   });
+  if (legacy && (!stage?.finishedAt || !legacyRenderFailure.safeParse(stage.error).success))
+    return null;
   const claim = stageInput.safeParse(stage?.input).data?.standaloneRender;
   if (!stage || !claim?.dispatch || claim.consumed) return null;
   const scope = {
@@ -142,11 +176,13 @@ export async function parkedRenderTask(
     where: {
       ...renderTaskIdentity(scope),
       stopRequestedAt: { not: null },
-      OR: [
-        { reconciliationBlockedAt: { not: null } },
-        { cleanupBlockedAt: { not: null } },
-        { reapedAt: { not: null }, adoptAfterExpiry: false },
-      ],
+      ...(!legacy && {
+        OR: [
+          { reconciliationBlockedAt: { not: null } },
+          { cleanupBlockedAt: { not: null } },
+          { reapedAt: { not: null }, adoptAfterExpiry: false },
+        ],
+      }),
     },
     select: {
       adoptAfterExpiry: true,
@@ -156,5 +192,9 @@ export async function parkedRenderTask(
       reapedAt: true,
     },
   });
-  return task ? { scope, ...task } : null;
+  if (!task) return null;
+  const { taskArn, ...admission } = claim.dispatch;
+  if (!isDeepStrictEqual(task.launch, admission) || (taskArn && task.taskArn !== taskArn))
+    return null;
+  return { scope, ...task };
 }

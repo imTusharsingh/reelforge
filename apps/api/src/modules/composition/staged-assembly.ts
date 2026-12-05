@@ -1,14 +1,23 @@
-import { verifyStoppedRender } from "../../render-task/stored-render-task.js";
+import { renderAccessDenied } from "../../render-task/fargate-render.js";
+import { RENDER_SHUTDOWN_CONFIRMED } from "../runs/run-render-stage.js";
+import {
+  ReceiptPublicationPending,
+  verifyStoppedRender,
+} from "../../render-task/stored-render-task.js";
 import type { MediaReceipt } from "@reelforge/contracts";
 import { InvalidRenderOutput, readStagedRender } from "../../render-task/render-task-result.js";
 import { runRenderTask } from "../../render-task/render-task.js";
 import {
   claimAssemblyRender,
+  currentClaim,
   parkFargateRender,
   type RenderClaimScope,
 } from "../../render-task/run-render-claim.js";
 import { StorageObjectNotFoundError, type StoragePort } from "../asset/storage/storage.port.js";
-import { AssemblyInterrupted } from "../orchestration/video-run.handlers.js";
+import {
+  AssemblyInterrupted,
+  RenderReconciliationParked,
+} from "../orchestration/video-run.handlers.js";
 import type { RunsStore } from "../runs/runs.store.js";
 import type { Context, Run, Scoped } from "../runs/runs.types.js";
 import { fargateAssembly } from "./fargate-assembly.js";
@@ -58,7 +67,7 @@ export async function stagedAssembly(request: Request): Promise<{
       language: inputs.language,
       pace: inputs.pace,
     },
-    await checkReplacement(request, storage, stage.id),
+    await checkReplacement({ ...request, run: snapshot }, storage, stage.id),
   );
   try {
     const result =
@@ -92,17 +101,18 @@ async function checkReplacement(
   storage: StoragePort,
   stageId: string,
 ): Promise<{ attemptId: string; valid: boolean } | null> {
+  const referenceIdentity = {
+    workspaceId: context.workspaceId,
+    runId: run.id,
+    stageId,
+    verifyBeforeReplacement: true,
+    replacementAuthorizedActorId: { not: null },
+    reapedAt: { not: null },
+    adoptAfterExpiry: false,
+  };
   const grant = await store.db.runRenderTask.findFirst({
-    where: {
-      workspaceId: context.workspaceId,
-      runId: run.id,
-      stageId,
-      verifyBeforeReplacement: true,
-      replacementAuthorizedActorId: { not: null },
-      reapedAt: { not: null },
-      adoptAfterExpiry: false,
-    },
-    select: { attemptId: true, inputChecksum: true },
+    where: referenceIdentity,
+    select: { attemptId: true, inputChecksum: true, replacementAuthorizedActorId: true },
   });
   if (!grant) return null;
   const reference = {
@@ -111,13 +121,37 @@ async function checkReplacement(
     attemptId: grant.attemptId,
     inputChecksumSha256: grant.inputChecksum,
   };
-  try {
-    return { attemptId: grant.attemptId, valid: await verifyStoppedRender(storage, reference) };
-  } catch (error) {
-    if (error instanceof InvalidRenderOutput || error instanceof StorageObjectNotFoundError)
-      return { attemptId: grant.attemptId, valid: false };
-    throw new AssemblyInterrupted(120_000);
+  for (let probe = 0; probe < 2; probe++) {
+    try {
+      return { attemptId: grant.attemptId, valid: await verifyStoppedRender(storage, reference) };
+    } catch (error) {
+      if (renderAccessDenied(error) || error instanceof ReceiptPublicationPending) break;
+    }
   }
+  const { event } = await store.mutate(
+    context,
+    run.id,
+    "render_shutdown_confirmed",
+    async (db, current, tx) => {
+      if (current.revision !== run.revision) throw new AssemblyInterrupted(0);
+      await currentClaim(db, current, { ...reference, stageId });
+      const held = await tx.runRenderTask.updateMany({
+        where: { ...referenceIdentity, ...grant },
+        data: { replacementAuthorizedActorId: null },
+      });
+      if (!held.count) throw new AssemblyInterrupted(0);
+      await db.videoRun.updateMany({
+        where: { id: run.id },
+        data: { pauseReason: RENDER_SHUTDOWN_CONFIRMED },
+      });
+      return {
+        value: null,
+        payload: { reason: RENDER_SHUTDOWN_CONFIRMED, attemptId: grant.attemptId },
+        stepId: stageId,
+      };
+    },
+  );
+  throw new RenderReconciliationParked(event);
 }
 
 function pinned(receipt: MediaReceipt): Pick<MediaReceipt, "objectKey" | "checksumSha256"> {

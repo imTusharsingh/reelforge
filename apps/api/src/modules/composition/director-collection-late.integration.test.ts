@@ -8,6 +8,7 @@ import {
   startDirectorCollection,
   stopDirectorReader,
 } from "../usage-budget/text-director-intent.js";
+import * as delivery from "../usage-budget/text-attempt-delivery.js";
 import * as intent from "../usage-budget/text-director-intent.js";
 import { inventoryDirectorCopies } from "../usage-budget/text-director-copy-cutover.js";
 import { recoverDirectorCollectionSpool } from "../usage-budget/text-director-collection.js";
@@ -82,6 +83,59 @@ describe.skipIf(!process.env.DATABASE_URL)("director result control and late rec
     expect(provider.post).toHaveBeenCalledOnce();
   });
 
+  it("accepts the exact foreign reader handoff when the result PUT fails and the terminal ingest loses its commit reply", async () => {
+    const f = await acceptedDirector(fixture);
+    const { t, provider, step } = f;
+    provider.read.mockRejectedValueOnce(expired());
+    await t.planning.recoverText(t.context);
+    let id = "";
+    provider.read.mockImplementationOnce(async () => {
+      const row = await workRow(f);
+      id = row.directorCollections[0]!;
+      await t.db.textRecoveryWork.update({
+        where: workWhere(f),
+        data: {
+          directorReaderIdentities: {
+            [id]: {
+              ...readDirectorRecord(id, row.directorReaderIdentities),
+              reader: { incarnation: randomUUID(), pid: process.pid, platform: process.platform },
+            },
+          },
+        },
+      });
+      return terminal();
+    });
+    const ingest = delivery.ingestTextObservation;
+    const write = t.artifacts.writeTextSpool.bind(t.artifacts);
+    const copy = vi.spyOn(t.artifacts, "writeTextSpool").mockImplementation(async (...args) => {
+      if (args[1].includes("/collections/")) throw new Error("Result PUT failed");
+      return write(...args);
+    });
+    const lost = vi
+      .spyOn(delivery, "ingestTextObservation")
+      .mockImplementationOnce(async (...args) => {
+        await ingest(...args);
+        throw new Error("Commit reply lost");
+      });
+    try {
+      await t.runs.probeHeldDirector!(t.context, t.run.id, step.id);
+      expect(lost.mock.calls[0]?.[5]).toBe(id);
+      expect(copy.mock.calls.some(([, key]) => key.endsWith(`/collections/${id}.json`))).toBe(true);
+    } finally {
+      lost.mockRestore();
+      copy.mockRestore();
+    }
+    expect(await workRow(f)).toMatchObject({
+      directorCollections: [],
+      directorCollectionCleanup: [id],
+    });
+    await t.engine.recover({ settlementsOnly: true });
+    await confirmOnce(f);
+    await t.engine.recover({ settlementsOnly: true });
+    expect(provider.post).toHaveBeenCalledOnce();
+    expect(await t.db.textRecoveryWork.count({ where: { attemptId: step.id } })).toBe(0);
+  });
+
   it.each(["promoted", "prepared", "already finalized"] as const)(
     "reconciles an unacknowledged authorization and failed finish when the token is %s",
     async (outcome) => {
@@ -127,6 +181,16 @@ describe.skipIf(!process.env.DATABASE_URL)("director result control and late rec
       expect(provider.read).toHaveBeenCalledOnce();
       const key = `runs/text-evidence/${step.id}/${armNonce}/collection-control/${id}.json`;
       expect((await t.artifacts.readTextSpool(t.context, key)).toString()).toBe("unwritten");
+      if (outcome === "prepared") {
+        const page = { workspaceId: step.workspaceId, apply: false };
+        const preview = await inventoryDirectorCopies(t.db, t.storage, page);
+        expect(preview).toMatchObject({ matched: 1, preparations: 1, retained: 0 });
+        expect((await workRow(f)).preparedDirectorCollections).toContain(id);
+        expect(await inventoryDirectorCopies(t.db, t.storage, { ...page, apply: true })).toEqual(
+          preview,
+        );
+        expect((await workRow(f)).preparedDirectorCollections).not.toContain(id);
+      }
       provider.read.mockResolvedValueOnce(terminal());
       await t.runs.probeHeldDirector!(t.context, t.run.id, step.id);
       await t.engine.recover({ settlementsOnly: true });
@@ -207,10 +271,18 @@ describe.skipIf(!process.env.DATABASE_URL)("director result control and late rec
       provider.read.mockRejectedValue(expired());
       await makeLateWatchDue(f, id);
       await t.engine.recover({ settlementsOnly: true });
+      const dormant = await workRow(f);
+      expect(dormant.dormant).toBe(true);
+      const version = (): Promise<Array<{ version: string }>> =>
+        t.db.$queryRaw<
+          Array<{ version: string }>
+        >`SELECT xmin::text AS version FROM text_recovery_work WHERE attempt_id = ${step.id}::uuid`;
+      const parkedVersion = await version();
       const reads = vi.spyOn(t.artifacts, "readTextSpool");
       try {
         for (let i = 0; i < 3; i++) await t.engine.recover({ settlementsOnly: true });
         expect(reads).not.toHaveBeenCalled();
+        expect(await version()).toEqual(parkedVersion);
       } finally {
         reads.mockRestore();
       }

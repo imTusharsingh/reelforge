@@ -7,7 +7,7 @@ import {
   reportSweepFailure,
 } from "./text-attempt-delivery.js";
 import { recoverDirectorCollectionSpool } from "./text-director-collection.js";
-import { retirePreparedDirectorCollections } from "./text-director-intent.js";
+import { readDirectorRecord, retirePreparedDirectorCollections } from "./text-director-intent.js";
 import { foldTextAttempt } from "./text-attempt-fold.js";
 import {
   appendTextEvidence,
@@ -32,6 +32,7 @@ export async function recoverTextEvidence(
   const db = access.runs.store.db;
   const rows = await db.textRecoveryWork.findMany({
     where: {
+      dormant: false,
       workspaceId: context.workspaceId,
       // Folding a live PREPARED sender could change its authorization revision.
       attempt: { textEvidence: { some: { kind: { in: ["ARMED", "NOT_DISPATCHED"] } } } },
@@ -61,27 +62,79 @@ async function rotateDeferredWork(db: Database, row: WorkIdentity): Promise<void
   // Deferred rows rotate to the tail, even across worker restarts. A new token stays due.
   await db.$executeRaw`UPDATE text_recovery_work SET last_probed_at = clock_timestamp()
     WHERE workspace_id = ${row.workspaceId}::uuid AND attempt_id = ${row.attemptId}::uuid
-    AND token = ${row.token}::uuid`.catch((error: unknown) =>
+    AND token = ${row.token}::uuid AND NOT dormant`.catch((error: unknown) =>
     reportSweepFailure(row.attemptId, error),
   );
 }
 
+type RecoveryRow = WorkIdentity & {
+  attempt: Step;
+  hasSpool: boolean;
+  directorCollections: readonly string[];
+  directorReaderIdentities: unknown;
+  directorCollectionCleanup: readonly string[];
+  preparedDirectorCollections: readonly string[];
+};
+
 async function processRecoveryWork(
   access: MediaAccess,
   context: Context,
-  row: WorkIdentity & {
-    attempt: Step;
-    hasSpool: boolean;
-    directorCollections: readonly string[];
-    directorReaderIdentities: unknown;
-    directorCollectionCleanup: readonly string[];
-    preparedDirectorCollections: readonly string[];
-  },
+  row: RecoveryRow,
   archived: boolean,
 ): Promise<boolean> {
   const { attempt } = row;
   const state = await applyTextObservation(access, context, attempt);
   const { armNonce } = state;
+  const senderPending = await recoverSender(access, context, row, state);
+  const canPark =
+    !row.hasSpool &&
+    !senderPending &&
+    !row.preparedDirectorCollections.length &&
+    !row.directorCollectionCleanup.length;
+  if (
+    canPark &&
+    row.directorCollections.length &&
+    row.directorCollections.every((id) => {
+      const record = readDirectorRecord(id, row.directorReaderIdentities);
+      return record?.lateReceiptOnly && !record.retryAt;
+    })
+  ) {
+    await access.runs.store.db.textRecoveryWork.updateMany({
+      where: workIdentity(row),
+      data: { dormant: true },
+    });
+    return false;
+  }
+  const pending = await recoverDirectorCollectionSpool(
+    access,
+    context,
+    attempt,
+    armNonce,
+    row,
+    canPark ? row.token : undefined,
+  );
+  if (row.preparedDirectorCollections.length) {
+    if (armNonce)
+      await retirePreparedDirectorCollections(
+        access.runs.store.db,
+        context,
+        attempt,
+        armNonce,
+        archived,
+      );
+    return false; // Only a later pass with the fresh token can delete the work row.
+  }
+  return !pending && !senderPending;
+}
+
+async function recoverSender(
+  access: MediaAccess,
+  context: Context,
+  row: RecoveryRow,
+  state: TextAttemptState,
+): Promise<boolean> {
+  const { armNonce } = state;
+  const { attempt } = row;
   const senderSpool =
     armNonce && !armNonce.startsWith("legacy:") && (row.hasSpool || awaitsSender(state))
       ? armNonce
@@ -97,19 +150,7 @@ async function processRecoveryWork(
         data: { hasSpool: false },
       });
   }
-  const pending = await recoverDirectorCollectionSpool(access, context, attempt, armNonce, row);
-  if (row.preparedDirectorCollections.length) {
-    if (armNonce)
-      await retirePreparedDirectorCollections(
-        access.runs.store.db,
-        context,
-        attempt,
-        armNonce,
-        archived,
-      );
-    return false; // Only a later pass with the fresh token can delete the work row.
-  }
-  return !pending && !senderPending;
+  return senderPending;
 }
 
 function awaitsSender(state: TextAttemptState): boolean {
@@ -130,6 +171,7 @@ async function recoverPreparations(
   const db = access.runs.store.db;
   const pending = await db.textRecoveryWork.findMany({
     where: {
+      dormant: false,
       workspaceId: context.workspaceId,
       attempt: {
         key: { startsWith: "media:text:" },

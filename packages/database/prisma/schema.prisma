@@ -2777,6 +2777,7 @@ model RunRenderTask {
 }
 
 model TextRecoveryWork {
+  dormant Boolean @default(false)
   workspaceId String @map("workspace_id") @db.Uuid
   attemptId String @map("attempt_id") @db.Uuid
   token String @default(dbgenerated("gen_random_uuid()")) @db.Uuid

@@ -16,7 +16,7 @@ export async function inventoryDirectorCopies(
   db: Database,
   storage: StoragePort,
   options: { workspaceId: string; after?: string; apply: boolean },
-): Promise<{ matched: number; retained: number; next: string | null }> {
+): Promise<{ matched: number; preparations?: number; retained: number; next: string | null }> {
   const { workspaceId, after, apply } = options;
   if (!storage.listDirectorCopies) throw new Error("Storage has no director copy inventory");
   const limit = 50;
@@ -31,6 +31,7 @@ export async function inventoryDirectorCopies(
     orderBy: { id: "asc" },
     take: limit,
   });
+  let preparations = 0;
   let matched = 0;
   let retained = 0;
   for (const { id: attemptId } of attempts) {
@@ -44,9 +45,15 @@ export async function inventoryDirectorCopies(
       apply,
     );
     matched += counts.matched;
+    preparations += counts.preparations ?? 0;
     retained += counts.retained;
   }
-  return { matched, retained, next: attempts.length === limit ? attempts.at(-1)!.id : null };
+  return {
+    matched,
+    ...(preparations && { preparations }),
+    retained,
+    next: attempts.length === limit ? attempts.at(-1)!.id : null,
+  };
 }
 
 async function inventoryAttempt(
@@ -54,7 +61,7 @@ async function inventoryAttempt(
   list: NonNullable<StoragePort["listDirectorCopies"]>,
   identity: { workspaceId: string; attemptId: string },
   apply: boolean,
-): Promise<{ matched: number; retained: number }> {
+): Promise<{ matched: number; preparations?: number; retained: number }> {
   const { workspaceId, attemptId } = identity;
   let matched = 0,
     retained = 0;
@@ -96,7 +103,11 @@ async function inventoryAttempt(
     matched++;
   }
   const controls = await inventoryControls(db, list, identity, armNonce, apply);
-  return { matched: matched + controls.matched, retained: retained + controls.retained };
+  return {
+    ...controls,
+    matched: matched + controls.matched,
+    retained: retained + controls.retained,
+  };
 }
 
 async function readCopy(copy: DirectorCopy): Promise<unknown> {
@@ -125,11 +136,12 @@ async function inventoryControls(
   identity: { workspaceId: string; attemptId: string },
   armNonce: string,
   apply: boolean,
-): Promise<{ matched: number; retained: number }> {
+): Promise<{ matched: number; preparations?: number; retained: number }> {
   const { workspaceId, attemptId } = identity;
   const prefix = `runs/text-evidence/${attemptId}/${armNonce}/collection-control`;
   let matched = 0,
     retained = 0;
+  const preparations = new Set<string>();
   for await (const copy of list({ workspaceId, objectKey: prefix })) {
     const id = copy.objectKey.slice(prefix.length + 1, -5);
     if (copy.objectKey !== `${prefix}/${id}.json` || !z.uuid().safeParse(id).success) continue;
@@ -139,27 +151,40 @@ async function inventoryControls(
     });
     if (!body) continue;
     const marker = body.toString("utf8");
-    if (marker === "unwritten" && apply) {
-      // Authorization may have rolled back. Only remove this preparation.
-      await db.$executeRaw`
-        UPDATE text_recovery_work SET prepared_director_collections = array_remove(prepared_director_collections, ${id}::uuid),
-               token = gen_random_uuid()
-         WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${attemptId}::uuid
-           AND ${id}::uuid = ANY(prepared_director_collections)
-      `;
-    }
-    // Read membership after observing the control. IDs are allocated before publication
-    // and never reused, so absence here proves retirement even if finish lost its ACK.
-    if (
-      (await trackedReader(db, identity, id)) ||
-      (marker !== "unwritten" && marker !== "started")
-    ) {
+    if (marker !== "unwritten" && marker !== "started") {
       retained++;
       continue;
     }
+    const row = await db.textRecoveryWork.findUnique({
+      where: { workspaceId_attemptId: identity },
+    });
+    if (row?.directorCollections.includes(id) || row?.directorCollectionCleanup.includes(id)) {
+      retained++;
+      continue;
+    }
+    if (row?.preparedDirectorCollections.includes(id)) {
+      if (marker !== "unwritten") {
+        retained++;
+        continue;
+      }
+      if (apply) {
+        const removed = await db.$executeRaw`
+          UPDATE text_recovery_work SET prepared_director_collections = array_remove(prepared_director_collections, ${id}::uuid),
+                 token = gen_random_uuid()
+           WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${attemptId}::uuid
+             AND ${id}::uuid = ANY(prepared_director_collections)
+             AND NOT (${id}::uuid = ANY(director_collections) OR ${id}::uuid = ANY(director_collection_cleanup))
+        `;
+        if (!removed) {
+          retained++;
+          continue;
+        }
+      }
+      preparations.add(id);
+    }
     if (!apply || (await retireCopy(copy))) matched++;
   }
-  return { matched, retained };
+  return { matched, retained, ...(preparations.size && { preparations: preparations.size }) };
 }
 
 function trackedReader(

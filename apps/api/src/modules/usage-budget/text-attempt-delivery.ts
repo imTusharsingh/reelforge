@@ -14,7 +14,11 @@ import {
 } from "./text-attempt-store.js";
 import { foldTextAttempt } from "./text-attempt-fold.js";
 import { maybeCompleteTextCancellation } from "./text-attempt-cancel.js";
-import { readDirectorRecord, requireLiveDirectorWriter } from "./text-director-intent.js";
+import {
+  finishDirectorCollection,
+  readDirectorRecord,
+  requireLiveDirectorWriter,
+} from "./text-director-intent.js";
 export const observationSchema = z.object({
   kind: z.enum([
     "NOT_DISPATCHED",
@@ -120,6 +124,8 @@ export async function ingestTextObservation(
       data,
       eventKey: observationKey(nonce, kind),
     });
+    if (directorCollectionId)
+      await finishDirectorCollection(tx, context, current, directorCollectionId, true);
   });
 }
 

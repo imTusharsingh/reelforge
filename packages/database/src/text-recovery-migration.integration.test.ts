@@ -195,3 +195,39 @@ it.skipIf(!process.env.DATABASE_URL)(
     }
   },
 );
+
+it.skipIf(!process.env.DATABASE_URL)(
+  "keeps parked preview work dormant on migration replay and wakes it on the next evidence token",
+  async () => {
+    const adapter = await new PrismaPg({ connectionString: process.env.DATABASE_URL }).connect();
+    const connection = await adapter.underlyingDriver().connect();
+    const schema = `director_dormant_${randomUUID().replaceAll("-", "")}`;
+    try {
+      await connection.query(
+        `CREATE SCHEMA ${schema}; SET search_path TO ${schema}; CREATE TABLE text_recovery_work(token uuid); INSERT INTO text_recovery_work VALUES(gen_random_uuid())`,
+      );
+      const migration = await sql("20261205010000_park_dormant_text_recovery");
+      await connection.query(migration);
+      expect((await connection.query("SELECT dormant FROM text_recovery_work")).rows).toEqual([
+        { dormant: false },
+      ]);
+      await connection.query("UPDATE text_recovery_work SET dormant = true");
+      await connection.query(migration);
+      expect((await connection.query("SELECT dormant FROM text_recovery_work")).rows).toEqual([
+        { dormant: true },
+      ]);
+      expect(
+        (
+          await connection.query(
+            "UPDATE text_recovery_work SET token = gen_random_uuid() RETURNING dormant",
+          )
+        ).rows,
+      ).toEqual([{ dormant: false }]);
+    } finally {
+      await connection.query("ROLLBACK");
+      await connection.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      connection.release();
+      await adapter.dispose();
+    }
+  },
+);

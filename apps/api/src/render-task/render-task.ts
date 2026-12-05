@@ -59,6 +59,7 @@ export async function runRenderTask(
   input: unknown,
   renderer: Pick<MediaRenderer, "renderFromAssets">,
   storage: Pick<StoragePort, "putObject">,
+  authorizeReceipt?: (body: Buffer) => Promise<void>,
 ): Promise<StoragePutResult> {
   const task = renderTaskSchema.parse(input);
   const { workspaceId, runId, attemptId, clips, narration, music, transcript, language, pace } =
@@ -101,5 +102,6 @@ export async function runRenderTask(
   // different bytes at a key, and partial writes aren't visible as completed jobs.
   const receipt = Buffer.from(JSON.stringify(result));
   if (receipt.length > maxRenderReceiptBytes) throw new Error("Render receipt is too large");
+  await authorizeReceipt?.(receipt);
   return write(receipt, "application/json");
 }

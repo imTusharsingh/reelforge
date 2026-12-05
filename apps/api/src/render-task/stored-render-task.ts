@@ -13,6 +13,7 @@ import {
   parseRenderJson,
   stagingKey,
   verifyStagedRender,
+  renderResultSchema,
 } from "./render-task-result.js";
 import { renderTaskChecksum, renderTaskSchema, runRenderTask } from "./render-task.js";
 
@@ -24,6 +25,7 @@ export const taskReference = z.object({
   inputChecksumSha256: checksumSha256,
 });
 type Reference = z.infer<typeof taskReference>;
+type JsonKind = "input" | "completion" | "publication";
 type Reader = Pick<StoragePort, "openObject">;
 const pointer = z.strictObject({
   objectKey: z.string().max(200),
@@ -65,34 +67,142 @@ export async function readRenderCompletion(
   return saved;
 }
 
-/** After ECS shutdown, the receipt for every issued completion PUT is already
- * durably staged. This also recovers writers from before conditional publication. */
 export async function verifyStoppedRender(
   storage: StoragePort,
   reference: Reference,
+  restorePublication = false,
 ): Promise<boolean> {
-  const existing = await readRenderCompletion(storage, reference);
-  if (existing) {
-    await verifyStagedRender(storage, reference, existing);
-    return true;
+  return !!(await stoppedRenderReceipt(storage, reference, restorePublication));
+}
+
+function invalidOrMissing(error: unknown): boolean {
+  return error instanceof InvalidRenderOutput || error instanceof StorageObjectNotFoundError;
+}
+
+/** Only after shutdown. A failed primary pointer never masks uniquely verifiable staged output. */
+export async function stoppedRenderReceipt(
+  storage: StoragePort,
+  reference: Reference,
+  restorePublication = false,
+): Promise<StoragePutResult | null> {
+  try {
+    const existing = await readRenderCompletion(storage, reference);
+    if (existing) {
+      await verifyStagedRender(storage, reference, existing);
+      return existing;
+    }
+  } catch (error) {
+    if (!invalidOrMissing(error)) throw error;
   }
   if (!storage.listRenderReceipts) throw new Error("Render receipt inventory is unavailable");
   const objectKey = `render-staging/${reference.runId}/${reference.attemptId}`;
+  const verified = new Map<string, StoragePutResult>();
   for await (const receipt of storage.listRenderReceipts(
     { workspaceId: reference.workspaceId, objectKey },
     maxRenderReceiptBytes,
   )) {
     try {
       await verifyStagedRender(storage, reference, receipt);
+      verified.set(receipt.checksumSha256, receipt);
     } catch (error) {
-      if (error instanceof InvalidRenderOutput || error instanceof StorageObjectNotFoundError)
-        continue;
-      throw error;
+      if (!invalidOrMissing(error)) throw error;
     }
-    await publishCompletion(storage, reference, receipt);
-    return true;
   }
-  return false;
+  const intent = await closePublication(storage, reference, restorePublication);
+  if (intent && !verified.has(intent.checksumSha256)) {
+    try {
+      await verifyStagedRender(storage, reference, intent);
+      verified.set(intent.checksumSha256, intent);
+    } catch (error) {
+      if (!invalidOrMissing(error)) throw error;
+    }
+  }
+  if (verified.size > 1)
+    throw new Error("Multiple verified render receipts require reconciliation");
+  return verified.values().next().value ?? null;
+}
+
+async function receiptExists(
+  storage: StoragePort,
+  reference: Reference,
+  receipt: StoragePutResult,
+): Promise<boolean> {
+  if (!storage.openObject) throw new Error("Render recovery requires bounded reads");
+  const reader = await storage
+    .openObject({
+      workspaceId: reference.workspaceId,
+      objectKey: receipt.objectKey,
+    })
+    .catch((error: unknown) => {
+      if (error instanceof StorageObjectNotFoundError) return null;
+      throw error;
+    });
+  if (!reader) return false;
+  await reader.close();
+  return true;
+}
+
+export class ReceiptPublicationPending extends Error {}
+
+const closed = Buffer.from("closed");
+
+async function reservePublication(
+  storage: Reader & Pick<StoragePort, "putObject">,
+  reference: Reference,
+  bytes: Buffer,
+): Promise<Buffer> {
+  try {
+    await putJson(storage, reference, "publication", bytes);
+    return bytes;
+  } catch (error) {
+    if (!(error instanceof StorageObjectAlreadyExistsError)) throw error;
+    return readSmallJson(storage, reference, "publication", maxRenderReceiptBytes * 2);
+  }
+}
+
+/** Either shutdown closes the slot first or the renderer's exact digest wins.
+ * An outstanding receipt is checked by key, independent of listing visibility. */
+async function closePublication(
+  storage: StoragePort,
+  reference: Reference,
+  restore: boolean,
+): Promise<StoragePutResult | null> {
+  const bytes = await reservePublication(storage, reference, closed);
+  if (bytes.equals(closed)) return null;
+  const { checksumSha256: digest, receipt } = parseRenderJson(
+    z.strictObject({ checksumSha256, receipt: z.string() }),
+    bytes,
+  );
+  const body = Buffer.from(receipt, "base64");
+  const manifest = parseRenderJson(renderResultSchema, body);
+  if (
+    sha256Hex(body) !== digest ||
+    manifest.workspaceId !== reference.workspaceId ||
+    manifest.runId !== reference.runId ||
+    manifest.attemptId !== reference.attemptId ||
+    manifest.inputChecksumSha256 !== reference.inputChecksumSha256
+  )
+    throw new Error("Scoped render publication intent failed verification");
+  const result = {
+    objectKey: stagingKey(reference.runId, reference.attemptId, digest),
+    byteSize: body.length,
+    checksumSha256: digest,
+  };
+  if (!(await receiptExists(storage, reference, result))) {
+    if (!restore) throw new ReceiptPublicationPending();
+    try {
+      await storage.putObject({
+        workspaceId: reference.workspaceId,
+        objectKey: result.objectKey,
+        body,
+        contentType: "application/json",
+        ifAbsent: true,
+      });
+    } catch (error) {
+      if (!(error instanceof StorageObjectAlreadyExistsError)) throw error;
+    }
+  }
+  return result;
 }
 
 async function publishCompletion(
@@ -131,18 +241,25 @@ export async function runStoredRenderTask(
     task.attemptId !== reference.attemptId
   )
     throw new Error("Stored render manifest belongs to a different attempt");
-  const completed = await runRenderTask(task, renderer, storage);
+  const completed = await runRenderTask(task, renderer, storage, async (receipt) => {
+    const checksumSha256 = sha256Hex(receipt);
+    const bytes = Buffer.from(
+      JSON.stringify({ checksumSha256, receipt: receipt.toString("base64") }),
+    );
+    const saved = await reservePublication(storage, reference, bytes);
+    if (!saved.equals(bytes)) throw new Error("Render receipt publication was fenced");
+  });
   return publishCompletion(storage, reference, completed);
 }
 
-function key(reference: Reference, kind: "input" | "completion"): string {
+function key(reference: Reference, kind: JsonKind): string {
   return `render-staging/${reference.runId}/${reference.attemptId}/${kind}-${reference.inputChecksumSha256}.json`;
 }
 
 async function putJson(
   storage: Pick<StoragePort, "putObject">,
   reference: Reference,
-  kind: "input" | "completion",
+  kind: JsonKind,
   body: Buffer,
 ): Promise<void> {
   const objectKey = key(reference, kind);
@@ -151,7 +268,7 @@ async function putJson(
     objectKey,
     body,
     contentType: "application/json",
-    ifAbsent: kind === "completion",
+    ifAbsent: kind !== "input",
   });
   if (
     result.objectKey !== objectKey ||
@@ -164,7 +281,7 @@ async function putJson(
 async function readSmallJson(
   storage: Reader,
   reference: Reference,
-  kind: "input" | "completion",
+  kind: JsonKind,
   cap: number,
 ): Promise<Buffer> {
   const objectKey = key(reference, kind);

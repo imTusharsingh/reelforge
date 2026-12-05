@@ -75,11 +75,17 @@ export async function parkLateDirectorReceipt(
   step: Step,
   id: string,
   retryAt: string,
+  parkToken?: string,
 ): Promise<void> {
   await db.$executeRaw`
     UPDATE text_recovery_work
        SET director_reader_identities = director_reader_identities #- ARRAY[${id}::text, 'retryAt'],
-           token = gen_random_uuid(), last_probed_at = clock_timestamp()
+           dormant = coalesce(token = ${parkToken ?? null}::uuid, false) AND NOT has_spool
+             AND cardinality(prepared_director_collections) = 0 AND cardinality(director_collection_cleanup) = 0
+             AND NOT EXISTS (SELECT FROM unnest(director_collections) AS other WHERE other <> ${id}::uuid
+               AND (director_reader_identities -> other::text ->> 'lateReceiptOnly' IS DISTINCT FROM 'true'
+                 OR director_reader_identities -> other::text ? 'retryAt')),
+           last_probed_at = clock_timestamp()
      WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${step.id}::uuid
        AND ${id}::uuid = ANY(director_collections)
        AND director_reader_identities -> ${id}::text ->> 'retryAt' = ${retryAt}
@@ -119,7 +125,7 @@ export async function rotateDirectorWork(
           THEN array_append(array_remove(director_collection_cleanup, ${id}::uuid), ${id}::uuid)
           ELSE director_collection_cleanup END
     WHERE workspace_id = ${workspaceId}::uuid AND attempt_id = ${step.id}::uuid
-      AND (${id}::uuid = ANY(director_collections) OR ${id}::uuid = ANY(director_collection_cleanup))
+      AND NOT dormant AND (${id}::uuid = ANY(director_collections) OR ${id}::uuid = ANY(director_collection_cleanup))
   `;
 }
 
@@ -227,7 +233,7 @@ export async function retirePreparedDirectorCollections(
 }
 
 export async function finishDirectorCollection(
-  db: Database,
+  db: Pick<Transaction, "$executeRaw">,
   { workspaceId }: Context,
   step: Step,
   collectionId: string,
