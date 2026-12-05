@@ -39,6 +39,7 @@ jobs:
       packages: write
     outputs:
       sha: ${{ steps.sha.outputs.sha }}
+      stale: ${{ steps.sha.outputs.stale }}
     steps:
       - name: Resolve commit
         id: sha
@@ -58,17 +59,28 @@ jobs:
             exit 1
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # A slower run for an older merge must not overwrite a newer deploy.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ "$sha" != "$head" ]; then
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$sha is no longer the head of main ($head); the newer run deploys instead"
+          else
+            echo "stale=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: steps.sha.outputs.stale != 'true'
         with:
           ref: ${{ steps.sha.outputs.sha }}
           persist-credentials: false
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.sha.outputs.stale != 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Check for an existing image
         id: existing
+        if: steps.sha.outputs.stale != 'true'
         env:
           SHA: ${{ steps.sha.outputs.sha }}
         run: |
@@ -79,9 +91,9 @@ jobs:
             echo "found=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: steps.existing.outputs.found != 'true'
+        if: steps.sha.outputs.stale != 'true' && steps.existing.outputs.found != 'true'
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        if: steps.existing.outputs.found != 'true'
+        if: steps.sha.outputs.stale != 'true' && steps.existing.outputs.found != 'true'
         with:
           context: .
           file: deploy/node404/Dockerfile
@@ -100,7 +112,8 @@ jobs:
     needs: build
     if: >-
       github.repository == 'imTusharsingh/reelforge' &&
-      github.ref == 'refs/heads/main'
+      github.ref == 'refs/heads/main' &&
+      needs.build.outputs.stale != 'true'
     runs-on: [self-hosted, node404]
     timeout-minutes: 45
     environment:

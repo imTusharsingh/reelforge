@@ -68,6 +68,7 @@ smoke() {
 }
 
 rollback() {
+  trap - ERR
   set +e
   say "FAILED; rolling back"
   compose "$NEW_COMPOSE" ps
