@@ -70,7 +70,7 @@ describe("Google ID tokens", () => {
       response: { code: "GOOGLE_CREDENTIAL_INVALID" },
     });
   });
-  it("rejects an unknown kid, a mismatched signature and a different algorithm", async () => {
+  it("rejects an unknown kid and a mismatched signature", async () => {
     for (const token of [await sign({}, "unknown"), await sign({}, "first", second.privateKey)])
       await expect(verifier.verify(token, clientId)).rejects.toMatchObject({ status: 401 });
     expect(fetchKeys).toHaveBeenCalledTimes(1);
@@ -124,6 +124,21 @@ describe("Google ID tokens", () => {
     expect(fetchKeys).toHaveBeenCalledOnce();
     vi.setSystemTime((now + 36) * 1000);
     await verifier.verify(token, clientId);
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
+  });
+  it("joins an in-flight refresh for a rotated kid during cooldown", async () => {
+    await verifier.verify(await sign(), clientId);
+    vi.setSystemTime((now + 6) * 1000);
+    const rotated = await sign({}, "second", second.privateKey);
+    const refresh = Promise.withResolvers<Response>();
+    fetchKeys.mockReturnValueOnce(refresh.promise);
+    const checks = Promise.allSettled([
+      verifier.verify(rotated, clientId),
+      verifier.verify(rotated, clientId),
+    ]);
+    await vi.waitFor(() => expect(fetchKeys).toHaveBeenCalledTimes(2));
+    refresh.resolve(reply(secondKey));
+    expect((await checks).map((check) => check.status)).toEqual(["fulfilled", "fulfilled"]);
     expect(fetchKeys).toHaveBeenCalledTimes(2);
   });
   it("shares concurrent key fetches, honors remaining max-age, and refreshes after rotation", async () => {

@@ -173,6 +173,15 @@ export class IdentityController {
     return this.identity.me(request.principal.userId);
   }
 
+  @Get("me/sign-in-methods")
+  @UseGuards(AuthGuard)
+  @Header("Cache-Control", "no-store")
+  public async signInMethods(
+    @Req() request: AuthenticatedRequest,
+  ): ReturnType<IdentityService["signInMethods"]> {
+    return this.identity.signInMethods(request.principal.userId);
+  }
+
   @Patch("me")
   @UseGuards(AuthGuard)
   public async updateMe(

@@ -58,7 +58,8 @@ suite("C5 identity account (PostgreSQL)", () => {
       const { userId: newUser, token } = await service.register(newEmail, newPassword);
       expect(
         (await db.user.findUniqueOrThrow({ where: { id: newUser } })).defaultWorkspaceId,
-      ).toBeTruthy();
+      ).toBeNull();
+      expect(await db.workspaceMembership.count({ where: { userId: newUser } })).toBe(0);
       await expect(service.principalForToken(token)).resolves.toMatchObject({ userId: newUser });
       expect(
         await db.authEvent.count({ where: { userId: newUser, eventType: "auth.registered" } }),
@@ -82,7 +83,6 @@ suite("C5 identity account (PostgreSQL)", () => {
       userId,
       email,
       displayName: "Original",
-      signInMethods: { password: true, google: false },
     });
     expect("passwordHash" in me).toBe(false);
     expect(JSON.stringify(me)).not.toContain("tokenHash");

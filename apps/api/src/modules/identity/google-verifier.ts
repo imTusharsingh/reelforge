@@ -66,9 +66,12 @@ export class GoogleVerifier {
     try {
       return await this.cache!.keys(header, jws);
     } catch (error) {
-      if (!(error instanceof errors.JWKSNoMatchingKey) || Date.now() < this.refreshAfter)
-        throw error;
-      await this.reload();
+      if (!(error instanceof errors.JWKSNoMatchingKey)) throw error;
+      // A refresh that is already in flight may carry this kid: join it before
+      // applying the cooldown, which only limits starting another fetch.
+      if (this.pending) await this.pending;
+      else if (Date.now() < this.refreshAfter) throw error;
+      else await this.reload();
       return this.cache!.keys(header, jws);
     }
   };

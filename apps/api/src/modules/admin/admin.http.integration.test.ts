@@ -181,6 +181,7 @@ suite("M19 admin, audit, health and correlation over HTTP (T01-T06)", () => {
   });
 
   it("guards every route except the documented public allowlist (T01 baseline)", () => {
+    const guarded: string[] = [];
     const unguarded: string[] = [];
     for (const module of app!.get(ModulesContainer).values()) {
       for (const wrapper of module.controllers.values()) {
@@ -196,9 +197,11 @@ suite("M19 admin, audit, health and correlation over HTTP (T01-T06)", () => {
             (Reflect.getMetadata("__guards__", handler) as unknown[] | undefined) ?? [];
           if (classGuards.length + methodGuards.length === 0)
             unguarded.push(`${type.name}.${name}`);
+          else guarded.push(`${type.name}.${name}`);
         }
       }
     }
+    expect(guarded).toContain("IdentityController.signInMethods");
     expect(unguarded.sort()).toEqual(PUBLIC_ROUTES);
   });
 

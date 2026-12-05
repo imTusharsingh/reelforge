@@ -1,16 +1,31 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthForm } from "./auth-form";
 import { AuthWorkspace } from "./auth-workspace";
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, type Workspace } from "../lib/api";
 import { studioDestination } from "../lib/session-policy";
 
 const nav = vi.hoisted(() => ({ replace: vi.fn(), path: "/sign-in" }));
 vi.mock("next/navigation", () => ({
   useRouter: (): { replace: typeof nav.replace } => ({ replace: nav.replace }),
   usePathname: (): string => nav.path,
+}));
+vi.mock("./app-shell", () => ({
+  AppShell: ({
+    children,
+    onSignOut,
+  }: {
+    children: ReactNode;
+    onSignOut: () => boolean;
+  }): ReactNode =>
+    createElement(
+      "main",
+      null,
+      createElement("button", { onClick: onSignOut }, "Sign out"),
+      children,
+    ),
 }));
 type Init = { callback: (response: { credential: string }) => void };
 const initialize = vi.fn<(options: Init) => void>();
@@ -237,18 +252,131 @@ describe("Google on Studio auth forms", () => {
   });
 });
 
-it("offers Google account guidance without password-dependent settings", async () => {
-  const { AccountScreen } = await import("./account-screen");
-  const me = {
-    userId: "u",
-    email: "user@gmail.com",
-    displayName: null,
-    signInMethods: { password: false, google: true },
+describe("Google config outage", () => {
+  const signedOut = (): void => {
+    vi.spyOn(api, "listWorkspaces").mockRejectedValue(new ApiError(401, "signed out"));
   };
-  vi.spyOn(api, "me").mockResolvedValue(me);
-  await act(async () => root.render(createElement(AccountScreen)));
-  expect(host.textContent).toContain("Sign-in method");
-  expect(host.textContent).toContain("Google");
-  expect(host.querySelector("#current-password")).toBeNull();
-  expect(host.textContent).not.toContain("Change email address");
+  const retryButton = (): HTMLButtonElement | undefined =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent === "Retry Google sign-in");
+  it("keeps the password form, distinguishes failure from disabled, and recovers on retry", async () => {
+    installGoogle();
+    signedOut();
+    const config = vi
+      .spyOn(api, "googleConfig")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ clientId: "client" });
+    await act(async () => root.render(createElement(AuthWorkspace, { children: "studio" })));
+    expect(host.querySelector("#password")).toBeTruthy();
+    expect(retryButton()).toBeDefined();
+    expect(initialize).not.toHaveBeenCalled();
+    await act(async () => retryButton()!.click());
+    expect(config).toHaveBeenCalledTimes(2);
+    expect(retryButton()).toBeUndefined();
+    expect(initialize).toHaveBeenCalledOnce();
+    expect(host.querySelector("#password")).toBeTruthy();
+  });
+  it("shows no retry when Google sign-in is confirmed disabled", async () => {
+    signedOut();
+    vi.spyOn(api, "googleConfig").mockResolvedValue({ clientId: null });
+    await act(async () => root.render(createElement(AuthWorkspace, { children: "studio" })));
+    expect(retryButton()).toBeUndefined();
+    expect(initialize).not.toHaveBeenCalled();
+    expect(host.querySelector("#password")).toBeTruthy();
+  });
+  it("ignores a config retry that resolves after the view is no longer signed out", async () => {
+    installGoogle();
+    const list = vi.spyOn(api, "listWorkspaces").mockRejectedValue(new ApiError(401, "signed out"));
+    const late = Promise.withResolvers<{ clientId: string }>();
+    vi.spyOn(api, "googleConfig")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockReturnValueOnce(late.promise);
+    await act(async () => root.render(createElement(AuthWorkspace, { children: "studio" })));
+    await act(async () => retryButton()!.click());
+    list.mockResolvedValue([{ id: "w", name: "Studio", role: "OWNER" }]);
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "reelforge.signIn" }));
+    });
+    await act(async () => late.resolve({ clientId: "client" }));
+    expect(initialize).not.toHaveBeenCalled();
+  });
+});
+
+describe("Signed-in tabs follow identity changes made in another tab", () => {
+  beforeEach(() => {
+    nav.path = "/publishing";
+  });
+  afterEach(() => {
+    nav.path = "/sign-in";
+  });
+  const studioText = (): boolean => host.textContent?.includes("studio-content") ?? false;
+  it("drops identity-scoped views and reloads for the new account on sign-in elsewhere", async () => {
+    window.localStorage.setItem("reelforge.activeWorkspace", "shared");
+    const list = vi
+      .spyOn(api, "listWorkspaces")
+      .mockResolvedValue([{ id: "shared", name: "Shared", role: "OWNER" }]);
+    await act(async () =>
+      root.render(createElement(AuthWorkspace, { children: "studio-content" })),
+    );
+    expect(studioText()).toBe(true);
+    const next = Promise.withResolvers<Workspace[]>();
+    list.mockReturnValue(next.promise);
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "reelforge.signIn" }));
+    });
+    // The first account's views are gone before the second account is established.
+    expect(studioText()).toBe(false);
+    await act(async () => next.resolve([{ id: "shared", name: "Shared", role: "VIEWER" }]));
+    expect(studioText()).toBe(true);
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+  it("returns to sign-in when another tab signs out", async () => {
+    vi.spyOn(api, "googleConfig").mockResolvedValue({ clientId: null });
+    vi.spyOn(api, "listWorkspaces").mockResolvedValue([{ id: "w", name: "Studio", role: "OWNER" }]);
+    await act(async () =>
+      root.render(createElement(AuthWorkspace, { children: "studio-content" })),
+    );
+    expect(studioText()).toBe(true);
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "reelforge.signOut" }));
+    });
+    expect(studioText()).toBe(false);
+    expect(host.querySelector("#password")).toBeTruthy();
+  });
+  it("announces both transitions to other tabs", async () => {
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    vi.spyOn(api, "googleConfig").mockResolvedValue({ clientId: null });
+    vi.spyOn(api, "login").mockResolvedValue({ userId: "u" });
+    vi.spyOn(api, "logout").mockResolvedValue(undefined as never);
+    vi.spyOn(api, "listWorkspaces")
+      .mockRejectedValueOnce(new ApiError(401, "signed out"))
+      .mockResolvedValue([{ id: "w", name: "Studio", role: "OWNER" }]);
+    await act(async () =>
+      root.render(createElement(AuthWorkspace, { children: "studio-content" })),
+    );
+    for (const [name, value] of [
+      ["email", "creator@example.com"],
+      ["password", "long-password-example"],
+    ] as const) {
+      const field = host.querySelector<HTMLInputElement>("#" + name)!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          field,
+          value,
+        );
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await act(async () => {
+      host
+        .querySelector("form")!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(set.mock.calls.some(([key]) => key === "reelforge.signIn")).toBe(true);
+    const logout = [...host.querySelectorAll("button")].find((b) =>
+      /sign out|log out/i.test(b.textContent ?? ""),
+    );
+    expect(logout).toBeDefined();
+    await act(async () => logout!.click());
+    expect(set.mock.calls.some(([key]) => key === "reelforge.signOut")).toBe(true);
+  });
 });

@@ -58,9 +58,9 @@ it.skipIf(!process.env.DATABASE_URL)(
   },
 );
 
-it.skipIf(!process.env.DATABASE_URL)(
-  "closes an established stream before delivering a batch after suspension",
-  async () => {
+it.skipIf(!process.env.DATABASE_URL).each(["suspension", "membership removal", "archival"])(
+  "closes an established stream before delivering a batch after %s",
+  async (change) => {
     const t = await fixture.tenant();
     const context = await viewerContext(t);
     const stream = new RunsEvents(t.store);
@@ -80,7 +80,22 @@ it.skipIf(!process.env.DATABASE_URL)(
     try {
       await first.promise;
       const before = [...received];
-      await t.db.user.update({ where: { id: context.userId }, data: { suspendedAt: new Date() } });
+      if (change === "membership removal")
+        await t.db.workspaceMembership.delete({
+          where: {
+            workspaceId_userId: { workspaceId: context.workspaceId, userId: context.userId },
+          },
+        });
+      else if (change === "archival")
+        await t.db.workspace.update({
+          where: { id: context.workspaceId },
+          data: { archivedAt: new Date() },
+        });
+      else
+        await t.db.user.update({
+          where: { id: context.userId },
+          data: { suspendedAt: new Date() },
+        });
       await t.store.mutate(context, t.run.id, "stage_started", async () => ({
         value: null,
         payload: {},

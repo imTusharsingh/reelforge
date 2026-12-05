@@ -66,6 +66,8 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
   let app: NestExpressApplication;
   const send = vi.fn<AccountEmailPort["send"]>().mockResolvedValue(undefined);
   const verify = vi.spyOn(GoogleVerifier.prototype, "verify");
+  // No background mail worker: this suite drains the reset queue itself and waits for its own recipient.
+  vi.spyOn(AccountEmailService.prototype, "onModuleInit").mockImplementation(() => undefined);
   const api = (): ReturnType<typeof request> => request(app.getHttpServer());
   function post(path: string, cookies = "reelforge_csrf=app; g_csrf_token=gis"): request.Test {
     return api()
@@ -96,6 +98,7 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
   beforeEach(async () => {
     verify.mockClear();
     fetchKeys.mockClear();
+    send.mockClear();
     sourceIp = "fd00::" + randomUUID().slice(0, 4) + ":" + randomUUID().slice(0, 4);
     vi.stubEnv("GOOGLE_OAUTH_WEB_CLIENT_ID", clientId);
     vi.stubEnv("AUTH_SIGNUP_ENABLED", "true");
@@ -128,6 +131,34 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
       .expect(({ body }) => expect(body.code).toBe("GOOGLE_SIGNIN_DISABLED"));
     expect(verify).not.toHaveBeenCalled();
     expect(fetchKeys).not.toHaveBeenCalled();
+  });
+  it("completes a login through the real config and CSRF bootstrap with a browser-style cookie jar", async () => {
+    const config = await api().get("/api/v1/auth/google/config").expect(200);
+    expect(config.body).toEqual({ clientId });
+    const bootstrap = await api().get("/api/v1/auth/csrf").expect(200);
+    const jar = new Map<string, string>();
+    for (const cookie of sessionCookies(bootstrap)) {
+      const [pair] = cookie.split(";");
+      const [name, ...value] = pair!.split("=");
+      jar.set(name!, value.join("="));
+    }
+    expect([...jar.keys()].sort()).toEqual(["g_csrf_token", "reelforge_csrf"]);
+    expect(jar.get("reelforge_csrf")).toBe(bootstrap.body.token);
+    const cookie = [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
+    const login = await api()
+      .post("/api/v1/auth/google")
+      .set("Origin", origin)
+      .set("Cookie", cookie)
+      .set("X-Forwarded-For", sourceIp)
+      .set("X-CSRF-Token", bootstrap.body.token)
+      .send({
+        credential: await credential(prefix + "jar", address("jar")),
+        g_csrf_token: jar.get("g_csrf_token"),
+      })
+      .expect(201);
+    expect(sessionCookies(login).some((value) => value.startsWith("reelforge_session="))).toBe(
+      true,
+    );
   });
   it("requires both double submits and the configured browser origin before verification", async () => {
     for (const [cookie, field] of [
@@ -182,15 +213,30 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
     });
     expect(original.emailVerifiedAt).toBeNull();
     expect(original.googleIdentity).toBeNull();
+    // A pending email-change challenge (a separate row from the reset code) must not survive recovery.
+    const pendingMailbox = address("pending-mailbox");
+    await post("auth/me/email-change", originalSession + "; reelforge_csrf=app")
+      .send({ email: pendingMailbox, password })
+      .expect(202);
+    const pendingCode = send.mock.calls.find(([item]) => item.to === pendingMailbox)![0].code;
+    expect(await db.emailChallenge.count({ where: { userId: original.id } })).toBe(1);
     await post("auth/password-reset").send({ email }).expect(202);
-    await app.get(AccountEmailService).processResetDelivery();
-    await vi.waitFor(() => expect(send).toHaveBeenCalled());
-    const code = send.mock.calls.find(([item]) => item.to === email)![0].code;
+    await vi.waitFor(async () => {
+      await app.get(AccountEmailService).processResetDelivery();
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ to: email, purpose: "RESET_PASSWORD" }),
+      );
+    });
+    const code = send.mock.calls.find(
+      ([item]) => item.to === email && item.purpose === "RESET_PASSWORD",
+    )![0].code;
     const recovered = "recovered-password-123";
     await post("auth/password-reset/confirm").send({ code, password: recovered }).expect(204);
     await api().get("/api/v1/auth/me").set("Cookie", originalSession).expect(401);
     await post("auth/login").send({ email, password }).expect(401);
     expect(await db.emailChallenge.count({ where: { userId: original.id } })).toBe(0);
+    await post("auth/email-change/confirm").send({ code: pendingCode }).expect(400);
+    expect((await db.user.findUniqueOrThrow({ where: { id: original.id } })).email).toBe(email);
     vi.stubEnv("AUTH_SIGNUP_ENABLED", "false");
     await boot();
     const passwordLogin = await post("auth/login").send({ email, password: recovered }).expect(201);
@@ -205,10 +251,10 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
       201,
     );
     await api()
-      .get("/api/v1/auth/me")
+      .get("/api/v1/auth/me/sign-in-methods")
       .set("Cookie", passwordSession)
       .expect(200)
-      .expect(({ body }) => expect(body.signInMethods).toEqual({ password: true, google: true }));
+      .expect(({ body }) => expect(body).toEqual({ password: true, google: true }));
     expect(await db.emailChallenge.findFirstOrThrow({ where })).toEqual(challenge);
     expect(await db.passwordCredential.findUniqueOrThrow({ where })).toEqual(passwordCredential);
     expect(googleLogin.body).toEqual(account.body);
@@ -237,6 +283,8 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
         expect.stringMatching(/^reelforge_csrf=;/),
       ]),
     );
+    // The browser applies the clearing cookies, so its retry carries no cookies at all.
+    await api().post("/api/v1/auth/logout").set("Origin", origin).expect(201);
     await post("auth/logout", session + "; reelforge_csrf=app").expect(201);
     await db.user.update({ where: { email }, data: { suspendedAt: null } });
     await api().get("/api/v1/auth/me").set("Cookie", session).expect(401);
@@ -302,31 +350,23 @@ describe.skipIf(!databaseUrl)("Google sign-in HTTP and account lifecycle", () =>
       .map((c) => c.split(";")[0]!)
       .join("; ");
     const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
-    expect(user.defaultWorkspaceId).toBeTruthy();
-    expect(await db.workspaceMembership.count({ where: { userId } })).toBe(1);
-    expect(
-      await db.workspaceFoundationDefaults.count({
-        where: { workspaceId: user.defaultWorkspaceId! },
-      }),
-    ).toBe(1);
-    await api()
-      .get("/api/v1/workspaces")
-      .set("Cookie", cookies)
-      .expect(200)
-      .expect(({ body }) =>
-        expect(body).toEqual([
-          expect.objectContaining({
-            id: user.defaultWorkspaceId,
-            role: "OWNER",
-            needsChannelSetup: true,
-          }),
-        ]),
-      );
+    // Same as password registration on main: no workspace is provisioned. The user lands in the
+    // existing onboarding, which creates their first workspace.
+    expect(user.defaultWorkspaceId).toBeNull();
+    expect(await db.workspaceMembership.count({ where: { userId } })).toBe(0);
+    await api().get("/api/v1/workspaces").set("Cookie", cookies).expect(200, []);
     await api()
       .get("/api/v1/auth/me")
       .set("Cookie", cookies)
       .expect(200)
-      .expect(({ body }) => expect(body.signInMethods).toEqual({ password: false, google: true }));
+      .expect(({ body }) =>
+        expect(Object.keys(body).sort()).toEqual(["displayName", "email", "userId"]),
+      );
+    await api()
+      .get("/api/v1/auth/me/sign-in-methods")
+      .set("Cookie", cookies)
+      .expect(200, { password: false, google: true });
+    await api().get("/api/v1/auth/me/sign-in-methods").expect(401);
     const otherEmail = address("unrelated");
     const other = await post("auth/register").send({ email: otherEmail, password }).expect(201);
     expect(other.body.userId).not.toBe(userId);

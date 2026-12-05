@@ -1,7 +1,6 @@
 import { ConflictException, ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import type { Prisma } from "@reelforge/database";
 import { lockIdentityUser } from "./identity-lock.js";
-import { createOwnedWorkspace } from "../workspace/workspace.service.js";
 import type { SignInPolicy } from "./signin-policy.js";
 
 type GoogleAccount = { sub: string; email: string; hd?: string };
@@ -49,7 +48,6 @@ export async function resolveGoogleAccount(
     requireAuthoritativeEmail(email, hd);
     const created = await tx.user.create({ data: { email, emailVerifiedAt: new Date() } });
     userId = created.id;
-    await createOwnedWorkspace(tx, userId, "My workspace");
     await tx.authEvent.create({
       data: { userId, eventType: "auth.registered", outcome: "success" },
     });

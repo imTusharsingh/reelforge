@@ -108,7 +108,14 @@ export class RunsEvents {
         userId: context.userId,
         revokedAt: null,
         expiresAt: { gt: new Date() },
-        user: { suspendedAt: null },
+        user: {
+          suspendedAt: null,
+          // Access follows current membership in the still-active workspace the
+          // stream was opened for, not the state at subscription time.
+          memberships: {
+            some: { workspaceId: context.workspaceId, workspace: { archivedAt: null } },
+          },
+        },
       },
       select: { id: true },
     });
@@ -138,7 +145,7 @@ export class RunsEvents {
             pending = false;
             if (!(await this.active(context))) return subscriber.complete();
             batch = await this.store.events(context, runId, cursor);
-            // A suspension or logout may commit while the batch is being read.
+            // A suspension, logout, membership removal or archival may commit while the batch is read.
             if (batch.length && !(await this.active(context))) return subscriber.complete();
             for (const event of batch) {
               if (closed) return;

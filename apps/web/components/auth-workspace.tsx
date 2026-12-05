@@ -11,12 +11,12 @@ import { WorkspaceSetup } from "./workspace-setup";
 function useSessionRestoration(session: AuthSession): void {
   useEffect(() => {
     void session.load();
-    const signedInElsewhere = (event: StorageEvent): void => {
-      if (event.key === "reelforge.signIn" && session.snapshot().view === "auth")
-        void session.retry();
+    const identityElsewhere = (event: StorageEvent): void => {
+      if (event.key === "reelforge.signIn") void session.identityChanged();
+      else if (event.key === "reelforge.signOut") session.signedOutElsewhere();
     };
-    window.addEventListener("storage", signedInElsewhere);
-    return (): void => window.removeEventListener("storage", signedInElsewhere);
+    window.addEventListener("storage", identityElsewhere);
+    return (): void => window.removeEventListener("storage", identityElsewhere);
   }, [session]);
 }
 
@@ -46,7 +46,9 @@ export function AuthWorkspace({ children }: { children: ReactNode }): JSX.Elemen
       <AuthForm
         key={`${pathname}:${state.sessionError ? "restore" : "auth"}`}
         initialMode={pathname === "/create-account" && !state.sessionError ? "register" : "signin"}
-        googleClientId={state.googleClientId}
+        googleClientId={state.google.clientId}
+        googleConfigFailed={state.google.failed}
+        onRetryGoogleConfig={session.retryGoogleConfig}
         onAuthenticated={session.authenticated}
         notice={
           state.sessionError && (
@@ -63,13 +65,7 @@ export function AuthWorkspace({ children }: { children: ReactNode }): JSX.Elemen
       />
     );
   if (state.view === "onboarding" || !state.selected)
-    return (
-      <WorkspaceSetup
-        workspaces={state.workspaces}
-        onboardingWorkspace={state.selected?.needsChannelSetup ? state.selected : undefined}
-        onSelected={session.choose}
-      />
-    );
+    return <WorkspaceSetup workspaces={state.workspaces} onSelected={session.choose} />;
   return (
     <Studio
       workspace={state.selected}

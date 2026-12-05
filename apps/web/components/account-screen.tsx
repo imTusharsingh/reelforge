@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent, type JSX } from "react";
 import { Alert, Badge, Button, Field, Panel, StateMessage } from "./ui/primitives";
 import { ApiError, api } from "../lib/api";
 import { useStudioAccount } from "./studio-resources";
+import { useResource } from "./ui/use-resource";
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -26,9 +27,9 @@ function errorMessage(error: unknown): string {
   return "Something went wrong. Try again.";
 }
 
-function ProfilePanel({ account }: { account: ReturnType<typeof useStudioAccount> }): JSX.Element {
+function ProfilePanel(): JSX.Element {
   const notify = useNotify();
-  const { data: me, loading, error: loadError, retry } = account;
+  const { data: me, loading, error: loadError, retry } = useStudioAccount();
   const [displayName, setDisplayName] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -201,15 +202,18 @@ function PasswordPanel(): JSX.Element {
 }
 
 export function AccountScreen(): JSX.Element {
-  const account = useStudioAccount();
-  const methods = account.data?.signInMethods;
+  // Password settings stay visible unless the API positively reports that this account has
+  // no password (Google-only). While loading, or against an API without the endpoint, the
+  // existing password-account behaviour is unchanged.
+  const { data: methods } = useResource(api.signInMethods);
+  const passwordSettings = methods?.password !== false;
   return (
     <section className="rf-account-page" aria-labelledby="account-heading">
       <p className="rf-eyebrow">Account</p>
       <h2 id="account-heading">Profile and security</h2>
       <p className="rf-lede">Manage your profile and keep your account secure.</p>
       <div className="rf-account-grid">
-        <ProfilePanel account={account} />
+        <ProfilePanel />
         {methods?.google && (
           <Panel>
             <h2>Sign-in method</h2>
@@ -220,7 +224,7 @@ export function AccountScreen(): JSX.Element {
             </p>
           </Panel>
         )}
-        {methods?.password && (
+        {passwordSettings && (
           <>
             <PasswordPanel />
             <Panel>

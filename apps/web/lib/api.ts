@@ -4,7 +4,6 @@ export type WorkspaceRole = "OWNER" | "EDITOR" | "VIEWER";
 export type Workspace = {
   id: string;
   name: string;
-  needsChannelSetup?: boolean;
   archivedAt?: string | null;
   role: WorkspaceRole;
 };
@@ -14,8 +13,8 @@ export type AuthMe = {
   userId: string;
   email: string;
   displayName: string | null;
-  signInMethods?: { password: boolean; google: boolean };
 };
+export type SignInMethods = { password: boolean; google: boolean };
 
 export type ChangePasswordResult = {
   ok: true;
@@ -61,7 +60,6 @@ function isWorkspace(payload: unknown): payload is Workspace {
     payload.id.length > 0 &&
     typeof payload.name === "string" &&
     payload.name.length > 0 &&
-    (payload.needsChannelSetup === undefined || typeof payload.needsChannelSetup === "boolean") &&
     (payload.archivedAt === undefined ||
       payload.archivedAt === null ||
       typeof payload.archivedAt === "string") &&
@@ -83,11 +81,15 @@ function isAuthMe(payload: unknown): payload is AuthMe {
     typeof payload.userId === "string" &&
     payload.userId.length > 0 &&
     typeof payload.email === "string" &&
-    (payload.signInMethods === undefined ||
-      (isRecord(payload.signInMethods) &&
-        typeof payload.signInMethods.password === "boolean" &&
-        typeof payload.signInMethods.google === "boolean")) &&
     (payload.displayName === null || typeof payload.displayName === "string")
+  );
+}
+
+function isSignInMethods(payload: unknown): payload is SignInMethods {
+  return (
+    isRecord(payload) &&
+    typeof payload.password === "boolean" &&
+    typeof payload.google === "boolean"
   );
 }
 
@@ -205,6 +207,8 @@ export const api = {
   createWorkspace: (name: string): Promise<CreatedWorkspace> =>
     request("/workspaces", { method: "POST", body: JSON.stringify({ name }) }, isCreatedWorkspace),
   me: (): Promise<AuthMe> => request("/auth/me", undefined, isAuthMe),
+  signInMethods: (): Promise<SignInMethods> =>
+    request("/auth/me/sign-in-methods", undefined, isSignInMethods),
   updateMe: (displayName: string): Promise<AuthMe> =>
     request("/auth/me", { method: "PATCH", body: JSON.stringify({ displayName }) }, isAuthMe),
   changePassword: (currentPassword: string, newPassword: string): Promise<ChangePasswordResult> =>

@@ -194,21 +194,6 @@ describe("authentication and Channel Brief setup", () => {
       expect(container.textContent).toContain("Persistent run error");
     },
   );
-  it("starts channel onboarding in the existing empty default workspace", async () => {
-    navigation.pathname = "/sign-in";
-    const workspace = {
-      id: "default-w",
-      name: "My workspace",
-      role: "OWNER" as const,
-      needsChannelSetup: true,
-    };
-    vi.spyOn(api, "listWorkspaces").mockResolvedValue([workspace]);
-    const create = vi.spyOn(api, "createWorkspace");
-    await mount(createElement(AuthWorkspace, null, "Studio"));
-    expect(container.querySelector("#setup-channel-name")).not.toBeNull();
-    expect(create).not.toHaveBeenCalled();
-    expect(navigation.replace).not.toHaveBeenCalled();
-  });
   it("retries workspace loading and offers new channel setup for existing members", async () => {
     const list = vi.spyOn(api, "listWorkspaces").mockRejectedValue(new ApiError(503, "offline"));
     await mount(createElement(AuthWorkspace, null, "Studio"));

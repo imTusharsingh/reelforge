@@ -15,15 +15,28 @@ export function AuthForm({
   onAuthenticated,
   initialMode = "signin",
   googleClientId = null,
+  googleConfigFailed = false,
+  onRetryGoogleConfig,
   notice,
 }: {
   onAuthenticated: () => Promise<void>;
   initialMode?: AuthMode;
   googleClientId?: string | null;
+  /** The provider config request failed (as opposed to Google sign-in being disabled). */
+  googleConfigFailed?: boolean;
+  onRetryGoogleConfig?: () => Promise<void>;
   notice?: ReactNode;
 }): JSX.Element {
   const state = useAuthFormState({ onAuthenticated, initialMode });
-  return <AuthFormView {...state} googleClientId={googleClientId} notice={notice} />;
+  return (
+    <AuthFormView
+      {...state}
+      googleClientId={googleClientId}
+      googleConfigFailed={googleConfigFailed}
+      onRetryGoogleConfig={onRetryGoogleConfig}
+      notice={notice}
+    />
+  );
 }
 type AuthFormState = {
   mode: AuthMode;
@@ -119,7 +132,12 @@ function useAuthFormState({
   };
 }
 function AuthFormView(
-  state: AuthFormState & { notice?: ReactNode; googleClientId: string | null },
+  state: AuthFormState & {
+    notice?: ReactNode;
+    googleClientId: string | null;
+    googleConfigFailed: boolean;
+    onRetryGoogleConfig: (() => Promise<void>) | undefined;
+  },
 ): JSX.Element {
   const { mode, switchMode, error, notice } = state;
   const [reset, setReset] = useState(false);
@@ -150,9 +168,7 @@ function AuthFormView(
               </Alert>
             )}
             <AuthFields {...state} />
-            {state.googleClientId && (
-              <GoogleSignIn clientId={state.googleClientId} onCredential={state.google} />
-            )}
+            <GoogleSection {...state} />
             <AuthLinks
               mode={mode}
               switchMode={switchMode}
@@ -166,6 +182,31 @@ function AuthFormView(
         </Link>
       </section>
     </main>
+  );
+}
+
+function GoogleSection({
+  googleClientId,
+  googleConfigFailed,
+  onRetryGoogleConfig,
+  google,
+}: Pick<AuthFormState, "google"> & {
+  googleClientId: string | null;
+  googleConfigFailed: boolean;
+  onRetryGoogleConfig: (() => Promise<void>) | undefined;
+}): JSX.Element {
+  return (
+    <>
+      {googleClientId && <GoogleSignIn clientId={googleClientId} onCredential={google} />}
+      {googleConfigFailed && onRetryGoogleConfig && (
+        <div className="rf-stack" role="status">
+          <p>Google sign-in could not be loaded. You can still use your email and password.</p>
+          <Button tone="secondary" onClick={() => void onRetryGoogleConfig()}>
+            Retry Google sign-in
+          </Button>
+        </div>
+      )}
+    </>
   );
 }
 

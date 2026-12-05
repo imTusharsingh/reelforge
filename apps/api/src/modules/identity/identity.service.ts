@@ -1,7 +1,6 @@
 import { claimEmailQuota } from "./account-email-admission.js";
 import { resolveGoogleAccount } from "./google-account.js";
-import type { AuthMeResponse } from "@reelforge/contracts";
-import { createOwnedWorkspace } from "../workspace/workspace.service.js";
+import type { AuthMeResponse, AuthSignInMethodsResponse } from "@reelforge/contracts";
 import { SignInPolicy } from "./signin-policy.js";
 import { lockIdentityUser } from "./identity-lock.js";
 import {
@@ -43,19 +42,12 @@ function emailConflict(error: unknown): boolean {
   return adapter?.cause?.constraint?.index === "users_email_key";
 }
 
-const profileFields = {
-  id: true,
-  email: true,
-  displayName: true,
-  credential: { select: { userId: true } },
-  googleIdentity: { select: { userId: true } },
-} as const;
+const profileFields = { id: true, email: true, displayName: true } as const;
 function profile(user: Prisma.UserGetPayload<{ select: typeof profileFields }>): AuthMeResponse {
   return {
     userId: user.id,
     email: user.email,
     displayName: user.displayName,
-    signInMethods: { password: !!user.credential, google: !!user.googleIdentity },
   };
 }
 
@@ -101,7 +93,6 @@ export class IdentityService {
     return this.db
       .$transaction(async (tx) => {
         const created = await tx.user.create({ data, select: { id: true } });
-        await createOwnedWorkspace(tx, created.id, "My workspace");
         return issueSession(tx, created.id, "auth.registered");
       })
       .catch((error: unknown) => {
@@ -213,6 +204,18 @@ export class IdentityService {
     const user = await this.db.user.findUnique({ where: { id: userId }, select: profileFields });
     if (!user) throw new UnauthorizedException("Unauthenticated");
     return profile(user);
+  }
+
+  public async signInMethods(userId: string): Promise<AuthSignInMethodsResponse> {
+    const user = await this.db.user.findUnique({
+      where: { id: userId },
+      select: {
+        credential: { select: { userId: true } },
+        googleIdentity: { select: { userId: true } },
+      },
+    });
+    if (!user) throw new UnauthorizedException("Unauthenticated");
+    return { password: !!user.credential, google: !!user.googleIdentity };
   }
 
   public async updateProfile(userId: string, displayName: string): Promise<AuthMeResponse> {

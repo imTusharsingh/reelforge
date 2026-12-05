@@ -72,7 +72,6 @@ export function csrfMiddleware(request: Request, _response: Response, next: Next
   const session = cookieValue(request, SESSION_COOKIE);
   const preAuth = [
     "/auth/login",
-    "/auth/logout",
     "/auth/register",
     "/auth/password-reset",
     "/auth/password-reset/confirm",
@@ -80,12 +79,8 @@ export function csrfMiddleware(request: Request, _response: Response, next: Next
   ].includes(path);
   // The Google handler checks configuration before applying validateCsrf.
   if (path === "/auth/google") return next();
-  if (
-    path === "/auth/logout" &&
-    session === undefined &&
-    request.headers.authorization?.startsWith("Bearer ")
-  )
-    return next();
+  // A credential-free logout has nothing to revoke; it needs no CSRF token. With a
+  // session cookie it is validated like any other cookie-authenticated mutation.
   if (session === undefined && !preAuth) return next();
   try {
     validateCsrf(request);

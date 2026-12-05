@@ -86,8 +86,6 @@ function fixture(): { rows: Row[]; service: WorkspaceService } {
           id: row.id,
           name: row.name,
           archivedAt: row.archivedAt,
-          channels: [],
-          defaultForUsers: row.id === "ws-owner" && userId === "user-1" ? [{ id: userId }] : [],
           memberships: row.membership
             .filter((m) => m.userId === membershipUserId)
             .slice(0, 1)
@@ -106,7 +104,7 @@ describe("authenticated workspace membership role read contract", () => {
   it("returns the caller's OWNER, EDITOR and VIEWER roles, in workspace order", async () => {
     const { service } = fixture();
     await expect(service.list("user-1")).resolves.toEqual([
-      { id: "ws-owner", name: "Owned", archivedAt: null, role: "OWNER", needsChannelSetup: true },
+      { id: "ws-owner", name: "Owned", archivedAt: null, role: "OWNER" },
       { id: "ws-editor", name: "Collaborator", archivedAt: null, role: "EDITOR" },
       { id: "ws-viewer", name: "Read only", archivedAt: null, role: "VIEWER" },
     ]);

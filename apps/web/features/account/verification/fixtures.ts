@@ -9,5 +9,4 @@ export const me = {
   userId: "22222222-2222-4222-8222-222222222222",
   email: "creator@example.com",
   displayName: "Creator",
-  signInMethods: { password: true, google: false },
 };
