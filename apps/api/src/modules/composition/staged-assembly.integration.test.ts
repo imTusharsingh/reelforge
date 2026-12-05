@@ -1,10 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  FargateRenderTransport,
-  fargateConfig,
-  renderLaunchWindowMs,
-} from "../../render-task/fargate-render.js";
+import { FargateRenderTransport, renderLaunchWindowMs } from "../../render-task/fargate-render.js";
 import { reapRenderTasks } from "../../render-task/render-task-reaper.js";
 import { runStoredRenderTask, taskReference } from "../../render-task/stored-render-task.js";
 import { StorageObjectNotFoundError } from "../asset/storage/storage.port.js";
@@ -13,6 +9,7 @@ import { runWakeBatch } from "../runs/wake/run-wake-batch.js";
 import { WakeQueue } from "../runs/wake/wake-queue.js";
 import { json } from "../runs/runs.types.js";
 import { readManifest, readReceipt } from "./historical-text-receipt.fixture.js";
+import { configureFargate } from "./fargate-reconciliation.fixture.js";
 import { setupAssembly } from "./media-assembly.fixture.js";
 import type { MediaRenderer } from "./media-render.js";
 
@@ -58,27 +55,13 @@ async function setup(fixture: ReturnType<typeof runsFixture>): ReturnType<typeof
   return data;
 }
 
-function configureFargate(): ReturnType<typeof fargateConfig.parse> {
-  const config = {
-    cluster: "arn:aws:ecs:ap-south-1:123456789012:cluster/test",
-    taskDefinition: "arn:aws:ecs:ap-south-1:123456789012:task-definition/test:3",
-    container: "render",
-    subnets: ["subnet-aabb0011"],
-    securityGroups: ["sg-aabb0011"],
-    publicIp: false,
-  };
-  vi.stubEnv("RENDER_EXECUTOR", "fargate");
-  vi.stubEnv("RUN_QUEUE_BACKEND", "outbox");
-  vi.stubEnv("STORAGE_DRIVER", "s3");
-  vi.stubEnv("AWS_REGION", "ap-south-1");
-  vi.stubEnv("RENDER_FARGATE_CONFIG", JSON.stringify(config));
-  return config;
-}
-
 describe.skipIf(!process.env.DATABASE_URL)("opt-in staged assembly flow", () => {
   const fixture = runsFixture();
   beforeEach(() => vi.stubEnv("LOCAL_STAGED_RENDER", "1"));
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
 
   it("publishes a staged result through the real artifact and budget path and replays without audio spend", async () => {
     const data = await setup(fixture);

@@ -26,9 +26,7 @@ export const config = {
   },
 };
 
-export async function createRun(
-  fixture: ReturnType<typeof runsFixture>,
-): ReturnType<typeof setupAssembly> {
+export function configureFargate(): typeof config {
   vi.spyOn(FargateRenderTransport.prototype, "verifyWriter").mockResolvedValue({
     ...fargateConfig.parse(config),
     writer: config.writer,
@@ -38,6 +36,13 @@ export async function createRun(
   vi.stubEnv("STORAGE_DRIVER", "s3");
   vi.stubEnv("AWS_REGION", "ap-south-1");
   vi.stubEnv("RENDER_FARGATE_CONFIG", JSON.stringify(config));
+  return config;
+}
+
+export async function createRun(
+  fixture: ReturnType<typeof runsFixture>,
+): ReturnType<typeof setupAssembly> {
+  configureFargate();
   const data = await setupAssembly(fixture);
   const { t, run, plan, bindings } = data;
   vi.mocked(bindings.planning.saved).mockResolvedValue({
