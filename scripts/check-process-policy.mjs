@@ -118,6 +118,7 @@ async function yamlChild() {
 const CI_PATH = ".github/workflows/ci.yml";
 const PROCESS_PATH = ".github/workflows/process-policy.yml";
 const RELIABILITY_PATH = ".github/workflows/full-suite-reliability.yml";
+const PROCESS_JOB_IF = "github.event_name == 'pull_request' || github.ref == 'refs/heads/main'";
 
 function inspectCiTopology(flow, policy) {
   const mandatory = ["quality", "database", "tests", "build", "secrets"];
@@ -228,7 +229,7 @@ function inspectProcessTopology(flow, policy) {
   // Trigger liveness is part of this path's trust contract, not its display name.
   if (
     !isDeepStrictEqual(flow.on, {
-      pull_request_target: {
+      pull_request: {
         branches: ["main"],
         types: ["opened", "synchronize", "reopened", "edited", "ready_for_review"],
       },
@@ -266,7 +267,7 @@ function inspectProcessTopology(flow, policy) {
     !isDeepStrictEqual(Object.keys(flow.jobs), ["policy"]) ||
     !isDeepStrictEqual(flow.jobs.policy, {
       name: "Process Policy",
-      if: "github.event_name == 'pull_request_target' || github.ref == 'refs/heads/main'",
+      if: PROCESS_JOB_IF,
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 10,
       steps: [
@@ -295,6 +296,7 @@ function inspectProcessTopology(flow, policy) {
 
 export function inspectWorkflow(flow, policy, path) {
   if (!object(flow) || !object(flow.jobs)) fail("Workflow structure");
+  const isProcessWorkflow = path === PROCESS_PATH;
   if (path === CI_PATH) inspectCiTopology(flow, policy);
   else if (path === RELIABILITY_PATH) {
     // Pin the reviewed manual workflow, including its service images, expressions and commands.
@@ -303,13 +305,8 @@ export function inspectWorkflow(flow, policy, path) {
       "6c29826fe7152366bfd221aa2cc79f4ee4a8f040934d608c6acad50f74fa40ba"
     )
       fail("Unsupported reliability workflow topology");
-  } else if (
-    path !== PROCESS_PATH ||
-    !object(flow.on) ||
-    !Object.hasOwn(flow.on, "pull_request_target")
-  )
-    fail("Unsupported workflow path/identity");
-  else inspectProcessTopology(flow, policy);
+  } else if (isProcessWorkflow) inspectProcessTopology(flow, policy);
+  else fail("Unsupported workflow path/identity");
   const allowedTop = new Set([
     "name",
     "on",
@@ -329,9 +326,8 @@ export function inspectWorkflow(flow, policy, path) {
   permissions(flow.permissions);
   if (!object(flow.on)) fail("Explicit event mapping required");
   for (const trigger of Object.keys(flow.on))
-    if (!["push", "pull_request", "pull_request_target", "workflow_dispatch"].includes(trigger))
+    if (!["push", "pull_request", "workflow_dispatch"].includes(trigger))
       fail("Unsupported trigger");
-  const privilegedEvent = Object.hasOwn(flow.on, "pull_request_target");
   const trustedRef = "${{ github.event.pull_request.base.sha || 'refs/heads/main' }}";
   const trustedSha = "${{ github.event.pull_request.base.sha || github.sha }}";
   const trustedCommands = new Set([
@@ -356,15 +352,13 @@ export function inspectWorkflow(flow, policy, path) {
     if (path === RELIABILITY_PATH) jobKeys.add("strategy");
     if (Object.keys(job).some((k) => !jobKeys.has(k))) fail("Unsupported job key");
     if (
-      privilegedEvent &&
+      isProcessWorkflow &&
       (flow.env ||
         job.env ||
         job.services ||
-        (Object.hasOwn(job, "if") &&
-          job.if !==
-            "github.event_name == 'pull_request_target' || github.ref == 'refs/heads/main'"))
+        (Object.hasOwn(job, "if") && job.if !== PROCESS_JOB_IF))
     )
-      fail("Unsupported target job configuration");
+      fail("Unsupported Process Policy job configuration");
     if (job.permissions) permissions(job.permissions);
     if (job.environment || job.secrets || job.container) fail("Privileged job construct");
     for (const step of job.steps) {
@@ -381,15 +375,15 @@ export function inspectWorkflow(flow, policy, path) {
         "continue-on-error",
       ]);
       if (Object.keys(step).some((k) => !stepKeys.has(k))) fail("Unsupported step key");
-      if (privilegedEvent) {
-        if (Object.hasOwn(step, "if")) fail("Conditional target step forbidden");
+      if (isProcessWorkflow) {
+        if (Object.hasOwn(step, "if")) fail("Conditional Process Policy step forbidden");
         const allowedEnv = {
           GH_TOKEN: "${{ github.token }}",
           TRUSTED_BASE_SHA: trustedSha,
           NODE_USE_ENV_PROXY: "1",
         };
         if (step.env && Object.entries(step.env).some(([key, value]) => allowedEnv[key] !== value))
-          fail("Unsupported target step environment");
+          fail("Unsupported Process Policy step environment");
         const allowedWith = step.uses?.startsWith("actions/checkout@")
           ? { ref: trustedRef, "persist-credentials": false }
           : step.uses?.startsWith("pnpm/action-setup@")
@@ -399,10 +393,10 @@ export function inspectWorkflow(flow, policy, path) {
           step.with &&
           Object.entries(step.with).some(([key, value]) => allowedWith[key] !== value)
         )
-          fail("Unsupported target action configuration");
-        if (step.run && !trustedCommands.has(step.run)) fail("Unsupported target-workflow command");
+          fail("Unsupported Process Policy action configuration");
+        if (step.run && !trustedCommands.has(step.run)) fail("Unsupported Process Policy command");
         if (step.uses?.startsWith("actions/checkout@") && step.with?.ref !== trustedRef)
-          fail("Target workflow must check out trusted base");
+          fail("Process Policy must check out trusted base");
         if (step.with && Object.hasOwn(step.with, "repository"))
           fail("Alternate checkout repository forbidden");
         if (step.with?.run_install) fail("Action dependency execution forbidden");
