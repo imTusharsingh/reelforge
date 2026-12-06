@@ -1,6 +1,6 @@
 import type { AlignedWord } from "@reelforge/contracts";
 import { describe, expect, it } from "vitest";
-import { narratedShotPlan } from "./shot-narration-plan.js";
+import { fittingShotFrames, narratedShotPlan } from "./shot-narration-plan.js";
 
 const lines = ["hook", "one", "two", "three", "payoff", "follow"];
 const timed = (ends: number[]): AlignedWord[] =>
@@ -34,4 +34,54 @@ describe("narration-aligned shot plans", () => {
     wrongWords[4]!.text = "not the same word";
     expect(narratedShotPlan(lines, wrongWords, 42)).toBeUndefined();
   });
+});
+
+it("fits a 38.9-second narration without lengthening any pinned clip", () => {
+  const shots = [6, 7, 8, 8, 7, 9].map((durationSeconds, i) => ({
+    durationSeconds,
+    voLine: lines[i]!,
+  }));
+  const starts = [0.25, 6.5, 12.3, 20, 25.9, 32.8];
+  const ends = [5.8, 12, 19.8, 25.6, 32.4, 38.9];
+  const words = lines.map((text, i) => ({ text, start: starts[i]!, end: ends[i]! }));
+  const result = fittingShotFrames(shots, words, 41, false);
+  expect(result).toHaveLength(6);
+  let boundary = 0;
+  for (const [i, length] of result!.entries()) {
+    expect(boundary / 24).toBeLessThanOrEqual(words[i]!.start);
+    boundary += length;
+    expect(boundary / 24).toBeGreaterThanOrEqual(words[i]!.end);
+    expect(length).toBeLessThanOrEqual(shots[i]!.durationSeconds * 24);
+  }
+  expect(boundary).toBe(41 * 24);
+  expect(
+    fittingShotFrames([{ ...shots[0]!, durationSeconds: 5 }, ...shots.slice(1)], words, 41, false),
+  ).toBeUndefined();
+});
+
+it("moves a midpoint to keep the first provider clip at ten seconds or less", () => {
+  const beats = ["one", "two", "three", "four"];
+  const words = [
+    { text: "one", start: 0, end: 8.5 },
+    { text: "two", start: 12, end: 16 },
+    { text: "three", start: 17, end: 23 },
+    { text: "four", start: 24, end: 29 },
+  ];
+  const plan = narratedShotPlan(beats, words, 31);
+  expect(plan?.[0]).toEqual({ startFrame: 0, endFrame: 240, providerSeconds: 10 });
+  expect(plan?.at(-1)?.endFrame).toBe(31 * 24);
+});
+
+it("leaves enough timeline for a tight final clip by working back from the last frame", () => {
+  const beats = ["one", "two", "three", "four"];
+  const words = [
+    { text: "one", start: 0.25, end: 8 },
+    { text: "two", start: 11, end: 18 },
+    { text: "three", start: 21, end: 28 },
+    { text: "four", start: 31, end: 35 },
+  ];
+  expect(
+    narratedShotPlan(beats, words, 36, [10, 10, 10, 6])?.map(({ endFrame }) => endFrame),
+  ).toEqual([240, 480, 720, 864]);
+  expect(narratedShotPlan(beats, words, 36, [10, 10, 10, 5])).toBeUndefined();
 });

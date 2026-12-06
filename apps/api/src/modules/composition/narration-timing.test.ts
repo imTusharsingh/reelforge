@@ -9,6 +9,7 @@ describe("shorter explainer edits", () => {
 
   it.each([
     [45, 40, 40, 42],
+    [45, 39, 38.9, 41],
     [40, 42.2, 42, 44],
     [45, 46, 45.7, undefined],
     [45, 44, 44, 45],
