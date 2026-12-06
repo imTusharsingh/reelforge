@@ -1419,6 +1419,29 @@ td {
 .rf-auth-card .rf-form > .rf-button {
   width: 100%;
 }
+.rf-google-sign-in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--rf-space-3);
+}
+.rf-google-sign-in-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--rf-space-3);
+  color: var(--rf-muted);
+  font-size: 0.875rem;
+}
+.rf-google-sign-in-divider::before,
+.rf-google-sign-in-divider::after {
+  content: "";
+  flex: 1;
+  border-block-start: 1px solid var(--rf-border);
+}
+.rf-google-sign-in-button {
+  width: min(100%, 400px);
+  min-height: 40px;
+  justify-self: center;
+}
 .rf-auth-links {
   display: flex;
   flex-wrap: wrap;

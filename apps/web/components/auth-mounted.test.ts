@@ -89,6 +89,78 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 describe("authentication and Channel Brief setup", () => {
+  it("renders the official Google button at the form width and follows appearance changes", async () => {
+    let width = 430;
+    let resize = (): void => {};
+    const disconnect = vi.fn();
+    const renderButton = vi.fn();
+    const initialize = vi.fn();
+    const cancel = vi.fn();
+    const root = document.documentElement;
+    const oldTheme = root.getAttribute("data-theme");
+    vi.stubGlobal("google", {
+      accounts: { id: { renderButton, initialize, cancel, prompt: vi.fn() } },
+    });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe(): void {}
+        disconnect = disconnect;
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
+    try {
+      root.dataset.theme = "dark";
+      await mount(
+        createElement(AuthForm, {
+          googleClientId: "test-client",
+          onAuthenticated: vi.fn().mockResolvedValue(undefined),
+        }),
+      );
+      const host = container.querySelector(".rf-google-sign-in-button");
+      expect(host).not.toBeNull();
+      expect(renderButton).toHaveBeenLastCalledWith(
+        host,
+        expect.objectContaining({
+          width: "400",
+          theme: "outline_dark",
+          shape: "rectangular",
+        }),
+      );
+      resize();
+      expect(renderButton).toHaveBeenCalledTimes(1);
+      width = 248;
+      resize();
+      expect(renderButton).toHaveBeenLastCalledWith(
+        host,
+        expect.objectContaining({
+          width: "248",
+          theme: "outline_dark",
+        }),
+      );
+      await act(async () => {
+        root.dataset.theme = "light";
+      });
+      expect(renderButton).toHaveBeenLastCalledWith(
+        host,
+        expect.objectContaining({
+          width: "248",
+          theme: "outline",
+        }),
+      );
+      expect(initialize).toHaveBeenCalledTimes(1);
+      await mount(null);
+      expect(disconnect).toHaveBeenCalledOnce();
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      if (oldTheme === null) root.removeAttribute("data-theme");
+      else root.setAttribute("data-theme", oldTheme);
+    }
+  });
+
   it("signs in, toggles visibility, validates registration and reports safe failures", async () => {
     const login = vi.spyOn(api, "login").mockResolvedValue({ userId: "user" });
     const register = vi.spyOn(api, "register").mockResolvedValue({ userId: "user" });

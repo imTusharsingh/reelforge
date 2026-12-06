@@ -11,7 +11,14 @@ type GoogleId = {
   }): void;
   renderButton(
     element: HTMLElement,
-    options: { type: "standard"; size: "large"; text: "signin_with" },
+    options: {
+      type: "standard";
+      size: "large";
+      text: "signin_with";
+      shape: "rectangular";
+      theme: "outline" | "outline_dark";
+      width: string;
+    },
   ): void;
   prompt(): void;
   cancel(): void;
@@ -50,6 +57,38 @@ function loadGoogle(): Promise<GoogleId> {
   return loading;
 }
 
+function renderResponsiveButton(api: GoogleId, host: HTMLElement): () => void {
+  const root = document.documentElement;
+  let last = "";
+  const render = (): void => {
+    // Google permits at most 400px, even when the form has more room.
+    const width = String(Math.min(host.clientWidth, 400));
+    if (width === "0") return;
+    const theme = root.dataset.theme === "light" ? "outline" : "outline_dark";
+    const key = theme + width;
+    if (key === last) return;
+    host.replaceChildren();
+    api.renderButton(host, {
+      type: "standard",
+      size: "large",
+      text: "signin_with",
+      shape: "rectangular",
+      theme,
+      width,
+    });
+    last = key;
+  };
+  render();
+  const resize = new ResizeObserver(render);
+  const appearance = new MutationObserver(render);
+  resize.observe(host);
+  appearance.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+  return () => {
+    resize.disconnect();
+    appearance.disconnect();
+  };
+}
+
 type GoogleSignInProps = {
   clientId: string | null;
   onCredential: (credential: string) => Promise<void>;
@@ -70,6 +109,7 @@ function useGoogleButton({ clientId, onCredential }: GoogleSignInProps): {
     setError("");
     let active = true;
     let api: GoogleId | undefined;
+    let stopObserving: (() => void) | undefined;
     void loadGoogle()
       .then((id) => {
         if (!active) return;
@@ -85,7 +125,7 @@ function useGoogleButton({ clientId, onCredential }: GoogleSignInProps): {
             else setError("Google sign-in was interrupted. Please try again.");
           },
         });
-        id.renderButton(element, { type: "standard", size: "large", text: "signin_with" });
+        stopObserving = renderResponsiveButton(id, element);
         setError("");
         // Browsers may skip or dismiss One Tap. The rendered button stays available.
         try {
@@ -99,6 +139,7 @@ function useGoogleButton({ clientId, onCredential }: GoogleSignInProps): {
       });
     return (): void => {
       active = false;
+      stopObserving?.();
       api?.cancel();
       element.replaceChildren();
     };
@@ -110,12 +151,15 @@ export function GoogleSignIn(props: GoogleSignInProps): JSX.Element | null {
   const { button, error, retry } = useGoogleButton(props);
   if (!props.clientId) return null;
   return (
-    <div style={{ minHeight: 40 }}>
-      <div ref={button} />
+    <div className="rf-google-sign-in">
+      <div className="rf-google-sign-in-divider" aria-hidden="true">
+        or
+      </div>
+      <div className="rf-google-sign-in-button" ref={button} />
       {error && (
         <>
           <p role="status">{error}</p>
-          <button type="button" onClick={retry}>
+          <button type="button" className="rf-text-button" onClick={retry}>
             Retry Google sign-in
           </button>
         </>
