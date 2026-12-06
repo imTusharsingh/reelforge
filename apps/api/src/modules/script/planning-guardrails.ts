@@ -16,6 +16,13 @@ const visualExclusions = [
   ["low quality"],
   ["text artifacts", "text artifact"],
   ["watermarks", "watermark"],
+  ["recognizable celebrity faces", "real recognizable celebrity faces"],
+  ["low resolution", "low-res"],
+  ["distorted hands"],
+  ["fingerprints"],
+  ["smudges"],
+  ["poor rendering"],
+  ["low poly", "low-poly"],
 ] as const;
 const exclusionLabels = new Set<string>(visualExclusions.flat());
 export const directorExclusionLabels = visualExclusions.map(([label]) => label).join(", ");
