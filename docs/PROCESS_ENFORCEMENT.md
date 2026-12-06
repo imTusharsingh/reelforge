@@ -43,9 +43,9 @@ permits dispatch from `main` only and pins the checkout fallback to `refs/heads/
 A stale dispatch SHA or changed base fails closed and requires a fresh run.
 The reviewed job installs with `--ignore-scripts` and disables checkout credential
 persistence. The reviewed definition grants only contents, issues and pull-requests
-read permissions and uses no repository/environment secrets. It restricts the
-platform-provided GitHub read token to the fetching step and excludes it from
-parser children.
+read permissions and uses no repository/environment secrets. Only the
+metadata-fetching step explicitly sets `GH_TOKEN`. The checker passes only `PATH`
+to its YAML parser children.
 
 GitHub uses the PR merge branch for the automatic workflow definition, so a
 candidate can affect that run by changing the workflow file. Manual dispatch from
