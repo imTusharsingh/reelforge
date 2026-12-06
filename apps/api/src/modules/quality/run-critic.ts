@@ -6,7 +6,7 @@ import { MediaAccess } from "../scene-media/media-access.js";
 import { MediaAccounts } from "../scene-media/media-accounts.js";
 import { MediaPorts } from "../scene-media/media-ports.js";
 import { ReferenceLibraryService } from "../reference-library/reference-library.service.js";
-import { screenPlanningContent } from "../script/planning-guardrails.js";
+import { screenPlanningContent, screenPlanningShot } from "../script/planning-guardrails.js";
 import { envelopeRoom } from "../usage-budget/run-envelope.js";
 import { CriticPipeline } from "./critic.pipeline.js";
 import { CriticEvidence } from "./critic-evidence.js";
@@ -56,10 +56,8 @@ export class RunCritic {
       idea: brief.topic,
       format: brief.formatKey,
     });
-    screenPlanningContent(
-      request,
-      JSON.stringify({ script: evidence.plan.script, shots: evidence.plan.manifest.shots }),
-    );
+    screenPlanningContent(request, evidence.plan.script);
+    for (const shot of evidence.plan.manifest.shots) screenPlanningShot(request, shot);
     await this.verifyRights(context, evidence);
     const history = await this.history(context, run);
     const redo: string[] = [];

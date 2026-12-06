@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import {
   PlanningFormatSchema,
   PlanningScriptSchema,
@@ -9,7 +9,12 @@ import {
 import { planningPrompts } from "../config/planning-prompts.js";
 import { ScriptwriterService, DirectorService } from "./planning-agents.js";
 import { context, planningFixture, scriptFixture, shotsFixture } from "./planning.fixture.js";
-import { screenPlanningContent, validatePlanningAccess } from "./planning-guardrails.js";
+import {
+  directorExclusionLabels,
+  screenPlanningContent,
+  validatePlanningAccess,
+} from "./planning-guardrails.js";
+import type { TextPort } from "../reference-library/planning.ports.js";
 import type { PlanningPromptService } from "../config/planning-prompt.service.js";
 const prompts = {
   format: vi.fn().mockResolvedValue({
@@ -139,7 +144,9 @@ describe("V4 structured planning", () => {
   });
   it.each([
     "Elon Musk explores space",
+    "Show real\tpeople",
     "An AI doctor gives health advice",
+    "An AI\ndoctor gives health advice",
     "AI finance advisor recommends stocks",
     "violence",
     "gambling",
@@ -154,6 +161,18 @@ describe("V4 structured planning", () => {
     ).rejects.toThrow();
     expect(generate).not.toHaveBeenCalled();
   });
+  it("allows a factory robot topic for an audience of lawyers", async () => {
+    const request = planningFixture();
+    request.idea = "How to build a factory robot";
+    request.brief.topic = request.idea;
+    request.brief.niche = "Practical mechanical engineering for first-year university students";
+    request.brief.audience = "Lawyer working on factory safety";
+    const script = scriptFixture();
+    const generate = vi.fn().mockResolvedValue(script);
+    const result = await new ScriptwriterService({ generate }, prompts).write(context, request);
+    expect(result.script).toEqual(script);
+    expect(generate).toHaveBeenCalledOnce();
+  });
   it("screens outputs and rejects foreign and viewer requests", () => {
     const request = planningFixture();
     expect(() => screenPlanningContent(request, "Taylor Swift")).toThrow();
@@ -162,6 +181,85 @@ describe("V4 structured planning", () => {
     request.brief.narratorVoice = null;
     expect(() => validatePlanningAccess(context, request)).toThrow("narrator");
   });
+  it.each([
+    ["depiction", "real people", false],
+    ["depiction", "brands", false],
+    ["depiction", "celebrities", false],
+    ["exclusion", "real people", true],
+    ["exclusion", "brands", true],
+    ["exclusion", "celebrities", true],
+    ["exclusion", "no brand logos, show a Pepsi can", false],
+    ["exclusion", "no brand logos, no Pepsi logos", false],
+    ["exclusion", "no brand logos and show a red circle", false],
+    ["exclusion", "no real people, brands, or celebrities.", true],
+    ["exclusion", "no real people, brands, or show a red circle.", false],
+    ["exclusion", "no brand logos or watermarks.", true],
+    ["exclusion", "brand logo, no people, logos, or text.", true],
+    ["exclusion", "blurry\nno\tbrands", true],
+    ["depiction", "show real  people", false],
+  ] as const)("screens %s text %j (accepted: %s)", (kind, content, accepted) => {
+    const screen = (): void => screenPlanningContent(planningFixture(), content, kind);
+    if (accepted) expect(screen).not.toThrow();
+    else expect(screen).toThrow("Real people and brands are prohibited");
+  });
+  it.each([
+    ["brand logos", "brand  logos"],
+    ["brand logos", "brand\tlogos"],
+    ["brand\tlogos", "brand logos"],
+  ])("applies Brief ban %j before exempting exclusion %j", (ban, label) => {
+    const request = planningFixture();
+    request.brief.styleBible.bannedVisuals = [ban];
+    expect(() => screenPlanningContent(request, `blurry, no ${label}`, "exclusion")).toThrow(
+      "Banned topic or visual",
+    );
+  });
+  it.each([
+    ["no real people or brand logos.", null, true],
+    ["brand logo, motion blur", null, true],
+    ["brand logo, text", null, true],
+    ["blurry, no celebrities; no real people, no brand logos.", null, true],
+    ["no real people or brand logos.", "A crowd of real people", false],
+    ["no real people or brand logos.", "A crowd of real\tpeople", false],
+    ["no real people, no Nike logos.", null, false],
+    ["no Taylor Swift likeness.", null, false],
+    ["no brand logos and show a red circle", null, false],
+  ] as const)(
+    "screens director output with exclusion %j and motion %j (accepted: %s)",
+    async (negativePrompt, motion, accepted) => {
+      const request = planningFixture();
+      request.brief.targetDurationSeconds = 30;
+      const shots = shotsFixture(request).map((shot) => ({ ...shot, durationSeconds: 5 }));
+      shots[0]!.negativePrompt = negativePrompt;
+      if (motion) shots[0]!.motionPrompt = motion;
+      const capture = vi
+        .fn()
+        .mockResolvedValue({ prompt: "director template", receipt: { version: 3 } });
+      const generate = vi.fn<TextPort["generate"]>().mockResolvedValue(shots);
+      const result = new DirectorService({ generate }, {
+        capture,
+      } as unknown as PlanningPromptService).direct(context, request, scriptFixture());
+      if (accepted) {
+        const directed = await result;
+        expect(directed.shots).toHaveLength(6);
+        expect(directed.shots[0]?.negativePrompt).toBe(negativePrompt);
+      } else {
+        await expect(result).rejects.toThrow("Real people and brands are prohibited");
+      }
+      expect(generate).toHaveBeenCalledTimes(1);
+      const { prompt, schema, validateOutput } = generate.mock.calls[0]![0];
+      expect(prompt).toContain("Keep real-person likenesses and branding out of generated visuals");
+      expect(prompt).toContain(
+        `comma-separated generic labels from this list.\n${directorExclusionLabels}\n`,
+      );
+      expect(prompt).toContain("Copy the supplied narration verbatim into voLine");
+      expect(prompt).toContain("Omit any exclusion label that matches a Brief ban");
+      assert(typeof validateOutput === "function", "Director must supply provider validation");
+      const parsed = schema.parse(shots);
+      const validateAtProvider = (): void => validateOutput(parsed, 3);
+      if (accepted) expect(validateAtProvider).not.toThrow();
+      else expect(validateAtProvider).toThrow("Real people and brands are prohibited");
+    },
+  );
   it("rejects bad shot durations before media", async () => {
     const request = planningFixture();
     const shots = shotsFixture(request);

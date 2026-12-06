@@ -1,6 +1,10 @@
 import { directorShotSchema, materializeDirectorShots } from "./director-shots.js";
 import { validatePlanningShots } from "./planning-validation.js";
-import { screenPlanningContent as screen, validatePlanningAccess } from "./planning-guardrails.js";
+import {
+  directorExclusionLabels,
+  screenPlanningContent as screen,
+  validatePlanningAccess,
+} from "./planning-guardrails.js";
 import { Inject, Injectable } from "@nestjs/common";
 import {
   PlanningRequestSchema,
@@ -61,7 +65,7 @@ export class ScriptwriterService implements Scriptwriter {
       version?: PlanningPromptReceipt["version"],
     ): PlanningScript => {
       const script = validatePlanningScript(value, request, version);
-      screen(request, JSON.stringify(script));
+      screen(request, script);
       return script;
     };
     const output = await this.text.generate({
@@ -95,7 +99,7 @@ export class DirectorService implements Director {
     const request = PlanningRequestSchema.parse(value);
     validatePlanningAccess(context, request);
     const script = validatePlanningScript(valueScript, request, writerVersion);
-    screen(request, JSON.stringify(script));
+    screen(request, script);
     const prompt = await this.prompts.capture(context, request.brief.channelId, "director");
     let usedPrompt = prompt.receipt;
     const owner = { runId: request.runId, workspaceId: request.brief.workspaceId };
@@ -112,7 +116,7 @@ export class DirectorService implements Director {
       onPromptUsed: (receipt) => {
         usedPrompt = receipt;
       },
-      prompt: `${prompt.prompt}\n${JSON.stringify({ request, script })}`,
+      prompt: `${prompt.prompt}\nKeep real-person likenesses and branding out of generated visuals. Copy the supplied narration verbatim into voLine across the shots. In negativePrompt, choose only the applicable comma-separated generic labels from this list.\n${directorExclusionLabels}\nOmit any exclusion label that matches a Brief ban.\n${JSON.stringify({ request, script })}`,
     });
     return { shots: validate(output, usedPrompt.version), prompt: usedPrompt };
   }

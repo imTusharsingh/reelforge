@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { planningFixture, context } from "../script/planning.fixture.js";
+import type { PlanningScript, ShotSpec } from "@reelforge/contracts";
+import {
+  context,
+  planningFixture,
+  scriptFixture,
+  shotsFixture,
+} from "../script/planning.fixture.js";
 import type { Run, Step } from "../runs/runs.types.js";
 import type { MediaAccess } from "../scene-media/media-access.js";
 import type { MediaAccounts } from "../scene-media/media-accounts.js";
@@ -26,6 +32,8 @@ function fixture(
   acceptedReview?: unknown,
 ): {
   service: RunCritic;
+  script: PlanningScript;
+  shot: ShotSpec;
   review: ReturnType<typeof vi.fn>;
   load: ReturnType<typeof vi.fn>;
   native: ReturnType<typeof vi.fn>;
@@ -71,6 +79,9 @@ function fixture(
     },
     modules: { get: () => ({ resolve: async (): Promise<(typeof ref)[]> => [ref] }) },
   } as unknown as MediaAccess;
+  const script = scriptFixture();
+  const shot = shotsFixture(request)[0]!;
+  shot.references = noRefs ? [] : [{ referenceAssetId: "a", version: 1 }];
   const load = vi.fn(async () => ({
     final: Buffer.from("real fixture"),
     ...(pacingFailure && { pacingFailure }),
@@ -91,10 +102,7 @@ function fixture(
         captionText: "trees",
       },
     ],
-    plan: {
-      script: { hook: "hook", beats: ["beat"], payoff: "payoff", cta: "cta" },
-      manifest: { shots: [{ references: noRefs ? [] : [{ referenceAssetId: "a", version: 1 }] }] },
-    },
+    plan: { script, manifest: { shots: [shot] } },
   }));
   const review = vi.fn(async () => ({
     criticPassed: true,
@@ -138,6 +146,8 @@ function fixture(
       { load } as unknown as CriticEvidence,
       real ? new CriticPipeline() : ({ reviewRun: review } as unknown as CriticPipeline),
     ),
+    script,
+    shot,
     review,
     load,
     native,
@@ -156,8 +166,9 @@ const run = {
 const brief = request.brief;
 const step = { attempt: 1 } as Step;
 describe("V6 worker critic", () => {
-  it("passes assembled video and measured clips to the run-scoped V6 boundary", async () => {
+  it("passes assembled video and measured clips to review when a shot excludes celebrities", async () => {
     const t = fixture();
+    t.shot.negativePrompt = "celebrities";
     await expect(t.service.execute(context, run, brief, step)).resolves.toMatchObject({
       criticPassed: true,
       report: { recommendation: "APPROVE" },
@@ -176,6 +187,23 @@ describe("V6 worker critic", () => {
       }),
       expect.objectContaining({ run, context, attempt: 1 }),
     );
+  });
+  it("rejects celebrities in the motion prompt before review", async () => {
+    const t = fixture();
+    t.shot.motionPrompt = "celebrities";
+    await expect(t.service.execute(context, run, brief, step)).rejects.toThrow(
+      "Real people and brands are prohibited",
+    );
+    expect(t.review).not.toHaveBeenCalled();
+  });
+  it("screens the script even when a shot excludes celebrities", async () => {
+    const t = fixture();
+    t.shot.negativePrompt = "celebrities";
+    t.script.hook = "celebrities";
+    await expect(t.service.execute(context, run, brief, step)).rejects.toThrow(
+      "Real people and brands are prohibited",
+    );
+    expect(t.review).not.toHaveBeenCalled();
   });
   it("fails before loading media or calling the provider when budget is missing", async () => {
     const t = fixture(null);
