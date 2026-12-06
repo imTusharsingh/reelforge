@@ -20,31 +20,37 @@ extra preparation steps, sparse/alternate checkouts, or muted/redirected scanner
 invocation. Approved CI environment and unconditional command sequences are
 checked as structures, not shell-pattern safety claims. An intended topology
 change requires independent review and a corresponding trusted policy update.
-The separate process-policy.yml likewise requires its actual policy job and
-complete trusted setup/checker sequence; removing or conditionally skipping the
-checker cannot turn that procedural gate into a successful no-op. Its complete
-trigger map is also mandatory: pull_request_target targets main and the approved
-opened/synchronize/reopened/edited/ready_for_review types; workflow_dispatch has
-only the required string pr input. Missing/extra triggers, path filters, ignored
-branches or altered manual-input schemas fail closed. Exact read permissions and
-per-PR concurrency are part of this trusted path identity too. Intended changes
-to any of these reviewed invariants require a corresponding trusted policy update.
+A checker dispatched from `main` requires the candidate `process-policy.yml` to
+contain its policy job and complete trusted setup/checker sequence. It rejects a
+candidate workflow that removes or conditionally skips the checker. The complete
+trigger map requires `pull_request` targeting `main` for the approved
+`opened`, `synchronize`, `reopened`, `edited`, and `ready_for_review` activity types.
+`workflow_dispatch` has only the required string `pr` input. Missing/extra triggers,
+path filters, ignored branches or altered manual-input schemas fail closed. Exact
+read permissions and per-PR concurrency are part of the workflow's checked identity.
+Changes to these invariants require a corresponding trusted policy update.
 Push coverage includes main, work/**, chore/**, feat/** and fix/**; all PRs to main
 retain checks. Issue #69 work continues to use work/ or chore/ branches.
 
-`Process Policy` is a separate pull_request_target check. It executes the checker,
-policy, exact parser and frozen lock from the event's immutable main base. It
-reports checker failures as warnings, including missing authorization evidence;
-they do not block normal pull requests. Required CI's secret scan remains blocking.
-It never checks out or executes candidate code, installs candidate dependencies,
-uses candidate actions/artifacts, or follows evidence URLs. Manual dispatch takes
-only a PR number and checks current state; its job permits main dispatch only and
-its checkout fallback is explicitly refs/heads/main, never the selected branch.
+`Process Policy` is a separate advisory `pull_request` check. In the reviewed
+workflow definition, the job uses the checker, policy, exact parser and frozen lock
+from the event's immutable main base. Checker failures, including missing
+authorization evidence, are advisory warnings. Required CI's secret scan remains
+blocking. The reviewed job never checks out or executes candidate code, installs
+candidate dependencies, uses candidate actions/artifacts, or follows evidence URLs.
+Its manual dispatch takes only a PR number and checks current state. The job
+permits dispatch from `main` only and pins the checkout fallback to `refs/heads/main`.
 A stale dispatch SHA or changed base fails closed and requires a fresh run.
-Installation uses --ignore-scripts; checkout never persists credentials.
-Only contents, issues and pull-requests read permissions are granted. There are no
-repository/environment secrets. The platform-provided GitHub read token is a
-credential, restricted to the fetching step; it is not inherited by parser children.
+The reviewed job installs with `--ignore-scripts` and disables checkout credential
+persistence. The reviewed definition grants only contents, issues and pull-requests
+read permissions and uses no repository/environment secrets. Only the
+metadata-fetching step explicitly sets `GH_TOKEN`. The checker passes only `PATH`
+to its YAML parser children.
+
+GitHub uses the PR merge branch for the automatic workflow definition, so a
+candidate can affect that run by changing the workflow file. Manual dispatch from
+`main` uses the workflow definition on `main`. GitHub skips automatic runs while
+a PR has merge conflicts. [GitHub Actions pull request event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
 
 REST routes use fixed repository identity and validated IDs/SHAs. All file-list
 pages are retrieved; disagreement with changed_files, duplicates, API errors or
@@ -128,7 +134,7 @@ AST construction; iterative AST checks cap 20000 nodes and depth 40 before toJS.
 Duplicate keys, diagnostics, aliases, anchors, explicit tags, merge keys, complex
 keys, multiple documents and unsupported AST nodes fail. Workflow checks reject
 write permissions, omitted explicit read defaults, unapproved actions/runners,
-credential persistence and privileged constructs. Target-workflow commands and
+credential persistence and privileged constructs. Process Policy commands and
 base checkout ref are explicitly constrained. Static command-pattern scanning is
 supplemental; it is not a sandbox or complete shell analysis.
 
@@ -153,6 +159,10 @@ must be recorded separately from the production audit.
 The first F PR cannot be validated by a checker already on main. Independently
 review every workflow, policy and dependency change and run the policy fixtures
 and mandatory CI. Process Policy findings are advisory.
+
+During the trigger migration, the checker on the old base still expects the former
+event. Independent review and the candidate's policy tests cover the transition.
+Trusted-base runs use the updated checker once the change is on `main`.
 
 Only the owner-authorized integrator merges. Immediately before integration:
 

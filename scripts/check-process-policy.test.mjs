@@ -679,6 +679,13 @@ for (const [name, mutate] of Object.entries({
   "policy job if false": (flow) => {
     flow.jobs.policy.if = false;
   },
+  "legacy event guard": (flow) => {
+    flow.jobs.policy.if =
+      "github.event_name == 'pull_request_target' || github.ref == 'refs/heads/main'";
+  },
+  "workflow environment override": (flow) => {
+    flow.env = { NODE_OPTIONS: "--version" };
+  },
 }))
   test(`same gate invariant: reject Process Policy ${name}`, () => {
     const flow = structuredClone(submittedProcess);
@@ -689,37 +696,37 @@ for (const [name, mutate] of Object.entries({
 
 const processPath = ".github/workflows/process-policy.yml";
 const processTriggerBypasses = {
-  "impossible target branch": (flow) => {
-    flow.on.pull_request_target.branches = ["never-matches"];
+  "impossible PR base branch": (flow) => {
+    flow.on.pull_request.branches = ["never-matches"];
   },
   "closed-only event type": (flow) => {
-    flow.on.pull_request_target.types = ["closed"];
+    flow.on.pull_request.types = ["closed"];
   },
   "missing event types": (flow) => {
-    delete flow.on.pull_request_target.types;
+    delete flow.on.pull_request.types;
   },
   "missing synchronize event": (flow) => {
-    flow.on.pull_request_target.types = flow.on.pull_request_target.types.filter(
+    flow.on.pull_request.types = flow.on.pull_request.types.filter(
       (type) => type !== "synchronize",
     );
   },
-  "missing target trigger": (flow) => {
-    delete flow.on.pull_request_target;
+  "missing PR trigger": (flow) => {
+    delete flow.on.pull_request;
   },
-  "missing target branches": (flow) => {
-    delete flow.on.pull_request_target.branches;
+  "missing PR base branches": (flow) => {
+    delete flow.on.pull_request.branches;
   },
-  "extra target branch": (flow) => {
-    flow.on.pull_request_target.branches.push("other");
+  "extra PR base branch": (flow) => {
+    flow.on.pull_request.branches.push("other");
   },
-  "path-filtered target": (flow) => {
-    flow.on.pull_request_target.paths = ["never/**"];
+  "path-filtered PR trigger": (flow) => {
+    flow.on.pull_request.paths = ["never/**"];
   },
-  "ignored target paths": (flow) => {
-    flow.on.pull_request_target["paths-ignore"] = ["**"];
+  "ignored PR paths": (flow) => {
+    flow.on.pull_request["paths-ignore"] = ["**"];
   },
-  "ignored target branch": (flow) => {
-    flow.on.pull_request_target["branches-ignore"] = ["main"];
+  "ignored PR base branch": (flow) => {
+    flow.on.pull_request["branches-ignore"] = ["main"];
   },
   "missing dispatch": (flow) => {
     delete flow.on.workflow_dispatch;
@@ -745,8 +752,8 @@ const processTriggerBypasses = {
   "extra push trigger": (flow) => {
     flow.on.push = { branches: ["main"] };
   },
-  "extra normal PR trigger": (flow) => {
-    flow.on.pull_request = { branches: ["main"] };
+  "extra pull_request_target trigger": (flow) => {
+    flow.on.pull_request_target = structuredClone(flow.on.pull_request);
   },
   "missing issues read permission": (flow) => {
     delete flow.permissions.issues;
@@ -771,14 +778,14 @@ for (const [name, mutate] of Object.entries(processTriggerBypasses))
     mutate(flow);
     assert.throws(() => inspectWorkflow(flow, policy, processPath));
   });
-test("F-H3: live blob evaluation rejects disabled target events", async () => {
+test("F-H3: live blob evaluation rejects disabled PR events", async () => {
   await assert.rejects(
     evaluateLive(
       liveFixture(({ path, value }) => {
         if (path !== `git/blobs/${"d".repeat(40)}`) return;
         const flow = structuredClone(submittedProcess);
-        flow.on.pull_request_target.branches = ["never-matches"];
-        flow.on.pull_request_target.types = ["closed"];
+        flow.on.pull_request.branches = ["never-matches"];
+        flow.on.pull_request.types = ["closed"];
         const source = JSON.stringify(flow);
         return {
           ...value,
@@ -787,6 +794,7 @@ test("F-H3: live blob evaluation rejects disabled target events", async () => {
         };
       }),
     ),
+    /Process Policy mandatory event\/dispatch topology/,
   );
 });
 

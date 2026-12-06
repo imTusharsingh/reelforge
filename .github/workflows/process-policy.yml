@@ -1,6 +1,6 @@
 name: Process Policy
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, edited, ready_for_review]
   workflow_dispatch:
@@ -19,7 +19,7 @@ concurrency:
 jobs:
   policy:
     name: Process Policy
-    if: github.event_name == 'pull_request_target' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
