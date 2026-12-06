@@ -52,6 +52,21 @@ describe("paid text evidence reducer", () => {
     });
   });
 
+  it("keeps a timed-out submission unresolved and its budget reserved", () => {
+    const expired = event(
+      "SENDER_RETIRED",
+      { dispatchKey, code: "LOCAL_PROVIDER_DEADLINE" },
+      nonce,
+    );
+    expect(evaluate(prepared, armed, sent, expired)).toMatchObject({
+      phase: "SENT",
+      senderRetired: true,
+      reservedMinor: 7,
+      grossMinor: 0,
+      netMinor: 0,
+    });
+  });
+
   it("preserves historical owner bookings without treating unverifiable owner IDs as send evidence", () => {
     const ownerReceipt = event(
       "RECOVERED_RECEIPT",

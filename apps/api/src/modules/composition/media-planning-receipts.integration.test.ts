@@ -35,9 +35,10 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
   const fixture = runsFixture();
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each([false, true])(
+  it.each(["none", "hook", "captions"] as const)(
     "saves planning receipts with a local dispatch reference (script repair: %s)",
-    async (repair) => {
+    async (scenario) => {
+      const repair = scenario !== "none";
       vi.stubEnv("GEMINI_TEXT_MODEL", "fixture-text");
       vi.stubEnv("GEMINI_IMAGE_MODEL", "fixture-image");
       const t = await fixture.tenant("L2", 30, narrator, false);
@@ -52,8 +53,15 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
         [],
       );
       const http = vi.fn<typeof fetch>();
-      if (repair)
+      if (scenario === "hook")
         http.mockResolvedValueOnce(completed({ ...script, hook: "leaf ".repeat(11) }, null));
+      if (scenario === "captions") {
+        const beat = Array<string>(28).fill("interplanetary").join(" ");
+        const long = { ...script, beats: [beat, beat, beat] };
+        long.wordCount = words([long.hook, ...long.beats, long.payoff, long.cta].join(" "));
+        expect(long.wordCount).toBeLessThanOrEqual(105);
+        http.mockResolvedValueOnce(completed(long, null));
+      }
       http
         .mockResolvedValueOnce(completed(script, null))
         .mockResolvedValueOnce(Response.json({ id: "google-director", status: "in_progress" }))
@@ -138,7 +146,12 @@ describe.skipIf(!process.env.DATABASE_URL)("exported planning text receipts", ()
       expect(await planning.plan(t.context, run, t.brief)).toEqual(result);
       expect(http).toHaveBeenCalledTimes(4 + Number(repair));
       if (repair) {
-        expect(String(http.mock.calls[1]![1]?.body)).toContain("at most 10 words");
+        const repairBody = String(http.mock.calls[1]![1]?.body);
+        expect(repairBody).toContain(
+          scenario === "captions" ? "readable caption duration" : "at most 10 words",
+        );
+        if (scenario === "captions")
+          expect(repairBody).toContain("materially fewer spoken characters");
         const writers = await t.db.videoRunStep.findMany({
           where: { runId: run.id, key: "media:text:scriptwriter" },
           orderBy: { attempt: "asc" },

@@ -1,6 +1,13 @@
 // Keep the planning bound and the timed renderer on the same caption units and limits.
 const captionMaxCharacters = 36;
 const captionCharactersPerSecond = 20;
+
+// Leave headroom for caption boundaries, pauses and the outro. This is a draft
+// target, not an alternative to the renderer-aligned validation below.
+export const captionDraftCharacterTarget = (seconds: number): number =>
+  Math.floor(Math.max(0, Math.min(seconds, 45) - 2) * captionCharactersPerSecond * 0.85);
+export const CAPTION_DURATION_ERROR =
+  "Script exceeds the readable caption duration; shorten the narration";
 const captionCharacters = (text: string): number => Array.from(text).length;
 export const captionMinimumTicks = (text: string): number => minimumTicks(captionCharacters(text));
 
@@ -78,6 +85,5 @@ export function assertCaptionDuration(transcript: string, seconds: number): void
       merged = end + 1 < phrases.length ? mergeCaptionText(merged, phrases[end + 1]!) : null;
     }
   }
-  if (best[phrases.length]! > Math.floor(seconds * 100))
-    throw new Error("Script exceeds the readable caption duration; shorten the narration");
+  if (best[phrases.length]! > Math.floor(seconds * 100)) throw new Error(CAPTION_DURATION_ERROR);
 }

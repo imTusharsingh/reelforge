@@ -32,10 +32,15 @@ export class Interactions {
     private readonly store: ArtifactStore,
   ) {}
 
-  public result(body: Json, key: string, onBodySent?: () => Promise<void>): Promise<Json> {
+  public result(
+    body: Json,
+    key: string,
+    onBodySent?: () => Promise<void>,
+    timeoutMs?: number,
+  ): Promise<Json> {
     const request = { ...body, background: false, store: false };
     return onBodySent
-      ? this.http.paidJson("interactions", request, key, onBodySent)
+      ? this.http.paidJson("interactions", request, key, onBodySent, timeoutMs)
       : this.http.json("interactions", request, key);
   }
 

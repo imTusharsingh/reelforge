@@ -72,6 +72,13 @@ export class ProviderFailure extends Error {
   }
 }
 
+export class ProviderDeadline extends ProviderFailure {
+  public constructor() {
+    super("OUTAGE", true);
+    this.message = "Local provider deadline exceeded";
+  }
+}
+
 /** A terminal content decision returned by the submission endpoint itself. */
 export class SubmissionRefused extends ProviderFailure {
   public constructor(
@@ -92,6 +99,25 @@ export class EmptyMediaResponse extends ProviderFailure {
   public constructor() {
     super("INVALID", true);
     this.message = "Provider returned an empty media body";
+  }
+}
+
+// After headers, Node reports a local abort on the response stream as a
+// connection reset. Race the body against our own signal rather than guessing
+// from the socket error. Only use this for paid responses with a success status.
+async function readPaidResponse<T>(
+  response: Response,
+  consume: (response: Response) => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  if (signal.aborted) throw new ProviderDeadline();
+  const expired = Promise.withResolvers<never>();
+  const onDeadline = (): void => expired.reject(new ProviderDeadline());
+  signal.addEventListener("abort", onDeadline, { once: true });
+  try {
+    return await Promise.race([expired.promise, consume(response)]);
+  } finally {
+    signal.removeEventListener("abort", onDeadline);
   }
 }
 
@@ -183,15 +209,17 @@ export class ProviderHttp {
     body: Json,
     idemKey: string,
     onBodySent: () => Promise<void>,
+    timeoutMs?: number,
   ): Promise<Json> {
     if (!this.paidTransport) throw new ProviderFailure("NOT_CONFIGURED", false);
-    return this.json(path, body, idemKey, onBodySent);
+    return this.json(path, body, idemKey, onBodySent, timeoutMs);
   }
   public json(
     path: string,
     body?: Json,
     idemKey?: string,
     onBodySent?: () => Promise<void>,
+    timeoutMs?: number,
   ): Promise<Json> {
     return this.request(
       path,
@@ -205,6 +233,7 @@ export class ProviderHttp {
       body,
       idemKey,
       onBodySent,
+      timeoutMs,
     );
   }
   public bytes(uri: string): Promise<Uint8Array> {
@@ -220,6 +249,7 @@ export class ProviderHttp {
     body?: Json,
     idemKey?: string,
     onBodySent?: () => Promise<void>,
+    timeoutMs = this.timeoutMs,
   ): Promise<T> {
     this.assertKey();
     const base =
@@ -235,7 +265,7 @@ export class ProviderHttp {
     )
       throw new ProviderFailure("INVALID", false);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const headers: Record<string, string> = {};
       if (authenticated)
@@ -247,8 +277,17 @@ export class ProviderHttp {
       const serialized = body ? JSON.stringify(body) : undefined;
       const response = await this.send(url, headers, controller.signal, serialized, onBodySent);
       if (!response.ok) return await this.reject(response, authenticated);
-      return await consume(response);
+      return onBodySent
+        ? await readPaidResponse(response, consume, controller.signal)
+        : await consume(response);
     } catch (error) {
+      if (
+        onBodySent &&
+        controller.signal.aborted &&
+        error instanceof Error &&
+        error.name === "AbortError"
+      )
+        throw new ProviderDeadline();
       if (error instanceof ProviderFailure) throw error;
       throw new ProviderFailure("OUTAGE", true);
     } finally {

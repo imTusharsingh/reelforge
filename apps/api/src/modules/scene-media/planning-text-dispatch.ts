@@ -13,6 +13,8 @@ import {
 import type { MediaAccounts } from "./media-accounts.js";
 import type { MediaPorts } from "./media-ports.js";
 
+const scriptwriterTimeoutMs = 120_000;
+
 const planningSpec = z.object({
   repairOf: z.uuid().optional(),
   prompt: z.string(),
@@ -79,7 +81,9 @@ export async function dispatchPlanningText(
       throw new DirectorSubmitted(id);
     }
     if (!transport) throw new ProviderFailure("NOT_CONFIGURED", false);
-    const result = await transport(spec, step.idempotencyKey, sent);
+    const result = writer
+      ? await transport(spec, step.idempotencyKey, sent, scriptwriterTimeoutMs)
+      : await transport(spec, step.idempotencyKey, sent);
     if (writer && result.dispatchKey === step.idempotencyKey) {
       try {
         input.validateOutput?.(input.schema.parse(result.output));
