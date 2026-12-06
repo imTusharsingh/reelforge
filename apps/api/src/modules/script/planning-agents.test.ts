@@ -10,6 +10,7 @@ import { planningPrompts } from "../config/planning-prompts.js";
 import { ScriptwriterService, DirectorService } from "./planning-agents.js";
 import { context, planningFixture, scriptFixture, shotsFixture } from "./planning.fixture.js";
 import { screenPlanningContent, validatePlanningAccess } from "./planning-guardrails.js";
+import type { TextPort } from "../reference-library/planning.ports.js";
 import type { PlanningPromptService } from "../config/planning-prompt.service.js";
 const prompts = {
   format: vi.fn().mockResolvedValue({
@@ -162,6 +163,46 @@ describe("V4 structured planning", () => {
     request.brief.narratorVoice = null;
     expect(() => validatePlanningAccess(context, request)).toThrow("narrator");
   });
+  it.each([
+    ["no real people or brand logos.", null, true],
+    ["blurry, no celebrities; no real people, no brand logos.", null, true],
+    ["no real people or brand logos.", "A crowd of real people holding brands", false],
+    ["no real people, no Nike logos.", null, false],
+    ["no Taylor Swift likeness.", null, false],
+    ["no real people or brand logos and show a brand logo", null, false],
+  ] as const)(
+    "screens director output with exclusion %s",
+    async (negativePrompt, motion, accepted) => {
+      const request = planningFixture();
+      request.brief.targetDurationSeconds = 30;
+      const shots = shotsFixture(request).map((shot) => ({ ...shot, durationSeconds: 5 }));
+      shots[0]!.negativePrompt = negativePrompt;
+      if (motion) shots[0]!.motionPrompt = motion;
+      const capture = vi
+        .fn()
+        .mockResolvedValue({ prompt: "director template", receipt: { version: 3 } });
+      const generate = vi.fn<TextPort["generate"]>().mockImplementation(async (input) => {
+        const parsed = input.schema.parse(shots);
+        input.validateOutput?.(parsed, 3);
+        return parsed;
+      });
+      const result = new DirectorService({ generate }, {
+        capture,
+      } as unknown as PlanningPromptService).direct(context, request, scriptFixture());
+      if (accepted) {
+        const directed = await result;
+        expect(directed.shots).toHaveLength(6);
+        expect(directed.shots[0]?.negativePrompt).toBe(negativePrompt);
+      } else {
+        await expect(result).rejects.toThrow("Real people and brands are prohibited");
+      }
+      expect(generate).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          prompt: expect.stringContaining("comma-separated generic labels"),
+        }),
+      );
+    },
+  );
   it("rejects bad shot durations before media", async () => {
     const request = planningFixture();
     const shots = shotsFixture(request);

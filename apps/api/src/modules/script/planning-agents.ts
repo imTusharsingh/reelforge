@@ -112,7 +112,7 @@ export class DirectorService implements Director {
       onPromptUsed: (receipt) => {
         usedPrompt = receipt;
       },
-      prompt: `${prompt.prompt}\n${JSON.stringify({ request, script })}`,
+      prompt: `${prompt.prompt}\nDescribe only original fictional subjects and unbranded objects in the shots. Put unwanted visual elements only in negativePrompt as short, comma-separated generic labels (e.g. real people, brand logos). Do not name people or brands in any field.\n${JSON.stringify({ request, script })}`,
     });
     return { shots: validate(output, usedPrompt.version), prompt: usedPrompt };
   }

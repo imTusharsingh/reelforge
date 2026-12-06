@@ -1,4 +1,16 @@
 import { NarratorPaceSchema, type PlanningRequest } from "@reelforge/contracts";
+const genericExclusion =
+  /^(?:no )?(?:(?:photorealistic )?real (?:person|people)|celebrit(?:y|ies)|celebrity likeness(?:es)?|brands?(?: logos?)?)$/u;
+
+/** Match the entire item; never strip a safe prefix from a free-form instruction. */
+function isGenericExclusion(entry: string): boolean {
+  return entry
+    .trim()
+    .replace(/\.$/u, "")
+    .split(/ (?:and|or) /u)
+    .every((part) => genericExclusion.test(part.trim()));
+}
+
 /** Local preflight runs before dispatch; all generated prompts are screened again before images. */
 export function screenPlanningContent(
   request: PlanningRequest,
@@ -19,16 +31,11 @@ export function screenPlanningContent(
     kind === "exclusion"
       ? normalized
           .split(/[,;\n]/u)
-          .filter(
-            (entry) =>
-              !/^(?:(?:photorealistic )?real (?:person|people)|celebrity(?: likeness)?|brand(?: logos?)?)$/u.test(
-                entry.trim(),
-              ),
-          )
+          .filter((entry) => !isGenericExclusion(entry))
           .join(",")
       : normalized;
   if (
-    /\b(real person|celebrity|brand|elon musk|taylor swift|donald trump|barack obama|narendra modi|nike|apple inc|coca-cola|disney|microsoft|google|adidas|adele|beyoncé|drake|marie curie|albert einstein|steve jobs)\b/iu.test(
+    /\b(real (?:person|people)|celebrit(?:y|ies)|brands?|elon musk|taylor swift|donald trump|barack obama|narendra modi|nike|apple inc|coca-cola|disney|microsoft|google|adidas|adele|beyoncé|drake|marie curie|albert einstein|steve jobs)\b/iu.test(
       subjects,
     )
   )
