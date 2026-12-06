@@ -102,6 +102,25 @@ export class EmptyMediaResponse extends ProviderFailure {
   }
 }
 
+// After headers, Node reports a local abort on the response stream as a
+// connection reset. Race the body against our own signal rather than guessing
+// from the socket error. Only use this for paid responses with a success status.
+async function readPaidResponse<T>(
+  response: Response,
+  consume: (response: Response) => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  if (signal.aborted) throw new ProviderDeadline();
+  const expired = Promise.withResolvers<never>();
+  const onDeadline = (): void => expired.reject(new ProviderDeadline());
+  signal.addEventListener("abort", onDeadline, { once: true });
+  try {
+    return await Promise.race([expired.promise, consume(response)]);
+  } finally {
+    signal.removeEventListener("abort", onDeadline);
+  }
+}
+
 const errorBodyLimit = 4096;
 const errorBodyDeadlineMs = 100;
 
@@ -207,8 +226,7 @@ export class ProviderHttp {
       async (response) => {
         try {
           return record(await response.json());
-        } catch (error) {
-          if (onBodySent && error instanceof Error && error.name === "AbortError") throw error;
+        } catch {
           throw new ProviderFailure("INVALID", true);
         }
       },
@@ -259,7 +277,9 @@ export class ProviderHttp {
       const serialized = body ? JSON.stringify(body) : undefined;
       const response = await this.send(url, headers, controller.signal, serialized, onBodySent);
       if (!response.ok) return await this.reject(response, authenticated);
-      return await consume(response);
+      return onBodySent
+        ? await readPaidResponse(response, consume, controller.signal)
+        : await consume(response);
     } catch (error) {
       if (
         onBodySent &&
