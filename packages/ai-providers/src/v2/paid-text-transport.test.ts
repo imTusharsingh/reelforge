@@ -3,7 +3,7 @@ import type { ClientRequest, IncomingMessage } from "node:http";
 import type { RequestOptions } from "node:https";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { ProviderHttp } from "./http.js";
+import { ProviderDeadline, ProviderHttp } from "./http.js";
 import { Interactions } from "./interactions.js";
 import { createPaidTextTransport, type PaidTextTransport } from "./paid-text-transport.js";
 import { GeminiText } from "./text.js";
@@ -35,6 +35,7 @@ function harness(): {
     (_url: string, _options: RequestOptions, response: (value: IncomingMessage) => void) => {
       onResponse = response;
       signal = _options.signal;
+      signal?.addEventListener("abort", () => req.emit("error", signal?.reason), { once: true });
       return Object.assign(req, { end, destroy }) as unknown as ClientRequest;
     },
   );
@@ -50,9 +51,13 @@ function harness(): {
       statusCode: status,
       rawHeaders: ["Content-Type", "application/json"],
     });
-    signal?.addEventListener("abort", () => stream.destroy(new Error("response timed out")), {
-      once: true,
-    });
+    signal?.addEventListener(
+      "abort",
+      () => stream.destroy(Object.assign(new Error("response timed out"), { name: "AbortError" })),
+      {
+        once: true,
+      },
+    );
     onResponse?.(stream as unknown as IncomingMessage);
     return stream;
   };
@@ -70,6 +75,65 @@ function harness(): {
 }
 
 describe("paid Gemini text wire evidence", () => {
+  it("honors the paid script deadline through response-body read without another submission", async () => {
+    vi.useFakeTimers();
+    try {
+      const { port, req, headers, send } = harness();
+      const sent = vi.fn(async (): Promise<void> => Promise.resolve());
+      const completion = port
+        .completePaid(spec, dispatchKey, sent, 120_000)
+        .catch((error: unknown) => error);
+      req.emit("finish");
+      await vi.advanceTimersByTimeAsync(30_001);
+      const body = headers(200);
+      body.write("{");
+      expect(sent).toHaveBeenCalledOnce();
+      const settled = vi.fn();
+      void completion.then(settled);
+      await vi.advanceTimersByTimeAsync(89_998);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await completion).toBeInstanceOf(ProviderDeadline);
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("accepts one successful paid response after the old 30-second deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const { port, req, reply, send } = harness();
+      const sent = vi.fn(async (): Promise<void> => Promise.resolve());
+      const completion = port.completePaid(spec, dispatchKey, sent, 120_000);
+      req.emit("finish");
+      await vi.advanceTimersByTimeAsync(45_000);
+      reply(200, {
+        status: "completed",
+        usage,
+        steps: [{ type: "model_output", content: [{ type: "text", text: '{"ok":true}' }] }],
+      });
+      await expect(completion).resolves.toMatchObject({ output: { ok: true }, dispatchKey });
+      expect(send).toHaveBeenCalledOnce();
+      expect(sent).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retains the default deadline without an override", async () => {
+    vi.useFakeTimers();
+    try {
+      const { port, send } = harness();
+      const completion = port.completePaid(spec, dispatchKey).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await completion).toBeInstanceOf(ProviderDeadline);
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not record handoff merely after invoking end or after a pre-handoff reset", async () => {
     const { port, send, end, req } = harness();
     const sent = vi.fn(async (): Promise<void> => Promise.resolve());

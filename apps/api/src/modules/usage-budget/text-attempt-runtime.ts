@@ -4,7 +4,7 @@ import { redactString } from "@reelforge/observability";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { ConflictException, ServiceUnavailableException } from "@nestjs/common";
-import { InvalidCompletedText, ProviderFailure } from "@reelforge/ai-providers";
+import { InvalidCompletedText, ProviderDeadline, ProviderFailure } from "@reelforge/ai-providers";
 import { z } from "zod";
 import { json, type Context, type Run, type Step } from "../runs/runs.types.js";
 import type { MediaAccess } from "../scene-media/media-access.js";
@@ -242,10 +242,7 @@ async function observeInvocation<T>(
   const observation = result
     ? completedObservation(step, result)
     : textFailureObservation(step, failure);
-  const retired: TextObservation = {
-    kind: "SENDER_RETIRED",
-    data: { dispatchKey: step.idempotencyKey, ...(observation && { after: observation.kind }) },
-  };
+  const retired = senderRetirement(step, observation, failure);
   if (observation && !(await observe(observation))) {
     await spoolTextObservation(access, context, step, nonce, retired);
   } else {
@@ -264,6 +261,25 @@ async function observeInvocation<T>(
     return result;
   }
   throw failure ?? new ConflictException("Text submission outcome is unresolved");
+}
+
+function senderRetirement(
+  step: Step,
+  observation: TextObservation | null,
+  failure: unknown,
+): TextObservation {
+  return {
+    kind: "SENDER_RETIRED",
+    data: {
+      dispatchKey: step.idempotencyKey,
+      ...(observation && { after: observation.kind }),
+      ...(!observation &&
+        failure instanceof ProviderFailure && {
+          code: failure instanceof ProviderDeadline ? "LOCAL_PROVIDER_DEADLINE" : failure.kind,
+          ...(failure.http && { httpStatus: failure.http.status }),
+        }),
+    },
+  };
 }
 
 export function completedObservation<T>(step: Step, result: PaidTextResult<T>): TextObservation {

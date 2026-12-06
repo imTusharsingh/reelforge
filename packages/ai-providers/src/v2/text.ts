@@ -103,8 +103,9 @@ export class GeminiText implements TextPort {
     spec: TextSpec<T>,
     dispatchKey: string,
     onBodySent: () => Promise<void> = (): Promise<void> => Promise.resolve(),
+    timeoutMs?: number,
   ): Promise<TextCompletion<T>> {
-    return this.synchronous(spec, dispatchKey, onBodySent);
+    return this.synchronous(spec, dispatchKey, onBodySent, timeoutMs);
   }
 
   public submitPaidBackground<T>(
@@ -155,9 +156,15 @@ export class GeminiText implements TextPort {
     spec: TextSpec<T>,
     key: string,
     onBodySent?: () => Promise<void>,
+    timeoutMs?: number,
   ): Promise<TextCompletion<T>> {
     if (!key.trim() || !spec.prompt.trim()) throw new ProviderFailure("INVALID", false);
-    const response = await this.client.result(textBody(spec, this.model), key, onBodySent);
+    const response = await this.client.result(
+      textBody(spec, this.model),
+      key,
+      onBodySent,
+      timeoutMs,
+    );
     // Unstored completions may omit id. The dispatch key is local evidence, never a Google ID.
     const providerJobId =
       typeof response.id === "string" && response.id.trim() ? response.id : null;

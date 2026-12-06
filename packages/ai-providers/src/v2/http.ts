@@ -72,6 +72,13 @@ export class ProviderFailure extends Error {
   }
 }
 
+export class ProviderDeadline extends ProviderFailure {
+  public constructor() {
+    super("OUTAGE", true);
+    this.message = "Local provider deadline exceeded";
+  }
+}
+
 /** A terminal content decision returned by the submission endpoint itself. */
 export class SubmissionRefused extends ProviderFailure {
   public constructor(
@@ -183,28 +190,32 @@ export class ProviderHttp {
     body: Json,
     idemKey: string,
     onBodySent: () => Promise<void>,
+    timeoutMs?: number,
   ): Promise<Json> {
     if (!this.paidTransport) throw new ProviderFailure("NOT_CONFIGURED", false);
-    return this.json(path, body, idemKey, onBodySent);
+    return this.json(path, body, idemKey, onBodySent, timeoutMs);
   }
   public json(
     path: string,
     body?: Json,
     idemKey?: string,
     onBodySent?: () => Promise<void>,
+    timeoutMs?: number,
   ): Promise<Json> {
     return this.request(
       path,
       async (response) => {
         try {
           return record(await response.json());
-        } catch {
+        } catch (error) {
+          if (onBodySent && error instanceof Error && error.name === "AbortError") throw error;
           throw new ProviderFailure("INVALID", true);
         }
       },
       body,
       idemKey,
       onBodySent,
+      timeoutMs,
     );
   }
   public bytes(uri: string): Promise<Uint8Array> {
@@ -220,6 +231,7 @@ export class ProviderHttp {
     body?: Json,
     idemKey?: string,
     onBodySent?: () => Promise<void>,
+    timeoutMs = this.timeoutMs,
   ): Promise<T> {
     this.assertKey();
     const base =
@@ -235,7 +247,7 @@ export class ProviderHttp {
     )
       throw new ProviderFailure("INVALID", false);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const headers: Record<string, string> = {};
       if (authenticated)
@@ -249,6 +261,13 @@ export class ProviderHttp {
       if (!response.ok) return await this.reject(response, authenticated);
       return await consume(response);
     } catch (error) {
+      if (
+        onBodySent &&
+        controller.signal.aborted &&
+        error instanceof Error &&
+        error.name === "AbortError"
+      )
+        throw new ProviderDeadline();
       if (error instanceof ProviderFailure) throw error;
       throw new ProviderFailure("OUTAGE", true);
     } finally {

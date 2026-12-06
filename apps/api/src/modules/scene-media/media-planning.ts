@@ -22,6 +22,7 @@ import { checkPlanningFailures, rejectSavedOutput } from "./planning-failure.js"
 import { ConflictException, Injectable } from "@nestjs/common";
 import { z } from "zod";
 import {
+  CAPTION_DURATION_ERROR,
   StoredPlanningScriptSchema,
   ShotSpecSchema,
   type ChannelBrief,
@@ -205,7 +206,11 @@ export class MediaPlanning {
   ): Promise<unknown> {
     const reason = repairMessage(failed);
     if (!reason) throw new Error("Planning provider request was rejected");
-    const prompt = `${input.prompt}\nThe previous script failed validation: ${reason}. Return a corrected script.`;
+    const captionRepair =
+      reason === CAPTION_DURATION_ERROR
+        ? " Rewrite with materially fewer spoken characters. Remove one secondary detail, use shorter everyday words, and keep the hook, main takeaway and CTA. Do not fix this by changing the reported word count or telling the narrator to speak faster."
+        : "";
+    const prompt = `${input.prompt}\nThe previous script failed validation: ${reason}. Return a corrected script.${captionRepair}`;
     try {
       return await this.textAttempt(context, run, { ...input, prompt }, null, failed.id);
     } catch (error) {

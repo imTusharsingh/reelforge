@@ -108,6 +108,7 @@ export interface TextPort {
     spec: TextSpec<T>,
     dispatchKey: string,
     onBodySent?: () => Promise<void>,
+    timeoutMs?: number,
   ): Promise<TextCompletion<T>>;
 
   complete<T>(

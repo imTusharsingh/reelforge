@@ -10,6 +10,7 @@ import {
   PlanningRequestSchema,
   PlanningScriptSchema,
   narrationWordLimit,
+  captionDraftCharacterTarget,
   validatePlanningScript,
   type PlanningRequest,
   type PlanningScript,
@@ -55,6 +56,8 @@ export class ScriptwriterService implements Scriptwriter {
       request.brief.targetDurationSeconds,
       request.brief.narratorVoice?.pace,
     );
+    const captionTarget = captionDraftCharacterTarget(request.brief.targetDurationSeconds);
+    const captions = `For readable captions, aim for at most ${captionTarget} characters (including spaces) across the hook, beats, payoff and CTA. Use plain, compact wording and complete thoughts; avoid long terms where a short equivalent works and avoid strings of very short sentences. If space runs out, cut detail before cutting the hook or payoff.\n`;
     const timing =
       request.brief.formatKey === "explainer"
         ? `At the configured narration pace, aim for the last spoken word at ${request.brief.targetDurationSeconds - 2} seconds, leaving about 2 seconds of outro. If the read would be short, add a useful explanation or concrete example, not filler or written-out pauses.
@@ -79,7 +82,7 @@ export class ScriptwriterService implements Scriptwriter {
       onPromptUsed: (receipt) => {
         usedPrompt = receipt;
       },
-      prompt: `${prompt.prompt}\nUse at most ${maxWords} words for the entire narration, including the hook and CTA.\n${timing}${JSON.stringify({ request, formatTemplate })}`,
+      prompt: `${prompt.prompt}\nUse at most ${maxWords} words for the entire narration, including the hook and CTA.\n${captions}${timing}${JSON.stringify({ request, formatTemplate })}`,
     });
     return { script: validate(output, usedPrompt.version), prompt: usedPrompt };
   }

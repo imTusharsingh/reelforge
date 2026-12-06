@@ -115,6 +115,13 @@ describe("V4 structured planning", () => {
         prompt: expect.stringContaining(`last spoken word at ${duration - 2} seconds`),
       }),
     );
+    expect(generate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining(
+          `aim for at most ${duration === 30 ? 476 : 731} characters`,
+        ),
+      }),
+    );
   });
   it("prompts and validates the same pace-adjusted narration limit", async () => {
     const request = planningFixture();
