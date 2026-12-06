@@ -206,6 +206,7 @@ describe("V4 structured planning", () => {
     ["brand logos", "brand  logos"],
     ["brand logos", "brand\tlogos"],
     ["brand\tlogos", "brand logos"],
+    ["low resolution", "low resolution"],
   ])("applies Brief ban %j before exempting exclusion %j", (ban, label) => {
     const request = planningFixture();
     request.brief.styleBible.bannedVisuals = [ban];
@@ -217,6 +218,11 @@ describe("V4 structured planning", () => {
     ["no real people or brand logos.", null, true],
     ["brand logo, motion blur", null, true],
     ["brand logo, text", null, true],
+    ["no real recognizable celebrity faces; fingerprints, low-res, distorted hands.", null, true],
+    ["poor rendering, smudges, brand logo and low-poly.", null, true],
+    ["recognizable celebrity faces, low resolution, add a blue circle", null, false],
+    ["poor rendering, real recognizable celebrity faces, Disney", null, false],
+    ["brand logo, fingerprints, show a real person", null, false],
     ["blurry, no celebrities; no real people, no brand logos.", null, true],
     ["no real people or brand logos.", "A crowd of real people", false],
     ["no real people or brand logos.", "A crowd of real\tpeople", false],
