@@ -1,14 +1,14 @@
 import { NarratorPaceSchema, type PlanningRequest } from "@reelforge/contracts";
-const genericExclusion =
-  /^(?:no )?(?:(?:photorealistic )?real (?:person|people)|celebrit(?:y|ies)|celebrity likeness(?:es)?|brands?(?: logos?)?)$/u;
 
-/** Match the entire item; never strip a safe prefix from a free-form instruction. */
-function isGenericExclusion(entry: string): boolean {
-  return entry
+const genericExclusion =
+  /^(?:no )?(?:(?:photorealistic )?real (?:person|people)|celebrit(?:y|ies)|celebrity likeness(?:es)?|brands?(?: logos?)?|blur(?:ry)?|low quality|text artifacts?|watermarks?)\.?$/u;
+
+/** Exempt the whole list only if every item is a known visual exclusion. */
+function isGenericExclusionList(subjects: string): boolean {
+  return subjects
     .trim()
-    .replace(/\.$/u, "")
-    .split(/ (?:and|or) /u)
-    .every((part) => genericExclusion.test(part.trim()));
+    .split(/[,;\r\n\u2028\u2029]\s*(?:(?:and|or) )?| (?:and|or) /u)
+    .every((item) => genericExclusion.test(item.trim()));
 }
 
 /** Local preflight runs before dispatch; all generated prompts are screened again before images. */
@@ -25,16 +25,9 @@ export function screenPlanningContent(
   ];
   if (banned.some((topic) => normalized.includes(topic.normalize("NFKC").toLocaleLowerCase("en"))))
     throw new Error("Banned topic or visual");
-  // Generic deny-list entries don't depict a subject. Free-form clauses and
-  // named people or brands are still screened, even in the exclusion field.
-  const subjects =
-    kind === "exclusion"
-      ? normalized
-          .split(/[,;\n]/u)
-          .filter((entry) => !isGenericExclusion(entry))
-          .join(",")
-      : normalized;
+  const subjects = normalized.replace(/[\p{Zs}\t]+/gu, " ");
   if (
+    !(kind === "exclusion" && isGenericExclusionList(subjects)) &&
     /\b(real (?:person|people)|celebrit(?:y|ies)|brands?|elon musk|taylor swift|donald trump|barack obama|narendra modi|nike|apple inc|coca-cola|disney|microsoft|google|adidas|adele|beyoncé|drake|marie curie|albert einstein|steve jobs)\b/iu.test(
       subjects,
     )

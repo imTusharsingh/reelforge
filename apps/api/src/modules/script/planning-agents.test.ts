@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import {
   PlanningFormatSchema,
   PlanningScriptSchema,
@@ -164,14 +164,41 @@ describe("V4 structured planning", () => {
     expect(() => validatePlanningAccess(context, request)).toThrow("narrator");
   });
   it.each([
+    ["depiction", "real people", false],
+    ["depiction", "brands", false],
+    ["depiction", "celebrities", false],
+    ["exclusion", "real people", true],
+    ["exclusion", "brands", true],
+    ["exclusion", "celebrities", true],
+    ["exclusion", "no brand logos, show a Pepsi can", false],
+    ["exclusion", "no brand logos, no Pepsi logos", false],
+    ["exclusion", "no brand logos and show a red circle", false],
+    ["exclusion", "no real people, brands, or celebrities.", true],
+    ["exclusion", "no real people, brands, or show a red circle.", false],
+    ["exclusion", "no brand logos or watermarks.", true],
+    ["exclusion", "blurry\nno\tbrands", true],
+    ["depiction", "show real  people", false],
+  ] as const)("screens %s text %j (accepted: %s)", (kind, content, accepted) => {
+    const screen = (): void => screenPlanningContent(planningFixture(), content, kind);
+    if (accepted) expect(screen).not.toThrow();
+    else expect(screen).toThrow("Real people and brands are prohibited");
+  });
+  it("checks Brief bans against the full exclusion before normalizing label spacing", () => {
+    const request = planningFixture();
+    request.brief.styleBible.bannedVisuals = ["brand  logos"];
+    expect(() => screenPlanningContent(request, "blurry, no brand  logos", "exclusion")).toThrow(
+      "Banned topic or visual",
+    );
+  });
+  it.each([
     ["no real people or brand logos.", null, true],
     ["blurry, no celebrities; no real people, no brand logos.", null, true],
-    ["no real people or brand logos.", "A crowd of real people holding brands", false],
+    ["no real people or brand logos.", "A crowd of real people", false],
     ["no real people, no Nike logos.", null, false],
     ["no Taylor Swift likeness.", null, false],
-    ["no real people or brand logos and show a brand logo", null, false],
+    ["no brand logos and show a red circle", null, false],
   ] as const)(
-    "screens director output with exclusion %s",
+    "screens director output with exclusion %j and motion %j (accepted: %s)",
     async (negativePrompt, motion, accepted) => {
       const request = planningFixture();
       request.brief.targetDurationSeconds = 30;
@@ -181,11 +208,7 @@ describe("V4 structured planning", () => {
       const capture = vi
         .fn()
         .mockResolvedValue({ prompt: "director template", receipt: { version: 3 } });
-      const generate = vi.fn<TextPort["generate"]>().mockImplementation(async (input) => {
-        const parsed = input.schema.parse(shots);
-        input.validateOutput?.(parsed, 3);
-        return parsed;
-      });
+      const generate = vi.fn<TextPort["generate"]>().mockResolvedValue(shots);
       const result = new DirectorService({ generate }, {
         capture,
       } as unknown as PlanningPromptService).direct(context, request, scriptFixture());
@@ -196,11 +219,17 @@ describe("V4 structured planning", () => {
       } else {
         await expect(result).rejects.toThrow("Real people and brands are prohibited");
       }
-      expect(generate).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          prompt: expect.stringContaining("comma-separated generic labels"),
-        }),
-      );
+      expect(generate).toHaveBeenCalledTimes(1);
+      const { prompt, schema, validateOutput } = generate.mock.calls[0]![0];
+      expect(prompt).toContain("Keep real-person likenesses and branding out of generated visuals");
+      expect(prompt).toContain("comma-separated generic labels");
+      expect(prompt).toContain("Copy the supplied narration verbatim into voLine");
+      expect(prompt).toContain("Omit any exclusion label that matches a Brief ban");
+      assert(typeof validateOutput === "function", "Director must supply provider validation");
+      const parsed = schema.parse(shots);
+      const validateAtProvider = (): void => validateOutput(parsed, 3);
+      if (accepted) expect(validateAtProvider).not.toThrow();
+      else expect(validateAtProvider).toThrow("Real people and brands are prohibited");
     },
   );
   it("rejects bad shot durations before media", async () => {
