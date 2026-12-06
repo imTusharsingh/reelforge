@@ -1,3 +1,4 @@
+import { LocalAssemblyFailure } from "../composition/local-assembly-failure.js";
 import { Prisma } from "@reelforge/database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bindMedia } from "../composition/media-bindings.fixture.js";
@@ -13,7 +14,7 @@ describe.skipIf(!process.env.DATABASE_URL)("budget-paused keyframe recovery", ()
   });
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each(["marked", "legacy", "dispatch evidence"] as const)(
+  it.each(["marked", "legacy", "dispatch evidence", "media preflight"] as const)(
     "resumes a real shot worker with a %s cancelled attempt without duplicate submissions",
     async (kind) => {
       const t = await fixture.tenant();
@@ -34,22 +35,28 @@ describe.skipIf(!process.env.DATABASE_URL)("budget-paused keyframe recovery", ()
       const imageFetch = vi.spyOn(native.image, "fetch");
       // Keyframe recovery must drive into real video submission without rendering a fake clip.
       vi.spyOn(native.omni, "poll").mockResolvedValue("running");
-      bindMedia(t, native);
+      const { access } = bindMedia(t, native);
+      const mediaHold = kind === "media preflight";
+      const failureCode = mediaHold ? "MEDIA_TOOL_UNAVAILABLE" : "BUDGET_EXHAUSTED";
+      if (mediaHold)
+        vi.spyOn(access.paid, "prepareReservation").mockRejectedValueOnce(
+          new LocalAssemblyFailure(failureCode, "Synthetic MP4 check failed"),
+        );
       await t.usage.upsertBudget(t.context, {
         currency: "USD",
-        dailyLimitMinor: 3,
+        dailyLimitMinor: mediaHold ? 500 : 3,
         reason: "fixture below keyframe reservation",
       });
-      await expect(t.engine.process(job)).rejects.toMatchObject({ code: "BUDGET_EXHAUSTED" });
+      await expect(t.engine.process(job)).rejects.toMatchObject({ code: failureCode });
       expect(await t.store.get(t.context, run.id)).toMatchObject({
         state: "PAUSED_BUDGET",
-        pauseReason: "BUDGET_EXHAUSTED",
+        pauseReason: failureCode,
       });
       const denied = await db.videoRunStep.findFirstOrThrow({ where: { runId: run.id, key } });
       expect(denied).toMatchObject({
         state: "CANCELLED",
         providerJobId: null,
-        output: { closedBy: "BUDGET_DENIED_NOT_DISPATCHED" },
+        output: { closedBy: mediaHold ? "NOT_DISPATCHED" : "BUDGET_DENIED_NOT_DISPATCHED" },
       });
       expect(
         await db.runEvent.findFirst({
@@ -58,7 +65,7 @@ describe.skipIf(!process.env.DATABASE_URL)("budget-paused keyframe recovery", ()
       ).toMatchObject({ payload: { reason: "NOT_DISPATCHED" } });
       expect(await t.db.providerRequest.count({ where: { workspaceId: run.workspaceId } })).toBe(0);
 
-      if (kind !== "marked") {
+      if (kind === "legacy" || kind === "dispatch evidence") {
         // Older rollback committed the same event and cancellation, but did not set output.
         await db.videoRunStep.updateMany({
           where: { runId: run.id, id: denied.id },

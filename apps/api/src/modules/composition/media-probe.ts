@@ -54,6 +54,8 @@ export async function verifyAssemblyRoundTrip(
       "-loglevel",
       "error",
       "-nostdin",
+      "-filter_complex_threads",
+      "1",
       ...inputs.flatMap((input) => ["-f", "lavfi", "-i", input]),
       ...args,
     ]);

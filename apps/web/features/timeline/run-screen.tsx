@@ -215,11 +215,7 @@ function RunOperatorControls({
   const cancelable = !["PUBLISHED", "LEARNING", "FAILED", "CANCELED"].includes(detail.run.state);
   return (
     <div className="rf-actions">
-      <SavedNarrationResume
-        detail={detail}
-        busy={busy}
-        resume={() => action("resume", { reuseSavedNarration: true })}
-      />
+      <SavedNarrationResume detail={detail} busy={busy} resume={(body) => action("resume", body)} />
       {cancelable && (
         <Button tone="danger" disabled={busy} onClick={() => void action("cancel")}>
           Cancel run

@@ -45,12 +45,27 @@ function transientProbeFailure(error: unknown): boolean {
   return killed || localRenderFailure(error).retryable;
 }
 
+function probePressure(error: unknown, args: string[]): boolean {
+  if (transientProbeFailure(error)) return true;
+  // FFmpeg can report an OS resource error through stderr and exit 1 instead
+  // of giving Node a spawn errno. Only retry the synthetic encode, not media jobs.
+  if (!args.includes("-filter_complex") || !(error instanceof Error) || !("stderr" in error))
+    return false;
+  const stderr = error.stderr;
+  return (
+    (typeof stderr === "string" || Buffer.isBuffer(stderr)) &&
+    /^(?:\[[^\]\r\n]+\]\s+)?(?:(?:Error [^\r\n:]+|Failed to inject frame into filter network): )?Resource temporarily unavailable\s*$/imu.test(
+      stderr.toString(),
+    )
+  );
+}
+
 function retryProbe(execute: Probe): Probe {
   return async (file, args) => {
     try {
       return await execute(file, args);
     } catch (error) {
-      if (!transientProbeFailure(error)) throw error;
+      if (!probePressure(error, args)) throw error;
       await delay(250);
       return execute(file, args);
     }
@@ -212,9 +227,10 @@ async function refreshVoice(
   env: NodeJS.ProcessEnv,
   code: string,
   voice: string,
+  tools: Promise<void>,
 ): Promise<void> {
   await Promise.all([
-    verifyMediaTools(run, env),
+    tools,
     verify(
       "caption font coverage",
       () => captionFontAvailable(run, code),
@@ -262,6 +278,19 @@ function readinessChanged(): LocalAssemblyFailure {
   );
 }
 
+function shareMediaProbe(run: Probe): (checked: Ready, env: NodeJS.ProcessEnv) => Promise<void> {
+  const inFlight = new WeakMap<Ready, Promise<void>>();
+  return (checked, env) => {
+    const pending = inFlight.get(checked);
+    if (pending) return pending;
+    // Nearby shot admissions share one live synthetic MP4 encode; a later
+    // admission must still re-probe, including same-path binary replacement.
+    const verification = verifyMediaTools(run, env).finally(() => inFlight.delete(checked));
+    inFlight.set(checked, verification);
+    return verification;
+  };
+}
+
 export function createMediaRuntimeGate(execute: Probe = probe): {
   activate: (env?: NodeJS.ProcessEnv) => Promise<void>;
   assertReady: (env?: NodeJS.ProcessEnv) => void;
@@ -282,6 +311,7 @@ export function createMediaRuntimeGate(execute: Probe = probe): {
 
   const run = retryProbe(execute);
   let state: { ready: Ready | null } | undefined;
+  const checkTools = shareMediaProbe(run);
   function ready(env: NodeJS.ProcessEnv): Ready | undefined {
     if (!state) return undefined;
     if (state.ready?.signature !== signature(env))
@@ -314,7 +344,7 @@ export function createMediaRuntimeGate(execute: Probe = probe): {
       const checked = ready(env);
       if (!checked) return undefined;
       const code = alignmentLanguage(await language(), checked.languages);
-      await refreshVoice(run, env, code, checked.languages.get(code)!);
+      await refreshVoice(run, env, code, checked.languages.get(code)!, checkTools(checked, env));
       if (ready(env) !== checked) throw readinessChanged();
       return Object.freeze({ runtime: checked, code, checkedAt: performance.now() });
     },

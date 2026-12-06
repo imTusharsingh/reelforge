@@ -71,3 +71,71 @@ it("retries an encode probe killed by the preflight timeout before admitting pai
   gate.assertFreshLanguage(() => "English", proof, env);
   expect(encodes).toBe(2);
 });
+
+it("retries a temporary FFmpeg resource error without exposing stderr or admitting spend", async () => {
+  const gate = createMediaRuntimeGate();
+  await gate.activate(env);
+  let attempts = 0;
+  let unavailable = true;
+  execute.mockImplementation(async (file, args) => {
+    if (file === env.FFMPEG_PATH && args.includes("-filter_complex")) {
+      attempts++;
+      if (unavailable)
+        throw Object.assign(new Error("sensitive subprocess command"), {
+          code: 1,
+          stderr: Buffer.from(
+            "Failed to inject frame into filter network: Resource temporarily unavailable\nsecret",
+          ),
+        });
+    }
+    return { stdout: readyProbeOutput(file, args) };
+  });
+  await expect(gate.prepareLanguage(() => "English", env)).rejects.toMatchObject({
+    code: "MEDIA_TOOL_UNAVAILABLE",
+    retryable: false,
+    message: expect.stringMatching(
+      /^Local media runtime is unavailable: FFmpeg\/FFprobe MP4 encode and inspection\./u,
+    ),
+  });
+  expect(attempts).toBe(2);
+  unavailable = false;
+  await expect(gate.prepareLanguage(() => "English", env)).resolves.toBeDefined();
+  expect(attempts).toBe(3);
+});
+
+it("shares the in-flight MP4 test across simultaneous admissions but rechecks later", async () => {
+  const gate = createMediaRuntimeGate();
+  await gate.activate(env);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let encodes = 0;
+  let missingEncoder = false;
+  execute.mockImplementation(async (file, args) => {
+    if (file === env.FFMPEG_PATH && args.includes("-filter_complex")) {
+      encodes++;
+      expect(args[args.indexOf("-filter_complex_threads") + 1]).toBe("1");
+      entered.resolve();
+      await release.promise;
+      if (missingEncoder)
+        throw Object.assign(new Error("sensitive subprocess command"), {
+          code: 1,
+          stderr: Buffer.from("Unknown encoder 'libx264'"),
+        });
+    }
+    return { stdout: readyProbeOutput(file, args) };
+  });
+  const pending = [1, 2, 3, 4, 5, 6].map(() => gate.prepareLanguage(() => "English", env));
+  await entered.promise;
+  release.resolve();
+  const proofs = await Promise.all(pending);
+  for (const proof of proofs) gate.assertFreshLanguage(() => "English", proof, env);
+  expect(encodes).toBe(1);
+
+  missingEncoder = true;
+  await expect(gate.prepareLanguage(() => "English", env)).rejects.toMatchObject({
+    code: "MEDIA_TOOL_UNAVAILABLE",
+    retryable: false,
+    message: expect.stringContaining("FFmpeg/FFprobe MP4 encode and inspection"),
+  });
+  expect(encodes).toBe(2);
+});

@@ -2,7 +2,7 @@ import type { JSX } from "react";
 import type { TimelineDetail } from "./client";
 import { StudioLink } from "../../components/studio-link";
 import { Badge, Button, Card } from "../../components/ui/primitives";
-import { finalMedia } from "./view-model";
+import { finalMedia, isMediaToolHold } from "./view-model";
 
 const stages = [
   [["PLANNING", "SCRIPTING", "SHOT_PLANNING"], "Plan"],
@@ -108,6 +108,11 @@ function nextStepCopy(
           "A publishing time has not been reserved. Check Publishing for the schedule.",
         ]
       : status[state];
+  if (isMediaToolHold(detail.run))
+    return [
+      "Paused for media check",
+      "The server couldn’t verify its media tools. Resume this Short after the tools are working.",
+    ];
   if (pauseReason === "PUBLISH_DRY_RUN")
     return ["Publishing was simulated", "Nothing was posted to a connected account."];
   if (pauseReason === "HUMAN_REJECTED") return ["Short rejected", "This Short won’t be published."];

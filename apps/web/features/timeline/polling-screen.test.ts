@@ -103,6 +103,29 @@ describe("render recovery in the mounted run screen", () => {
     expect(resume()).toBeUndefined();
   });
 
+  it("labels a media hold correctly and resumes through the normal capped run path after consent", async () => {
+    const data = { ...detail(), pinnedHardCapMinor: 500 };
+    data.run.state = "PAUSED_BUDGET";
+    data.run.pauseReason = "MEDIA_TOOL_UNAVAILABLE";
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(data));
+    vi.stubGlobal("fetch", fetcher);
+    await act(async () => root.render(createElement(RunScreen, { id: runId })));
+    expect(host.textContent).toContain("Paused for media check");
+    expect(host.textContent).not.toMatch(/Paused (for )?budget/i);
+    expect(host.textContent).toContain("$5.00 cap");
+    const button = [...host.querySelectorAll("button")].find(
+      (item) => item.textContent === "Resume run",
+    )!;
+    expect(button.disabled).toBe(true);
+    expect(fetcher.mock.calls.some(([url]) => url.includes(`/runs/${runId}/resume`))).toBe(false);
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await act(async () => button.click());
+    const calls = fetcher.mock.calls.filter(([url]) => url.includes(`/runs/${runId}/resume`));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[1]?.body ?? "{}").toBe("{}");
+  });
+
   it("shows the original render check immediately when the named event arrives", async () => {
     const data = detail();
     data.run.state = "ASSEMBLING";
