@@ -72,10 +72,10 @@ export class MediaAssembly {
     );
     const delivery = await narrationDeliveryDuration(db, run.id, plan.manifest.shots);
     const { narration, music } = await this.audio(context, run, brief, transcript, delivery);
-    const lengths = await narrationCut(db, run.id, plan.manifest.shots, narration.receipt);
+    const fit = await narrationCut(db, run.id, plan.manifest.shots, narration.receipt);
     const clips = plan.manifest.shots.map((shot, i) => ({
       receipt: selected[i]!,
-      seconds: lengths?.[i] ?? shot.durationSeconds,
+      seconds: fit?.lengths?.[i] ?? shot.durationSeconds,
       transition: shot.transition,
     }));
     await assertCurrentAssemblyCost(db, run.id);
@@ -87,7 +87,7 @@ export class MediaAssembly {
       music: music.receipt,
       transcript,
       language: brief.languages.narration,
-      pace: brief.narratorVoice.pace,
+      pace: fit?.pace ?? brief.narratorVoice.pace,
     };
     return this.renderAndPublish({ context, run, brief, plan, receipts }, inputs);
   }

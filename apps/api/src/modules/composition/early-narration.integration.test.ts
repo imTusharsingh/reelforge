@@ -126,11 +126,17 @@ it.skipIf(!database || !ffmpeg)(
   },
 );
 
-it.skipIf(!database || !ffmpeg)(
-  "fits and reuses the first narration for a shorter edit after a worker restart",
-  async () => {
-    const { t, run, job, native, bindings } = await atShotPlanning(fixture, 40, "L2", 45);
-    const words = await alignFixture(bindings(), t, run);
+it.skipIf(!database || !ffmpeg).each([40, 47.47])(
+  "reuses the fitted %is narration for a 45s explainer after a worker restart",
+  async (duration) => {
+    const { t, run, job, native, bindings } = await atShotPlanning(fixture, duration, "L2", 45);
+    const media = bindings();
+    const plan = (await media.planning.saved(t.context, run, t.brief))!;
+    const lengths = plan.manifest.shots.map((shot) => shot.durationSeconds);
+    const words =
+      duration > 45
+        ? await alignFixture(media, t, run, lengths, 44)
+        : await alignFixture(media, t, run);
     using _alignment = fixturePinnedAlignment(words);
     const speak = vi.spyOn(native.tts, "submit");
     await t.engine.process(job);
@@ -148,9 +154,15 @@ it.skipIf(!database || !ffmpeg)(
     expect(render).toHaveBeenCalledOnce();
     const input = render.mock.calls[0]![0];
     const edit = input.clips.map((clip) => clip.seconds);
-    expect(edit.reduce((sum, length) => sum + length, 0)).toBe(42);
-    expect(edit).toEqual(syncedLengths);
-    expect(input.pace).toBe(1);
+    if (duration > 45) {
+      expect(edit).toEqual(lengths);
+      expect(input.pace).toBeGreaterThan(1.05);
+      expect(input.pace).toBeLessThan(1.07);
+    } else {
+      expect(edit.reduce((sum, length) => sum + length, 0)).toBe(42);
+      expect(edit).toEqual(syncedLengths);
+      expect(input.pace).toBe(1);
+    }
     expect(speak).toHaveBeenCalledOnce();
     expect(
       await t.db.videoRunStep.count({ where: { runId: run.id, key: "media:narration" } }),

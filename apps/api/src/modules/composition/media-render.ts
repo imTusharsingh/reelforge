@@ -1,4 +1,5 @@
 import { narrationPacingFailure, explainerCut } from "./narration-timing.js";
+import type { NarrationFit } from "./fitted-narration.js";
 import { fittingShotFrames } from "./shot-narration-plan.js";
 import { LocalAssemblyFailure } from "./local-assembly-failure.js";
 import { createHash } from "node:crypto";
@@ -18,6 +19,10 @@ import { LocalWordAligner, type WordAligner, type WordAlignment } from "./media-
 import { highlightedCaptions } from "./highlighted-captions.js";
 import type { CaptionCue } from "./phrase-captions.js";
 import { assemblyArguments, type AssemblyClip } from "./media-filter.js";
+
+const narrationToleranceSeconds = 0.15;
+const maxNarrationSpeedup = 1.12;
+
 type NarrationInput = Pick<
   RenderMediaInput,
   "workspaceId" | "narration" | "transcript" | "language" | "pace"
@@ -66,7 +71,13 @@ export class MediaRenderer {
       await this.materialize(input.workspaceId, input.music, music);
       // The mix pads voice to the video duration later. Align only the paced speech:
       // trailing mix silence can collapse the last several words onto the final frame.
-      const { words, highlights, cues } = await this.timings(narration, input, root, seconds);
+      const { words, highlights, cues } = await this.timings(
+        narration,
+        input,
+        root,
+        seconds,
+        await this.narrationDuration(narration),
+      );
       const captions = join(root, "captions.ass"),
         output = join(root, "final.mp4"),
         cover = join(root, "cover.jpg");
@@ -92,19 +103,17 @@ export class MediaRenderer {
     seconds: number,
     shots: readonly { durationSeconds: number; voLine: string }[] = [],
     adjustRequests = false,
-  ): Promise<{ cutSeconds: number; clipFrames: number[] } | void> {
+  ): Promise<NarrationFit | void> {
     const root = await mkdtemp(join(tmpdir(), "reelforge-narration-"));
     try {
       // No trim here: measuring the capped render would hide speech that doesn't fit.
       const path = await this.prepareNarration(input, root);
       const duration = await this.narrationDuration(path);
-      const tooLong = (): never => {
-        throw new LocalAssemblyFailure(
-          "NARRATION_TOO_LONG",
-          `Paced narration runs ${duration.toFixed(2)}s in a ${seconds.toFixed(2)}s Short.`,
-        );
-      };
-      if (format === "explainer" && duration > seconds + (adjustRequests ? 5 : 0.15)) tooLong();
+      const maximumAudioDuration = adjustRequests
+        ? Math.min(45 + narrationToleranceSeconds, seconds + 5)
+        : seconds + narrationToleranceSeconds;
+      if (format === "explainer" && duration > maximumAudioDuration)
+        return await this.fitOverrun(input, root, duration, seconds);
       const { words, highlights } = await this.aligner.alignMeasured(
         path,
         input.transcript,
@@ -114,7 +123,8 @@ export class MediaRenderer {
       );
       const end = words.at(-1)?.end ?? 0;
       const mismatch = narrationPacingFailure(format, seconds, words);
-      const durationFits = duration <= seconds + (format === "explainer" ? 0.15 : 0);
+      const durationFits =
+        duration <= seconds + (format === "explainer" ? narrationToleranceSeconds : 0);
       const legacyFits = durationFits && end <= seconds && !mismatch;
       if (
         format === "explainer" &&
@@ -141,11 +151,33 @@ export class MediaRenderer {
       }
       if (legacyFits) return;
       if (format !== "explainer" && !mismatch && (await this.silentTail(path, seconds))) return;
-      if (!mismatch || duration > seconds + 0.15 || end > seconds) tooLong();
+      if (!mismatch || duration > seconds + narrationToleranceSeconds || end > seconds)
+        throw narrationTooLong(duration, seconds);
       throw new LocalAssemblyFailure("NARRATION_TOO_SHORT", mismatch!);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  }
+
+  private async fitOverrun(
+    input: NarrationInput,
+    root: string,
+    duration: number,
+    seconds: number,
+  ): Promise<NarrationFit> {
+    // Leave room for atempo's window rounding and measure the actual result before buying clips.
+    const speedup = duration / (seconds - narrationToleranceSeconds);
+    const pace = input.pace * speedup;
+    if (speedup > maxNarrationSpeedup || !NarratorPaceSchema.safeParse(pace).success)
+      throw narrationTooLong(duration, seconds);
+    const path = await this.applyPace(root, pace);
+    const measured = await this.narrationDuration(path);
+    if (measured > seconds) throw narrationTooLong(measured, seconds);
+    const { words, highlights, cues } = await this.timings(path, input, root, seconds, measured);
+    const mismatch = narrationPacingFailure("explainer", seconds, words);
+    if (mismatch) throw new LocalAssemblyFailure("NARRATION_TOO_SHORT", mismatch);
+    highlightedCaptions(cues, words, highlights);
+    return { cutSeconds: seconds, pace };
   }
 
   /** A measured word end alone does not prove that the discarded source is silent. */
@@ -162,16 +194,19 @@ export class MediaRenderer {
   private async prepareNarration(input: NarrationInput, root: string): Promise<string> {
     if (!NarratorPaceSchema.safeParse(input.pace).success)
       throw new LocalAssemblyFailure("NARRATION_PACE_UNSUPPORTED", "Unsupported narration pace");
-    const raw = join(root, "raw-voice"),
-      paced = join(root, "narration.wav");
-    await this.materialize(input.workspaceId, input.narration, raw);
+    await this.materialize(input.workspaceId, input.narration, join(root, "raw-voice"));
+    return this.applyPace(root, input.pace);
+  }
+
+  private async applyPace(root: string, pace: number): Promise<string> {
+    const paced = join(root, "narration.wav");
     await this.call("ffmpeg", [
       "-nostdin",
       "-y",
       "-i",
-      raw,
+      join(root, "raw-voice"),
       "-af",
-      `atempo=${input.pace}`,
+      `atempo=${pace}`,
       "-ar",
       "16000",
       "-ac",
@@ -183,11 +218,11 @@ export class MediaRenderer {
 
   private async timings(
     path: string,
-    input: RenderMediaInput,
+    input: NarrationInput,
     root: string,
     maximum: number,
+    duration: number,
   ): Promise<{ cues: CaptionCue[] } & WordAlignment> {
-    const duration = await this.narrationDuration(path);
     const aligned = await this.aligner.alignMeasured(
       path,
       input.transcript,
@@ -315,4 +350,11 @@ export class MediaRenderer {
         cause: new Error(JSON.stringify({ video, audio })),
       });
   }
+}
+
+function narrationTooLong(duration: number, seconds: number): LocalAssemblyFailure {
+  return new LocalAssemblyFailure(
+    "NARRATION_TOO_LONG",
+    `Paced narration runs ${duration.toFixed(2)}s in a ${seconds.toFixed(2)}s Short.`,
+  );
 }
