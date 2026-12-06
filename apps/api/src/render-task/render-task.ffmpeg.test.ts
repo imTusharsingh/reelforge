@@ -19,6 +19,7 @@ const word = { text: "Demo", start: 0.1, end: 0.8 };
 it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1").each([
   { seconds: 30, clipSeconds: [10, 10, 10], audio: 1, spokenEnd: 0.8 },
   { seconds: 42, clipSeconds: [5, 8.5, 8.5, 5, 6.5, 8.5], audio: 40, spokenEnd: 39.4 },
+  { seconds: 45, clipSeconds: [6, 8, 8, 7, 8, 8], audio: 47.47, spokenEnd: 44.5 },
 ])(
   "renders a $seconds-second MP4 and JPEG without a DB, queue or provider credentials",
   async ({ seconds, clipSeconds, audio, spokenEnd }) => {
@@ -70,16 +71,29 @@ it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1").each([
       ]);
       // Fixture timings isolate the real FFmpeg and storage path from aeneas.
       const renderer = new MediaRenderer(storage, new SpawnProcessRunner(), {
-        alignMeasured: async (): Promise<WordAlignment> => ({
-          words: [alignedWord],
-          highlights: [alignedWord],
-        }),
+        alignMeasured: async (_path, _text, _language, _root, duration): Promise<WordAlignment> => {
+          expect(duration).toBeGreaterThanOrEqual(spokenEnd);
+          expect(duration).toBeLessThanOrEqual(seconds);
+          return { words: [alignedWord], highlights: [alignedWord] };
+        },
         alignPhrases: async (): Promise<CaptionCue[]> => [alignedWord],
       });
+      const narration = {
+        workspaceId,
+        narration: voice,
+        transcript: word.text,
+        language: "English",
+        pace: 1,
+      };
+      if (audio > seconds) {
+        const fit = await renderer.checkNarrationTiming(narration, "explainer", seconds);
+        if (!fit || !("pace" in fit)) throw new Error("Expected a fitted narration pace");
+        narration.pace = fit.pace;
+      }
       const receipt = await runRenderTask(
         {
           schemaVersion: 1,
-          workspaceId,
+          ...narration,
           runId: "dcc6f193-a20f-4368-95e1-69b191df8df9",
           attemptId: "e7bb94e8-751f-43ed-9de5-5d7fc6b6e12c",
           clips: clipSeconds.map((length) => ({
@@ -87,11 +101,7 @@ it.runIf(process.env.RUN_STANDALONE_RENDER_SMOKE === "1").each([
             seconds: length,
             transition: "cut",
           })),
-          narration: voice,
           music,
-          transcript: word.text,
-          language: "English",
-          pace: 1,
         },
         renderer,
         storage,

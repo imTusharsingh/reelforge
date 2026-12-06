@@ -126,16 +126,32 @@ it.skipIf(!database || !ffmpeg)(
   },
 );
 
-it.skipIf(!database || !ffmpeg)(
-  "fits and reuses the first narration for a shorter edit after a worker restart",
-  async () => {
-    const { t, run, job, native, bindings } = await atShotPlanning(fixture, 40, "L2", 45);
-    const words = await alignFixture(bindings(), t, run);
+it.skipIf(!database || !ffmpeg).each([40, 47.47])(
+  "reuses the fitted %is narration for a 45s explainer after a worker restart",
+  async (duration) => {
+    const { t, run, job, native, bindings } = await atShotPlanning(fixture, duration, "L2", 45);
+    const media = bindings();
+    const plan = (await media.planning.saved(t.context, run, t.brief))!;
+    const lengths = plan.manifest.shots.map((shot) => shot.durationSeconds);
+    const words =
+      duration > 45
+        ? await alignFixture(media, t, run, lengths, 44)
+        : await alignFixture(media, t, run);
     using _alignment = fixturePinnedAlignment(words);
+    const preflight = vi.spyOn(media.renderer, "checkNarrationTiming");
     const speak = vi.spyOn(native.tts, "submit");
     await t.engine.process(job);
     expect(await t.store.get(t.context, run.id)).toMatchObject({ state: "GENERATING" });
     expect(speak).toHaveBeenCalledOnce();
+
+    expect(preflight).toHaveBeenCalledOnce();
+    const { objectKey, checksumSha256 } = preflight.mock.calls[0]![0].narration;
+    const verified = await preflight.mock.results[0]!.value;
+    expect(verified).toBeDefined();
+    const stage = await t.db.videoRunStep.findFirstOrThrow({
+      where: { runId: run.id, key: "SHOT_PLANNING", state: "SUCCEEDED" },
+    });
+    expect(stage.output).toMatchObject({ narrationFit: { ...verified, checksum: checksumSha256 } });
 
     const restarted = bindings();
     await alignFixture(restarted, t, run);
@@ -147,10 +163,18 @@ it.skipIf(!database || !ffmpeg)(
     await t.engine.process({ ...job, assembly: true });
     expect(render).toHaveBeenCalledOnce();
     const input = render.mock.calls[0]![0];
+    expect(input.narration).toMatchObject({ objectKey, checksumSha256 });
     const edit = input.clips.map((clip) => clip.seconds);
-    expect(edit.reduce((sum, length) => sum + length, 0)).toBe(42);
-    expect(edit).toEqual(syncedLengths);
-    expect(input.pace).toBe(1);
+    if (duration > 45) {
+      expect(edit).toEqual(lengths);
+      if (!verified || !("pace" in verified))
+        throw new Error("Expected a verified pace correction");
+      expect(input.pace).toBe(verified.pace);
+    } else {
+      expect(edit.reduce((sum, length) => sum + length, 0)).toBe(42);
+      expect(edit).toEqual(syncedLengths);
+      expect(input.pace).toBe(1);
+    }
     expect(speak).toHaveBeenCalledOnce();
     expect(
       await t.db.videoRunStep.count({ where: { runId: run.id, key: "media:narration" } }),
@@ -237,6 +261,7 @@ it.skipIf(!database || !ffmpeg).each([true, false])(
 async function checkHeldRecovery(
   setup: Setup,
   terminal: "owner hold" | "cancellation",
+  invalidFit = false,
 ): Promise<void> {
   const { t, run, job, native, bindings } = setup;
   const media = bindings();
@@ -255,6 +280,16 @@ async function checkHeldRecovery(
   expect(step.providerJobId).toBeNull();
   if (terminal === "cancellation") await t.control.cancel(t.context, run.id);
   else await expect(t.control.abandon(t.context, run.id, step.id)).rejects.toThrow("Reconcile");
+
+  if (invalidFit) {
+    const stage = await t.db.videoRunStep.findFirstOrThrow({
+      where: { runId: run.id, key: "SHOT_PLANNING", state: "SUCCEEDED" },
+    });
+    await t.db.videoRunStep.update({
+      where: { id: stage.id },
+      data: { output: { narrationFit: { pace: "invalid" } } },
+    });
+  }
 
   const restarted = bindings();
   const engine = new VideoRunEngine(
@@ -306,6 +341,10 @@ it.skipIf(!database).each(["owner hold", "cancellation"] as const)(
   async (terminal) => checkHeldRecovery(await atShotPlanning(fixture, 29), terminal),
 );
 
+it.skipIf(!database)("settles accepted narration even when the saved fit is invalid", async () => {
+  await checkHeldRecovery(await atShotPlanning(fixture, 29), "cancellation", true);
+});
+
 it.skipIf(!database)(
   "cannot advance a canceled run after a late successful timing check",
   async () => {
@@ -335,17 +374,17 @@ it.skipIf(!database)(
 );
 
 it.skipIf(!database || !ffmpeg)(
-  "rejects spoken words in the small audio padding tolerance",
+  "rejects speech still beyond the cut after correcting a small overrun",
   async () => {
     const { t, run, job, native, bindings } = await atShotPlanning(fixture, 30.1);
     bindings();
     const word = { text: "fixture", start: 29.7, end: 30.05 };
-    const align = vi.spyOn(fixtureWordAligner, "alignMeasured").mockResolvedValueOnce({
+    const align = vi.spyOn(fixtureWordAligner, "alignMeasured").mockResolvedValue({
       words: [word],
       highlights: [word],
     });
     await t.engine.process(job);
-    expect(align).toHaveBeenCalledOnce();
+    expect(align).toHaveBeenCalledTimes(2);
     expect(await t.store.get(t.context, run.id)).toMatchObject({
       state: "FAILED",
       pauseReason: "NARRATION_TOO_LONG",
