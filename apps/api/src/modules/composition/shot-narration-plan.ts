@@ -20,6 +20,7 @@ export function narratedShotPlan(
   lines: readonly string[],
   words: readonly AlignedWord[],
   deliverySeconds: number,
+  pinnedSeconds?: readonly number[],
 ): NarratedShotWindow[] | undefined {
   if (!Number.isInteger(deliverySeconds) || deliverySeconds < 30 || deliverySeconds > 45)
     return undefined;
@@ -45,24 +46,67 @@ export function narratedShotPlan(
 
   const endFrame = deliverySeconds * fps;
   if (Math.ceil(words.at(-1)!.end * fps) >= endFrame) return undefined;
+  const limits = segments.map((_, index) =>
+    Math.min(
+      maxProviderSeconds * fps,
+      Math.floor((pinnedSeconds?.[index] ?? maxProviderSeconds) * fps),
+    ),
+  );
+  if (
+    (pinnedSeconds && pinnedSeconds.length !== segments.length) ||
+    limits.some((cap) => !Number.isFinite(cap) || cap < 1)
+  )
+    return undefined;
+  return fitWindows(speechBoundaries(segments, words, endFrame), limits);
+}
+
+type Boundary = { lo: number; hi: number; preferred: number };
+
+function speechBoundaries(
+  segments: readonly string[][],
+  words: readonly AlignedWord[],
+  endFrame: number,
+): Boundary[] {
   let consumed = 0;
-  let cursor = 0;
-  const windows: NarratedShotWindow[] = [];
-  for (const segment of segments) {
-    consumed += segment.length;
-    const left = words[consumed - 1]!;
-    const right = words[consumed];
-    const lo = Math.ceil(left.end * fps);
-    const hi = right ? Math.floor(right.start * fps) : endFrame;
-    if (lo > hi) return undefined;
-    const boundary = right ? Math.round((lo + hi) / 2) : endFrame;
-    const frames = boundary - cursor;
-    const providerSeconds = Math.max(minProviderSeconds, Math.ceil(frames / fps));
-    if (frames <= 0 || providerSeconds > maxProviderSeconds) return undefined;
-    windows.push({ startFrame: cursor, endFrame: boundary, providerSeconds });
-    cursor = boundary;
+  return [
+    { lo: 0, hi: 0, preferred: 0 },
+    ...segments.map((segment) => {
+      consumed += segment.length;
+      const right = words[consumed];
+      const lo = right ? Math.ceil(words[consumed - 1]!.end * fps) : endFrame;
+      const hi = right ? Math.floor(right.start * fps) : endFrame;
+      return { lo, hi, preferred: Math.round((lo + hi) / 2) };
+    }),
+  ];
+}
+
+function fitWindows(
+  boundaries: Boundary[],
+  caps: readonly number[],
+): NarratedShotWindow[] | undefined {
+  // Work backward so each allowed cut leaves a usable interval for every following shot.
+  // With integral frames and contiguous ranges, the reachable predecessor range is exact.
+  for (let i = caps.length - 1; i >= 0; i--) {
+    const current = boundaries[i]!;
+    const next = boundaries[i + 1]!;
+    if (next.lo > next.hi) return undefined;
+    current.lo = Math.max(current.lo, next.lo - caps[i]!);
+    current.hi = Math.min(current.hi, next.hi - 1);
   }
-  return windows;
+  if (boundaries[0]!.lo > boundaries[0]!.hi) return undefined;
+
+  let cursor = 0;
+  return caps.map((cap, index) => {
+    const { lo, hi, preferred } = boundaries[index + 1]!;
+    const end = Math.min(Math.min(hi, cursor + cap), Math.max(lo, cursor + 1, preferred));
+    const shot = {
+      startFrame: cursor,
+      endFrame: end,
+      providerSeconds: Math.max(minProviderSeconds, Math.ceil((end - cursor) / fps)),
+    };
+    cursor = end;
+    return shot;
+  });
 }
 
 export function fittingShotFrames(
@@ -75,11 +119,7 @@ export function fittingShotFrames(
     shots.map((shot) => shot.voLine),
     words,
     deliverySeconds,
+    adjustRequests ? undefined : shots.map((shot) => shot.durationSeconds),
   );
-  const frames = plan?.map((shot) => shot.endFrame - shot.startFrame);
-  if (
-    frames &&
-    (adjustRequests || frames.every((length, i) => length / fps <= shots[i]!.durationSeconds))
-  )
-    return frames;
+  return plan?.map((shot) => shot.endFrame - shot.startFrame);
 }
