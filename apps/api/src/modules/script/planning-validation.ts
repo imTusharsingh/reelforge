@@ -39,7 +39,7 @@ export function validatePlanningShots(
     )
       throw new Error("Chaining must use the preceding shot");
     const { negativePrompt, ...depictions } = shot;
-    screenPlanningContent(request, JSON.stringify(depictions));
+    screenPlanningContent(request, depictions);
     screenPlanningContent(request, negativePrompt, "exclusion");
   });
   if (script) {

@@ -9,7 +9,11 @@ import {
 import { planningPrompts } from "../config/planning-prompts.js";
 import { ScriptwriterService, DirectorService } from "./planning-agents.js";
 import { context, planningFixture, scriptFixture, shotsFixture } from "./planning.fixture.js";
-import { screenPlanningContent, validatePlanningAccess } from "./planning-guardrails.js";
+import {
+  directorExclusionLabels,
+  screenPlanningContent,
+  validatePlanningAccess,
+} from "./planning-guardrails.js";
 import type { TextPort } from "../reference-library/planning.ports.js";
 import type { PlanningPromptService } from "../config/planning-prompt.service.js";
 const prompts = {
@@ -140,7 +144,9 @@ describe("V4 structured planning", () => {
   });
   it.each([
     "Elon Musk explores space",
+    "Show real\tpeople",
     "An AI doctor gives health advice",
+    "An AI\ndoctor gives health advice",
     "AI finance advisor recommends stocks",
     "violence",
     "gambling",
@@ -176,6 +182,7 @@ describe("V4 structured planning", () => {
     ["exclusion", "no real people, brands, or celebrities.", true],
     ["exclusion", "no real people, brands, or show a red circle.", false],
     ["exclusion", "no brand logos or watermarks.", true],
+    ["exclusion", "brand logo, no people, logos, or text.", true],
     ["exclusion", "blurry\nno\tbrands", true],
     ["depiction", "show real  people", false],
   ] as const)("screens %s text %j (accepted: %s)", (kind, content, accepted) => {
@@ -183,17 +190,24 @@ describe("V4 structured planning", () => {
     if (accepted) expect(screen).not.toThrow();
     else expect(screen).toThrow("Real people and brands are prohibited");
   });
-  it("checks Brief bans against the full exclusion before normalizing label spacing", () => {
+  it.each([
+    ["brand logos", "brand  logos"],
+    ["brand logos", "brand\tlogos"],
+    ["brand\tlogos", "brand logos"],
+  ])("applies Brief ban %j before exempting exclusion %j", (ban, label) => {
     const request = planningFixture();
-    request.brief.styleBible.bannedVisuals = ["brand  logos"];
-    expect(() => screenPlanningContent(request, "blurry, no brand  logos", "exclusion")).toThrow(
+    request.brief.styleBible.bannedVisuals = [ban];
+    expect(() => screenPlanningContent(request, `blurry, no ${label}`, "exclusion")).toThrow(
       "Banned topic or visual",
     );
   });
   it.each([
     ["no real people or brand logos.", null, true],
+    ["brand logo, motion blur", null, true],
+    ["brand logo, text", null, true],
     ["blurry, no celebrities; no real people, no brand logos.", null, true],
     ["no real people or brand logos.", "A crowd of real people", false],
+    ["no real people or brand logos.", "A crowd of real\tpeople", false],
     ["no real people, no Nike logos.", null, false],
     ["no Taylor Swift likeness.", null, false],
     ["no brand logos and show a red circle", null, false],
@@ -222,7 +236,9 @@ describe("V4 structured planning", () => {
       expect(generate).toHaveBeenCalledTimes(1);
       const { prompt, schema, validateOutput } = generate.mock.calls[0]![0];
       expect(prompt).toContain("Keep real-person likenesses and branding out of generated visuals");
-      expect(prompt).toContain("comma-separated generic labels");
+      expect(prompt).toContain(
+        `comma-separated generic labels from this list.\n${directorExclusionLabels}\n`,
+      );
       expect(prompt).toContain("Copy the supplied narration verbatim into voLine");
       expect(prompt).toContain("Omit any exclusion label that matches a Brief ban");
       assert(typeof validateOutput === "function", "Director must supply provider validation");
