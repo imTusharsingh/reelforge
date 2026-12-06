@@ -253,7 +253,7 @@ async function prepareRunBudget(
   if (await db.budgetEnvelope.findFirst({ where: { runId: run.id } }))
     return { value: null, payload: json({ replay: true }) };
   const { targetMinor, hardCapMinor } = pinnedBudget(current);
-  const requested = await narrationRequests(db, run.id, shots);
+  const requested = await narrationRequests(db, current, shots);
   const narrationPaid = await db.videoRunStep.count({
     where: { runId: run.id, key: "media:narration", state: "SUCCEEDED" },
   });

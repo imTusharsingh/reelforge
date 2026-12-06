@@ -70,9 +70,9 @@ export class MediaAssembly {
       run.id,
       plan.manifest.shots.map((shot) => shot.ordinal),
     );
-    const delivery = await narrationDeliveryDuration(db, run.id, plan.manifest.shots);
+    const delivery = await narrationDeliveryDuration(db, run, plan.manifest.shots);
     const { narration, music } = await this.audio(context, run, brief, transcript, delivery);
-    const fit = await narrationCut(db, run.id, plan.manifest.shots, narration.receipt);
+    const fit = await narrationCut(db, run, plan.manifest.shots, narration.receipt);
     const clips = plan.manifest.shots.map((shot, i) => ({
       receipt: selected[i]!,
       seconds: fit?.lengths?.[i] ?? shot.durationSeconds,
@@ -208,10 +208,17 @@ export class MediaAssembly {
       .min(1)
       .safeParse(shots.map((row) => row.document));
     // A malformed storyboard must not strand an already submitted audio job.
+    let invalidFit = false;
     const seconds = parsed.success
-      ? await narrationDeliveryDuration(db, run.id, parsed.data)
+      ? await narrationDeliveryDuration(db, run, parsed.data).catch((error: unknown) => {
+          if (!(error instanceof LocalAssemblyFailure) || error.code !== "NARRATION_INPUT_CHANGED")
+            throw error;
+          invalidFit = true;
+          return this.savedAudioDuration(context, run, accepted);
+        })
       : await this.savedAudioDuration(context, run, accepted);
-    const closed = run.state === "CANCELED" || !!(await terminalRenderFailure(db, run));
+    const closed =
+      invalidFit || run.state === "CANCELED" || !!(await terminalRenderFailure(db, run));
     await this.drainAudio(
       context,
       run,

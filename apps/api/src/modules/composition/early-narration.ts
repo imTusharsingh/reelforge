@@ -91,7 +91,7 @@ export class EarlyNarration {
       true,
     );
     if (!completed) throw new AssemblyInterrupted(12000);
-    if (await narrationCut(db, run.id, shots, completed.receipt)) return;
+    if (await narrationCut(db, run, shots, completed.receipt)) return;
     const fit = await this.renderer
       .checkNarrationTiming(
         {

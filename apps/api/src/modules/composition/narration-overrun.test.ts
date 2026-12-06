@@ -118,10 +118,43 @@ localTest("keeps an on-time recording at its pinned pace", async () => {
 
 localTest("rejects a corrected recording whose speech ends too early", async () => {
   await using root = await mkdtempDisposable(join(tmpdir(), "narration-test-"));
-  const { renderer, input, align } = await fixture(root.path, 47.47);
+  const { renderer, input, align, phrases } = await fixture(root.path, 47.47);
   const words = [{ text: input.transcript, start: 39, end: 40 }];
   align.mockResolvedValue({ words, highlights: words });
+  phrases.mockRejectedValue(new Error("Unusable phrase timings"));
   await expect(renderer.checkNarrationTiming(input, "explainer", 45)).rejects.toMatchObject({
     code: "NARRATION_TOO_SHORT",
   });
+  expect(phrases).not.toHaveBeenCalled();
+});
+
+localTest("fits speech to the original 40s after its adjustable shot cut exceeds 45s", async () => {
+  await using root = await mkdtempDisposable(join(tmpdir(), "narration-test-"));
+  const { renderer, input, align, phrases } = await fixture(root.path, 44);
+  const words = [{ text: input.transcript, start: 43.3, end: 43.8 }];
+  align.mockResolvedValueOnce({ words, highlights: words });
+  const shots = Array.from({ length: 5 }, () => ({
+    durationSeconds: 8,
+    voLine: input.transcript,
+  }));
+  const fit = await renderer.checkNarrationTiming(input, "explainer", 40, shots, true);
+  expect(fit).toMatchObject({ cutSeconds: 40, pace: expect.closeTo(1.104, 2) });
+  expect(align).toHaveBeenCalledTimes(2);
+  expect(align.mock.calls[1]![4]).toBeLessThanOrEqual(40);
+  expect(phrases).toHaveBeenCalledOnce();
+});
+
+localTest.each([
+  { seconds: 50.3, pinned: 1, cap: 1.12 },
+  { seconds: 89.9, pinned: 1.9, cap: 2 },
+])("measures the full recording at the limiting pace of $cap", async ({ seconds, pinned, cap }) => {
+  await using root = await mkdtempDisposable(join(tmpdir(), "narration-test-"));
+  const { renderer, input, align } = await fixture(root.path, seconds, pinned);
+  await expect(renderer.checkNarrationTiming(input, "explainer", 45)).resolves.toEqual({
+    cutSeconds: 45,
+    pace: cap,
+  });
+  const measured = align.mock.calls[0]![4];
+  expect(measured).toBeGreaterThan(44.85);
+  expect(measured).toBeLessThanOrEqual(45);
 });

@@ -1,4 +1,8 @@
-import type { AlignedWord, ChannelBrief } from "@reelforge/contracts";
+import { narratorPaceMax, type AlignedWord, type ChannelBrief } from "@reelforge/contracts";
+
+export function maximumCorrectionPace(pinnedPace: number): number {
+  return Math.min(pinnedPace * 1.12, narratorPaceMax);
+}
 
 // A standard explainer aims for 1–2 seconds of outro. Allow up to four seconds
 // before rejecting to leave room for natural pauses and alignment uncertainty.

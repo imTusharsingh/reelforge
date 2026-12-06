@@ -1,4 +1,4 @@
-import { narrationPacingFailure, explainerCut } from "./narration-timing.js";
+import { narrationPacingFailure, explainerCut, maximumCorrectionPace } from "./narration-timing.js";
 import type { NarrationFit } from "./fitted-narration.js";
 import { fittingShotFrames } from "./shot-narration-plan.js";
 import { LocalAssemblyFailure } from "./local-assembly-failure.js";
@@ -21,7 +21,6 @@ import type { CaptionCue } from "./phrase-captions.js";
 import { assemblyArguments, type AssemblyClip } from "./media-filter.js";
 
 const narrationToleranceSeconds = 0.15;
-const maxNarrationSpeedup = 1.12;
 
 type NarrationInput = Pick<
   RenderMediaInput,
@@ -126,12 +125,7 @@ export class MediaRenderer {
       const durationFits =
         duration <= seconds + (format === "explainer" ? narrationToleranceSeconds : 0);
       const legacyFits = durationFits && end <= seconds && !mismatch;
-      if (
-        format === "explainer" &&
-        end > 0 &&
-        shots.length &&
-        highlights.every((word) => word !== null)
-      ) {
+      if (format === "explainer" && end > 0 && shots.length && highlights.every(Boolean)) {
         const cut = explainerCut(seconds, duration, end);
         if (cut !== undefined && (adjustRequests || cut < seconds)) {
           const clipFrames = fittingShotFrames(shots, words, cut, adjustRequests);
@@ -150,6 +144,8 @@ export class MediaRenderer {
         }
       }
       if (legacyFits) return;
+      if (format === "explainer" && (!durationFits || end > seconds))
+        return await this.fitOverrun(input, root, duration, seconds);
       if (format !== "explainer" && !mismatch && (await this.silentTail(path, seconds))) return;
       if (!mismatch || duration > seconds + narrationToleranceSeconds || end > seconds)
         throw narrationTooLong(duration, seconds);
@@ -166,16 +162,22 @@ export class MediaRenderer {
     seconds: number,
   ): Promise<NarrationFit> {
     // Leave room for atempo's window rounding and measure the actual result before buying clips.
-    const speedup = duration / (seconds - narrationToleranceSeconds);
-    const pace = input.pace * speedup;
-    if (speedup > maxNarrationSpeedup || !NarratorPaceSchema.safeParse(pace).success)
-      throw narrationTooLong(duration, seconds);
+    const pace = Math.min(
+      input.pace * (duration / (seconds - narrationToleranceSeconds)),
+      maximumCorrectionPace(input.pace),
+    );
+    if (pace <= input.pace) throw narrationTooLong(duration, seconds);
     const path = await this.applyPace(root, pace);
     const measured = await this.narrationDuration(path);
     if (measured > seconds) throw narrationTooLong(measured, seconds);
-    const { words, highlights, cues } = await this.timings(path, input, root, seconds, measured);
-    const mismatch = narrationPacingFailure("explainer", seconds, words);
-    if (mismatch) throw new LocalAssemblyFailure("NARRATION_TOO_SHORT", mismatch);
+    const { words, highlights, cues } = await this.timings(
+      path,
+      input,
+      root,
+      seconds,
+      measured,
+      true,
+    );
     highlightedCaptions(cues, words, highlights);
     return { cutSeconds: seconds, pace };
   }
@@ -222,6 +224,7 @@ export class MediaRenderer {
     root: string,
     maximum: number,
     duration: number,
+    checkExplainerOutro = false,
   ): Promise<{ cues: CaptionCue[] } & WordAlignment> {
     const aligned = await this.aligner.alignMeasured(
       path,
@@ -235,6 +238,10 @@ export class MediaRenderer {
         "NARRATION_TOO_LONG",
         "The final spoken word exceeds the delivered cut.",
       );
+    if (checkExplainerOutro) {
+      const mismatch = narrationPacingFailure("explainer", maximum, aligned.words);
+      if (mismatch) throw new LocalAssemblyFailure("NARRATION_TOO_SHORT", mismatch);
+    }
     const cues = await this.aligner.alignPhrases(
       path,
       input.transcript,
