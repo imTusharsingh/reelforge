@@ -161,6 +161,18 @@ describe("V4 structured planning", () => {
     ).rejects.toThrow();
     expect(generate).not.toHaveBeenCalled();
   });
+  it("allows a factory robot topic for an audience of lawyers", async () => {
+    const request = planningFixture();
+    request.idea = "How to build a factory robot";
+    request.brief.topic = request.idea;
+    request.brief.niche = "Practical mechanical engineering for first-year university students";
+    request.brief.audience = "Lawyer working on factory safety";
+    const script = scriptFixture();
+    const generate = vi.fn().mockResolvedValue(script);
+    const result = await new ScriptwriterService({ generate }, prompts).write(context, request);
+    expect(result.script).toEqual(script);
+    expect(generate).toHaveBeenCalledOnce();
+  });
   it("screens outputs and rejects foreign and viewer requests", () => {
     const request = planningFixture();
     expect(() => screenPlanningContent(request, "Taylor Swift")).toThrow();

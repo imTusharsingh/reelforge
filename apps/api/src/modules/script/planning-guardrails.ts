@@ -1,4 +1,4 @@
-import { NarratorPaceSchema, type PlanningRequest } from "@reelforge/contracts";
+import { NarratorPaceSchema, type PlanningRequest, type ShotSpec } from "@reelforge/contracts";
 import type { JsonValue } from "@reelforge/config-engine";
 
 // The director uses the first label in each row. The screen also accepts the listed variants.
@@ -75,6 +75,13 @@ export function screenPlanningContent(
   if (/\b(lyrics|in the style of|artist voice|sing like)\b/iu.test(normalized))
     throw new Error("Artist and lyric requests are prohibited");
 }
+
+export function screenPlanningShot(request: PlanningRequest, shot: ShotSpec): void {
+  const { negativePrompt, ...depictions } = shot;
+  screenPlanningContent(request, depictions);
+  screenPlanningContent(request, negativePrompt, "exclusion");
+}
+
 export function validatePlanningAccess(
   context: { workspaceId: string; role: string },
   request: PlanningRequest,
@@ -85,12 +92,13 @@ export function validatePlanningAccess(
   NarratorPaceSchema.parse(request.brief.narratorVoice.pace);
   if (request.brief.languages.script !== request.brief.languages.narration)
     throw new Error("Script and narration must use the same Brief language");
-  screenPlanningContent(request, {
-    idea: request.idea,
-    topic: request.brief.topic,
-    niche: request.brief.niche,
-    audience: request.brief.audience,
-    visualStyle: request.brief.styleBible.visualStyle,
-    palette: request.brief.styleBible.palette,
-  });
+  const fields = [
+    request.idea,
+    request.brief.topic,
+    request.brief.niche,
+    request.brief.audience,
+    request.brief.styleBible.visualStyle,
+    ...request.brief.styleBible.palette,
+  ];
+  for (const field of fields) screenPlanningContent(request, field);
 }
