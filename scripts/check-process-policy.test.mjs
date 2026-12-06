@@ -794,6 +794,7 @@ test("F-H3: live blob evaluation rejects disabled PR events", async () => {
         };
       }),
     ),
+    /Process Policy mandatory event\/dispatch topology/,
   );
 });
 
