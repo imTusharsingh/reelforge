@@ -2,28 +2,34 @@ import { useState, type JSX } from "react";
 import { useActiveWorkspace } from "../../components/studio-workspace-context";
 import { Alert, Button } from "../../components/ui/primitives";
 import type { TimelineDetail } from "./client";
-import { dollars } from "./view-model";
+import { dollars, isMediaToolHold } from "./view-model";
 
-export function SavedNarrationResume({
-  detail,
-  busy,
-  resume,
-}: {
+type ResumePromptProps = {
   detail: TimelineDetail;
   busy: boolean;
-  resume: () => Promise<void>;
-}): JSX.Element | null {
+  resume: (body: { reuseSavedNarration?: true }) => Promise<void>;
+};
+
+export function SavedNarrationResume(props: ResumePromptProps): JSX.Element {
+  const { id, pauseReason } = props.detail.run;
+  return <RunResumePrompt key={`${id}:${pauseReason ?? ""}`} {...props} />;
+}
+
+function RunResumePrompt({ detail, busy, resume }: ResumePromptProps): JSX.Element | null {
   const owner = useActiveWorkspace().role === "OWNER";
   const [confirmed, setConfirmed] = useState(false);
   const limit = detail.pinnedHardCapMinor;
-  if (!owner || !limit || !mayReuseNarration(detail)) return null;
+  const mediaHold = isMediaToolHold(detail.run);
+  if (!owner || !limit || (!mediaHold && !mayReuseNarration(detail))) return null;
   return (
-    <Alert tone="info" title="Try again with saved narration">
+    <Alert tone="info" title={mediaHold ? "Resume this Short" : "Try again with saved narration"}>
       <div className="rf-stack">
         <p>
-          Recheck the saved voice and storyboard without buying them again. If they fit, the
-          remaining production can spend within the original {dollars(limit)} cap, including money
-          already spent.
+          {mediaHold
+            ? "Resume only after the server’s media tools are working. This keeps completed steps."
+            : "Recheck the saved voice and storyboard without buying them again. If they fit, production can continue."}{" "}
+          Remaining work can spend within the original {dollars(limit)} cap, including money already
+          spent.
         </p>
         <label>
           <input
@@ -38,10 +44,10 @@ export function SavedNarrationResume({
           disabled={!confirmed || busy}
           onClick={() => {
             setConfirmed(false);
-            void resume();
+            void resume(mediaHold ? {} : { reuseSavedNarration: true });
           }}
         >
-          Continue with saved narration
+          {mediaHold ? "Resume run" : "Continue with saved narration"}
         </Button>
       </div>
     </Alert>

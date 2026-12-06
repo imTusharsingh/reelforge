@@ -37,7 +37,7 @@ export function pauseLabel(reason: string): string {
         SAVED_CAPTION_PLAN_UNUSABLE:
           "The saved caption plan can’t be used. Open the run for details.",
         MEDIA_TOOL_UNAVAILABLE:
-          "Local media tools are unavailable. Check FFmpeg and narration tools before starting a new Short.",
+          "The server’s media check failed. Don’t start a new Short; check the server’s media tools first.",
         MEDIA_CODEC_UNAVAILABLE:
           "FFmpeg is missing a required encoder, MP4 muxer, or subtitle filter.",
         RENDER_DURATION_UNSUPPORTED: "The saved storyboard is outside the supported video length.",
@@ -148,7 +148,12 @@ export function recoverableRenderWriterHold(detail: Pick<RunDetailView, "run" | 
   );
 }
 
+export function isMediaToolHold(run: RunSummary): boolean {
+  return run.state === "PAUSED_BUDGET" && run.pauseReason === "MEDIA_TOOL_UNAVAILABLE";
+}
+
 export function runStateLabel(run: RunSummary): string {
+  if (isMediaToolHold(run)) return "Paused for media check";
   if (run.pauseReason === "PUBLISH_DRY_RUN") return "Dry run";
   if (run.pauseReason === "ASSEMBLY_BUDGET_OVERRUN") return "Budget hold";
   if (run.pauseReason === "RENDER_RECONCILIATION_REQUIRED") return "Awaiting reconciliation";
